@@ -39,8 +39,26 @@
         "max_det": 300,
         "every_n_frames": 1
       },
-      { "id": "report", "type": "report", "inputs": ["det"] }
+      { "id": "report", "type": "report", "inputs": ["det"] },
+      { "id": "pv", "type": "preview", "inputs": ["det"] }
     ]
+  },
+  "preview": {
+    "enabled": true,
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "overlay": true,
+    "jpeg_quality": 70,
+    "http_port": 8081,
+    "rtp_enabled": false,
+    "rtp_host": "127.0.0.1",
+    "rtp_port": 5004,
+    "rtp_sdp_file": "C:\\deps\\stream.sdp",
+    "rtp_bitrate_kbps": 4000,
+    "rtp_gop_frames": 60,
+    "webrtc_enabled": false,
+    "webrtc_port": 8082
   },
   "report": {
     "type": "http",

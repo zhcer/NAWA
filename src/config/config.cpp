@@ -134,6 +134,34 @@ void parseHttp(const Json& jNode, HttpReportConfig& stCfg) {
     return;
 }
 
+/**
+ * @fn parsePreview
+ * @brief 解析预览/推流配置
+ * @param[in] jNode JSON 节点
+ * @param[out] stCfg 预览配置
+ * @return 无
+ */
+void parsePreview(const Json& jNode, PreviewConfig& stCfg) {
+    readValue(jNode, "enabled", stCfg.m_bEnabled);
+    readValue(jNode, "width", stCfg.m_s32Width);
+    readValue(jNode, "height", stCfg.m_s32Height);
+    readValue(jNode, "fps", stCfg.m_s32Fps);
+    readValue(jNode, "overlay", stCfg.m_bOverlay);
+    readValue(jNode, "jpeg_quality", stCfg.m_s32JpegQuality);
+    readValue(jNode, "http_port", stCfg.m_s32HttpPort);
+    readValue(jNode, "rtp_enabled", stCfg.m_bRtpEnabled);
+    readValue(jNode, "rtp_host", stCfg.m_sRtpHost);
+    readValue(jNode, "rtp_port", stCfg.m_s32RtpPort);
+    readValue(jNode, "rtp_sdp_file", stCfg.m_sRtpSdpFile);
+    readValue(jNode, "rtp_bitrate_kbps", stCfg.m_s32RtpBitrateKbps);
+    readValue(jNode, "rtp_gop_frames", stCfg.m_s32RtpGopFrames);
+    readValue(jNode, "webrtc_enabled", stCfg.m_bWebRtcEnabled);
+    readValue(jNode, "webrtc_port", stCfg.m_s32WebRtcPort);
+    readValue(jNode, "webrtc_stun", stCfg.m_sStun);
+    readValue(jNode, "webrtc_bitrate_kbps", stCfg.m_s32WebRtcBitrateKbps);
+    return;
+}
+
 }  // namespace
 
 /**
@@ -225,6 +253,9 @@ bool loadConfig(const std::string& sPath, AppConfig& stOut, std::string& sErr) {
         if (jRoot.contains("report")) {
             readValue(jRoot["report"], "type", stOut.m_stReport.m_sType);
             parseHttp(jRoot["report"].value("http", jEmpty), stOut.m_stReport.m_stHttp);
+        }
+        if (jRoot.contains("preview")) {
+            parsePreview(jRoot["preview"], stOut.m_stPreview);
         }
         if (jRoot.contains("logging")) {
             readValue(jRoot["logging"], "level", stOut.m_stLogging.m_sLevel);
@@ -326,6 +357,18 @@ std::string configToJson(const AppConfig& stCfg) {
                   {"max_retries", stCfg.m_stReport.m_stHttp.m_s32MaxRetries},
                   {"queue_capacity", stCfg.m_stReport.m_stHttp.m_s32QueueCapacity}}}};
     jRoot["logging"] = {{"level", stCfg.m_stLogging.m_sLevel}};
+    jRoot["preview"] = {{"enabled", stCfg.m_stPreview.m_bEnabled},
+                        {"width", stCfg.m_stPreview.m_s32Width},
+                        {"height", stCfg.m_stPreview.m_s32Height},
+                        {"fps", stCfg.m_stPreview.m_s32Fps},
+                        {"overlay", stCfg.m_stPreview.m_bOverlay},
+                        {"jpeg_quality", stCfg.m_stPreview.m_s32JpegQuality},
+                        {"http_port", stCfg.m_stPreview.m_s32HttpPort},
+                        {"rtp_enabled", stCfg.m_stPreview.m_bRtpEnabled},
+                        {"rtp_host", stCfg.m_stPreview.m_sRtpHost},
+                        {"rtp_port", stCfg.m_stPreview.m_s32RtpPort},
+                        {"webrtc_enabled", stCfg.m_stPreview.m_bWebRtcEnabled},
+                        {"webrtc_port", stCfg.m_stPreview.m_s32WebRtcPort}};
     return jRoot.dump(2);
 }
 

@@ -8,6 +8,7 @@
 #include "nawa/common/context.h"
 #include "nawa/config/config.h"
 #include "nawa/model/infer_backend.h"
+#include "nawa/preview/preview_hub.h"
 #include "nawa/report/reporter.h"
 
 namespace nawa {
@@ -17,6 +18,7 @@ struct StageServices {
     const AppConfig* m_pCfg = nullptr;
     std::unordered_map<std::string, std::unique_ptr<IInferBackend>>* m_pBackends = nullptr;
     IReporter* m_pReporter = nullptr;
+    std::shared_ptr<PreviewHub> m_spPreviewHub;
 };
 
 class IStage {

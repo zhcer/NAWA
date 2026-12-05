@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -12,6 +13,7 @@
 #include "nawa/common/log.h"
 #include "nawa/postprocess/yolo_decode.h"
 #include "nawa/preprocess/preprocess.h"
+#include "nawa/preview/preview_hub.h"
 
 namespace nawa {
 namespace {
@@ -225,10 +227,63 @@ private:
     std::mutex m_muStage;
 };
 
+// 预览阶段：把「原始帧 + 本帧检测结果」推给预览中枢（无订阅者时零开销）。
+class PreviewStage : public IStage {
+public:
+    /**
+     * @fn PreviewStage
+     * @brief 构造预览阶段
+     * @param[in] sId 阶段标识
+     * @param[in] spHub 预览中枢
+     * @return 无
+     */
+    PreviewStage(const std::string& sId, std::shared_ptr<PreviewHub> spHub)
+        : m_sId(sId), m_spHub(std::move(spHub)) {
+        return;
+    }
+
+    /**
+     * @fn getId
+     * @brief 获取阶段标识
+     * @return 阶段标识
+     */
+    const std::string& getId() const override { return m_sId; }
+
+    /**
+     * @fn run
+     * @brief 发布预览帧
+     * @param[inout] stCtx 流水线上下文
+     * @return 无
+     */
+    void run(PipelineContext& stCtx) override {
+        std::vector<Detection> vecDets;
+
+        do {
+            if (nullptr == m_spHub.get() || nullptr == stCtx.m_spImage.get()) {
+                break;
+            }
+            if (false == m_spHub->hasSubscribers()) {
+                break;  // 无人观看：不缩放、不叠加
+            }
+            {
+                std::lock_guard<std::mutex> stLock(stCtx.m_mu);
+                vecDets = stCtx.m_vecDetections;
+            }
+            NAWA_LOGD("preview: publish dets=%zu w=%d h=%d", vecDets.size(),
+                      stCtx.m_spImage->m_s32Width, stCtx.m_spImage->m_s32Height);
+            m_spHub->publish(stCtx.m_spImage->getView(), vecDets);
+        } while (0);
+        return;
+    }
+
+private:
+    std::string m_sId;
+    std::shared_ptr<PreviewHub> m_spHub;
+};
+
 class ReportStage : public IStage {
 public:
     /**
-     * @fn ReportStage
      * @brief 构造上报阶段
      * @param[in] sId 阶段标识
      * @param[in] pReporter 上报器
@@ -350,6 +405,12 @@ std::unique_ptr<IStage> createStage(const StageConfig& stSpec, StageServices& st
                                                      stSvc.m_pCfg->m_stPreprocess);
         } else if ("report" == stSpec.m_sType) {
             upRet = std::make_unique<ReportStage>(stSpec.m_sId, stSvc.m_pReporter);
+            } else if ("preview" == stSpec.m_sType) {
+                if (nullptr == stSvc.m_spPreviewHub.get()) {
+                    sErr = "preview stage requires preview.enabled=true";
+                    break;
+                }
+                upRet = std::make_unique<PreviewStage>(stSpec.m_sId, stSvc.m_spPreviewHub);
         } else {
             sErr = "unknown stage type '" + stSpec.m_sType + "'";
             break;

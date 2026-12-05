@@ -12,6 +12,7 @@ endif()
 
 option(NAWA_WITH_ORT "Enable the ONNX Runtime inference backend" ON)
 option(NAWA_WITH_AUDIO "Enable the audio data flow (TODO: not implemented)" OFF)
+option(NAWA_WITH_PREVIEW "Enable the preview/streaming layer (MJPEG over HTTP)" ON)
 
 set(NAWA_CORE_SOURCES
   src/common/types.cpp
@@ -29,16 +30,26 @@ set(NAWA_CORE_SOURCES
   src/report/winhttp_client.cpp
   src/report/http_reporter.cpp
   src/report/stdout_reporter.cpp
+  src/preview/preview_hub.cpp
+  src/preview/jpeg_encoder.cpp
+  src/preview/mjpeg_sink.cpp
+  src/preview/h264_encoder.cpp
+  src/preview/rtp_sink.cpp
 )
 
 add_library(nawa_core STATIC ${NAWA_CORE_SOURCES})
 target_include_directories(nawa_core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include
-  ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/httplib)
 
 if(WIN32)
   target_link_libraries(nawa_core PUBLIC
-    mf mfplat mfreadwrite mfuuid ole32 shlwapi winhttp)
+    mf mfplat mfreadwrite mfuuid ole32 shlwapi winhttp windowscodecs ws2_32)
+endif()
+
+if(NAWA_WITH_PREVIEW)
+  target_compile_definitions(nawa_core PUBLIC NAWA_WITH_PREVIEW)
 endif()
 
 if(NAWA_WITH_AUDIO)

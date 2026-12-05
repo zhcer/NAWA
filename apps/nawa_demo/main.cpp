@@ -19,6 +19,9 @@
 #include "nawa/io/frame_source.h"
 #include "nawa/model/infer_backend.h"
 #include "nawa/pipeline/runtime.h"
+#include "nawa/preview/mjpeg_sink.h"
+#include "nawa/preview/preview_hub.h"
+#include "nawa/preview/rtp_sink.h"
 #include "nawa/report/reporter.h"
 
 namespace {
@@ -194,6 +197,9 @@ int main(int argc, char** argv) {
     std::unique_ptr<nawa::ThreadPool> upPool;
     std::unique_ptr<nawa::PipelineRuntime> upRuntime;
     std::unique_ptr<nawa::IFrameSource> upSource;
+    std::shared_ptr<nawa::PreviewHub> spHub;
+    std::unique_ptr<nawa::MjpegSink> upMjpeg;
+    std::unique_ptr<nawa::RtpSink> upRtp;
     nawa::StageServices stServices;
     size_t szLimit = 0;
     nawa::TimePoint tpStart;
@@ -318,6 +324,26 @@ int main(int argc, char** argv) {
         stServices.m_pBackends = &mapBackends;
         stServices.m_pReporter = upReporter.get();
 
+        // 预览层（旁路，失败不影响主流水线）
+        if (true == stCfg.m_stPreview.m_bEnabled) {
+            spHub = std::make_shared<nawa::PreviewHub>(stCfg.m_stPreview);
+            upMjpeg = std::make_unique<nawa::MjpegSink>(spHub, stCfg.m_stPreview);
+            if (false == upMjpeg->start(sErr)) {
+                NAWA_LOGW("preview disabled: %s", sErr.c_str());
+                upMjpeg.reset();
+                spHub.reset();
+            } else {
+                stServices.m_spPreviewHub = spHub;
+            }
+        }
+        if (nullptr != spHub.get() && true == stCfg.m_stPreview.m_bRtpEnabled) {
+            upRtp = std::make_unique<nawa::RtpSink>(spHub, stCfg.m_stPreview);
+            if (false == upRtp->start(sErr)) {
+                NAWA_LOGW("rtp disabled: %s", sErr.c_str());
+                upRtp.reset();
+            }
+        }
+
         // 编排层
         upRuntime = std::make_unique<nawa::PipelineRuntime>(*upPool);
         if (false == upRuntime->build(stCfg.m_stPipeline, stServices, sErr)) {
@@ -393,6 +419,15 @@ int main(int argc, char** argv) {
         // 关闭顺序约束：必须先在 Media Foundation 仍存活时停掉调度线程池。
         // 若先关闭 MF 源再 join 工作线程，线程会卡在退出路径。
         upPool->shutdown();
+        if (nullptr != upRtp.get()) {
+            upRtp->stop();
+        }
+        if (nullptr != upMjpeg.get()) {
+            upMjpeg->stop();
+        }
+        if (nullptr != spHub.get()) {
+            spHub->stop();
+        }
         upSource->close();
         NAWA_LOGI("teardown complete");
 
@@ -405,6 +440,9 @@ int main(int argc, char** argv) {
 
     upRuntime.reset();
     upPool.reset();
+    upRtp.reset();
+    upMjpeg.reset();
+    spHub.reset();
     upReporter.reset();
     upSource.reset();      // 采集源最后释放：此时线程池已停止
     mapBackends.clear();   // 释放 Ort::Env / Session，必须早于 COM 反初始化

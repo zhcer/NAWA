@@ -167,7 +167,70 @@ python scripts/mock_server.py --port 8080
 
 ---
 
-## 六、工程要点（踩过的坑）
+## 六、预览/推流（preview/）
+
+预览是**旁路层**：只读订阅帧，不参与推理链路，无观看者时零开销。
+
+| 协议 | 出口 | 状态 |
+|---|---|---|
+| MJPEG over HTTP | `http://<ip>:8081/`（内嵌页面）、`/stream`、`/snapshot.jpg` | ✅ 已实现并验证 |
+| RTP / H.264 | `udp://<ip>:5004` + SDP 文件（VLC / ffplay / GB28181 生态） | ✅ 已实现并验证 |
+| WebRTC | 需引入 libdatachannel + TLS 后端 | ⏸ 暂缓（依赖见下方说明） |
+
+```json
+"preview": {
+  "enabled": true,
+  "width": 1280, "height": 720,
+  "fps": 20,
+  "overlay": true,
+  "jpeg_quality": 70,
+  "http_port": 8081,
+  "rtp_enabled": true,
+  "rtp_host": "127.0.0.1",
+  "rtp_port": 5004,
+  "rtp_sdp_file": "C:\\deps\\stream.sdp",
+  "rtp_bitrate_kbps": 2500,
+  "rtp_gop_frames": 20
+}
+```
+
+流水线加一个 `preview` 阶段即可把「原始帧 + 本帧检测结果」送去预览：
+
+```json
+{ "id": "pv", "type": "preview", "inputs": ["det"] }
+```
+
+线程模型：
+
+```
+采集线程 → 编排层（推理/上报）
+        └→ PreviewHub.publish()        有订阅者才缩放+叠加+拷贝，否则立即返回
+                 ├→ MjpegSink 编码线程 → HTTP 客户端（每连接独立）
+                 └→ RtpSink  编码线程 → MF H.264 → RTP 打包 → UDP
+```
+
+验证命令：
+
+```powershell
+start http://127.0.0.1:8081/                                   # MJPEG 页面
+curl.exe -o snapshot.jpg http://127.0.0.1:8081/snapshot.jpg     # 单帧（含检测框）
+python scripts\rtp_probe.py --port 5004 --seconds 10 --out C:\deps\stream.h264
+```
+
+实测：720p 单帧 JPEG 约 80 KB；RTP 约 0.8 Mbps，含 SPS/PPS/IDR，NAL 结构经探针校验通过。
+
+### WebRTC（暂缓）
+
+浏览器低延迟预览需要完整协议栈（ICE/DTLS/SRTP + 信令）。C++ 侧现实方案是 libdatachannel，
+但它依赖 OpenSSL/mbedTLS 且首次构建耗时较长。接入时计划：
+
+1. `MfH264Encoder` 输出的 H.264 直接喂给 libdatachannel 的 video track（复用现有编码）
+2. 复用 HTTP 服务提供 `POST /webrtc/offer` 信令与 `webrtc.html` 演示页
+3. CMake 增加 `NAWA_WITH_WEBRTC` 开关，不引入时 MJPEG/RTP 不受影响
+
+---
+
+## 七、工程要点（踩过的坑）
 
 * **相对路径会被自动解析，不绑死 CWD。** 配置路径与模型 / 标签路径按
   「原样 → exe 目录 → exe 上一级（仓库根）」依次查找，命中后打印
@@ -187,7 +250,7 @@ python scripts/mock_server.py --port 8080
 
 ---
 
-## 七、与 Python 参考实现做数值校验
+## 八、与 Python 参考实现做数值校验
 
 `scripts/verify_parity.py` 会用落盘的原始帧重新做 letterbox 并重跑 ONNX 模型，从而校验前处理与推理：
 
@@ -215,7 +278,7 @@ python scripts\verify_parity.py --dir C:\deps\parity
 
 ---
 
-## 八、扩展方式
+## 九、扩展方式
 
 * **新增推理后端**（如 TensorRT）：实现 `IInferBackend`，在 `createStage()` 的后端映射里注册；
   `src/model/onnx_backend.cpp` 是参考实现。

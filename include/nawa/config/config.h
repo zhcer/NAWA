@@ -88,6 +88,27 @@ struct LoggingConfig {
     std::string m_sLevel = "info";
 };
 
+// 预览/推流层配置（旁路，不影响主流水线）
+struct PreviewConfig {
+    bool m_bEnabled = false;
+    int32_t m_s32Width = 0;   // 0 = 跟随采集分辨率
+    int32_t m_s32Height = 0;
+    int32_t m_s32Fps = 30;    // 编码节流上限
+    bool m_bOverlay = true;   // 叠加检测框
+    int32_t m_s32JpegQuality = 70;
+    int32_t m_s32HttpPort = 8081;
+    bool m_bRtpEnabled = false;
+    std::string m_sRtpHost = "127.0.0.1";
+    int32_t m_s32RtpPort = 5004;
+    std::string m_sRtpSdpFile;
+    int32_t m_s32RtpBitrateKbps = 4000;
+    int32_t m_s32RtpGopFrames = 60;
+    bool m_bWebRtcEnabled = false;
+    int32_t m_s32WebRtcPort = 8082;
+    std::string m_sStun = "stun:stun.l.google.com:19302";
+    int32_t m_s32WebRtcBitrateKbps = 3000;
+};
+
 struct AppConfig {
     SourceConfig m_stSource;
     PreprocessConfig m_stPreprocess;
@@ -96,6 +117,7 @@ struct AppConfig {
     PipelineConfig m_stPipeline;
     std::vector<ModelConfig> m_vecModels;
     ReportConfig m_stReport;
+    PreviewConfig m_stPreview;
     LoggingConfig m_stLogging;
 
     /**
