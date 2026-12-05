@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <fstream>
+#include <sstream>
 #include <string>
 
 #include "httplib.h"
@@ -21,14 +23,16 @@ const char* kPageHtml = R"(<!doctype html>
 <style>
   body{margin:0;background:#111;color:#ddd;font:14px/1.5 system-ui,sans-serif}
   header{padding:10px 16px;background:#1b1b1b;border-bottom:1px solid #333}
-  main{display:flex;justify-content:center;padding:12px}
+  main{display:flex;flex-direction:column;align-items:center;padding:12px;gap:8px}
   img{max-width:100%;border:1px solid #444;border-radius:6px}
   code{color:#8bd}
+  a{color:#8bd}
 </style>
 </head>
 <body>
 <header>nawa 实时预览 · MJPEG · <code>/snapshot.jpg</code> 单帧</header>
-<main><img id="v" src="/stream" alt="stream"></main>
+<main><img id="v" src="/stream" alt="stream">
+<p>单帧：<code>/snapshot.jpg</code> · RTP(SDP)：<a href="/stream.sdp">/stream.sdp</a>（VLC 打开本链接）</p></main>
 <script>
   const img = document.getElementById('v');
   img.onerror = () => { setTimeout(() => { img.src = '/stream?t=' + Date.now(); }, 1000); };
@@ -78,6 +82,27 @@ bool MjpegSink::start(std::string& sErr) {
 
         m_upServer->Get("/", [](const httplib::Request&, httplib::Response& stRes) {
             stRes.set_content(kPageHtml, "text/html; charset=utf-8");
+        });
+
+        // 便于对端设备（VLC 等）直接以 URL 方式打开 RTP 会话
+        m_upServer->Get("/stream.sdp", [this](const httplib::Request&, httplib::Response& stRes) {
+            std::ifstream ifs;
+            std::stringstream ssBuf;
+
+            if (true == m_stCfg.m_sRtpSdpFile.empty()) {
+                stRes.status = 404;
+                stRes.set_content("rtp is disabled", "text/plain");
+                return;
+            }
+            ifs.open(m_stCfg.m_sRtpSdpFile, std::ios::binary);
+            if (false == ifs.is_open()) {
+                stRes.status = 404;
+                stRes.set_content("sdp not ready", "text/plain");
+                return;
+            }
+            ssBuf << ifs.rdbuf();
+            ifs.close();
+            stRes.set_content(ssBuf.str(), "application/sdp");
         });
 
         m_upServer->Get("/snapshot.jpg", [this](const httplib::Request&, httplib::Response& stRes) {
