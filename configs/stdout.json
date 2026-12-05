@@ -1,0 +1,17 @@
+{
+  "source": { "type": "camera", "index": 0, "width": 1280, "height": 720, "fps": 30 },
+  "preprocess": { "input_width": 640, "input_height": 640, "pad_value": 114 },
+  "scheduler": { "cpu_threads": 4, "io_threads": 2, "queue_capacity": 64, "drop_policy": "block" },
+  "models": [
+    { "name": "yolo26", "path": "models/best_yolo26.onnx", "label_file": "models/best_yolo26.names" }
+  ],
+  "pipeline": {
+    "stages": [
+      { "id": "det", "type": "yolo_detect", "model": "yolo26", "device": "cpu",
+        "conf": 0.25, "iou": 0.45, "max_det": 300, "every_n_frames": 1 },
+      { "id": "report", "type": "report", "inputs": ["det"] }
+    ]
+  },
+  "report": { "type": "stdout" },
+  "logging": { "level": "info" }
+}

@@ -1,0 +1,18 @@
+build/
+build-release/
+out/
+.vs/
+.vscode/
+.venv*/
+__pycache__/
+*.pyc
+
+# models are fetched/exported, never committed
+models/*.onnx
+models/*.pt
+models/*.engine
+models/*.names
+
+# runtime artifacts
+*.jsonl
+logs/
