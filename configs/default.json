@@ -17,9 +17,9 @@
   },
   "models": [
     {
-      "name": "yolo26",
-      "path": "models/best_yolo26.onnx",
-      "label_file": "models/best_yolo26.names",
+      "name": "yolo26n",
+      "path": "models/yolo26n.onnx",
+      "label_file": "models/coco80.names",
       "input_width": 640,
       "input_height": 640,
       "output_layout": "end2end"
@@ -31,7 +31,7 @@
         "id": "det",
         "type": "yolo_detect",
         "inputs": [],
-        "model": "yolo26",
+        "model": "yolo26n",
         "backend": "onnxruntime",
         "device": "gpu",
         "conf": 0.25,

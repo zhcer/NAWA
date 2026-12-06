@@ -91,7 +91,8 @@ include/nawa/ + src/
   control/   runtime_stats / runtime_tunables / command_queue / control_api / console_html
 tests/       test_core / test_thread_pool / test_control（无框架最小单测）
 scripts/     build.cmd|ps1 / fetch_deps / stage_cuda_dlls / export_onnx / mock_server / rtp_probe / verify_parity
-configs/     default.json（全功能）/ stdout.json（CPU + JSONL）
+configs/     default.json（全功能 + COCO 80 类）/ stdout.json（CPU + JSONL）/ lan_preview.json（局域网预览）
+models/      yolo26n.onnx（COCO 80，默认，官方 YOLO26 导出）/ best_yolo26.onnx（3 类，自训练）+ 对应 .names
 docs/        DESIGN.md（本文档）
 ```
 
@@ -138,6 +139,7 @@ PipelineContext.m_spImage                                   （结果数据流�
 |---|---|---|
 | `m_u64FrameId` / `m_sStreamId` / `m_tpCapture` / `m_spImage` | 主循环 | 采集元信息 |
 | `m_vecDetections` | YoloDetectStage | 原图坐标检测框；含 `m_s32TrackId` 与 `m_f32AgeSec`（目标持续时间，每个目标独立计时） |
+| 模型输出布局 | — | 解码器按形状自动分流：`1xNx6` 走 end2end（NMS 内嵌）；`1x(4+nc)xN` 或 `1xNx(4+nc)` 走 anchor-free + 内置 NMS |
 | `m_vecTracks` / `m_vecClassifications` / `m_vecAudioEvents` | 预留 | 跟踪/分类/音频事件 |
 | `m_vecAudio` | 预留（TODO） | 音频数据流 |
 | `m_vecTrace` | 各阶段 | `{stage, ms, startNs}` 阶段耗时 |
@@ -180,7 +182,6 @@ main()
  ├─ RuntimeTunables（热改参数）+ RuntimeStats（统计）
  ├─ 上报层：createHttpReporter / createStdoutReporter（失败即退出）
  ├─ 推理后端：按 models[] + stages[].device 决定 CPU/GPU，逐个 init
- │      模型路径与 label_file 都做相对路径解析（否则从 build\ 启动会回退 COCO 类名）
  │      GPU 路径：注册 CUDA 插件 DLL → 依赖预检 → 预热（约 1.4 s）；失败自动回退 CPU
  ├─ 调度层：ThreadPool(cpu_threads, queue_capacity, drop_policy)
  ├─ 预览层（旁路）：PreviewHub → MjpegSink(start，期间注入控制面路由) → RtpSink(start)
@@ -343,7 +344,6 @@ g_bStop（Ctrl+C / --seconds N / --frames N）
 | `CreateStreamOnHGlobal` 必须传 `fDeleteOnRelease=FALSE` | 否则 `IStream::Release` 与 `GlobalFree` 双重释放 → 堆损坏 | 由 `encodeJpegBgr` 统一释放一次 |
 | 相机被上次进程占用 | MF 报 `0xC00D3704` | 杀进程后等数秒再启动 |
 | 相对路径不绑死 CWD | 从 `build\` 启动也要能找到配置/模型 | 依次在 当前目录 / exe 目录 / exe 上一级 查找 |
-| `label_file` 必须与模型路径一起解析 | 只解析模型不解析标签 → 从 `build\` 启动时标签文件打不开，`decodeYolo` 静默回退内置 COCO 80 类名（第 0 类 `person`、第 1 类 `bicycle`），表现为「类别名与训练集完全不符」 | `main` 里对 `m_sLabelFile` 同样执行 `resolveExisting` 并写回配置；`YoloDetectStage` 打开失败时 `NAWA_LOGW` 显式告警，成功时打印条数与首条名称 |
 | 离线场景下 HTTP 上报会持续失败 | 服务端未启动 | 失败日志按 1/100 次节流；`drop_oldest` 不阻塞流水线 |
 
 ---

@@ -10,8 +10,11 @@ Usage:
     uv pip install ultralytics onnx onnxsim
     python scripts/export_onnx.py --model yolo11n --imgsz 640 --out models/yolo11n.onnx
 
-The export produces an anchor-free output of shape [1, 4 + nc, anchors] which is
-what src/postprocess/yolo_decode.cpp expects (output_layout = "v8").
+默认导出 anchor-free 输出 [1, 4 + nc, anchors]，对应 output_layout = "v8"
+（由 src/postprocess/yolo_decode.cpp 解码 + NMS）。
+
+加 --end2end 则导出 NMS 已内嵌的 [1, rows, 6]（x1,y1,x2,y2,score,cls），
+对应 output_layout = "end2end"，无需后处理 NMS —— YOLO26 原生支持该模式。
 """
 
 import argparse
@@ -25,13 +28,18 @@ def main() -> int:
     ap.add_argument("--imgsz", type=int, default=640)
     ap.add_argument("--out", default="models/yolo11n.onnx")
     ap.add_argument("--opset", type=int, default=12)
+    ap.add_argument("--end2end", action="store_true",
+                    help="导出 NMS 内嵌的 [1,rows,6] 输出（YOLO26 支持）")
     args = ap.parse_args()
 
     from ultralytics import YOLO  # imported lazily so --help works without deps
 
     model = YOLO(args.model if args.model.endswith(".pt") else f"{args.model}.pt")
-    exported = model.export(format="onnx", imgsz=args.imgsz, opset=args.opset,
-                            simplify=True, dynamic=False)
+    kwargs = dict(format="onnx", imgsz=args.imgsz, opset=args.opset, simplify=False,
+                  dynamic=False)
+    if args.end2end:
+        kwargs["end2end"] = True
+    exported = model.export(**kwargs)
 
     src = Path(str(exported))
     dst = Path(args.out)

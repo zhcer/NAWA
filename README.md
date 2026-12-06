@@ -40,7 +40,8 @@ Windows + NVIDIA GPU 上的**实时 YOLO 推理框架**，使用 C++17 编写，
 apps/nawa_demo/     命令行示例：装配六层组件、主循环、退出流程
 include/nawa/       分层头文件（common/config/io/preprocess/model/postprocess/sched/pipeline/result/report/preview/control）
 src/                与 include 对应的实现
-configs/            配置样例（default.json = GPU + HTTP，stdout.json = CPU + JSONL）
+configs/            配置样例（default.json = GPU + HTTP + COCO 80 类模型，
+                    stdout.json = CPU + JSONL，lan_preview.json = 局域网预览）
 models/             模型与标签文件（不入库）
 scripts/            依赖拉取、CUDA DLL 分阶段拷贝、模型导出、mock 服务端、数值校验、一键编译
 third_party/        nlohmann/json 单头文件
@@ -126,22 +127,63 @@ ctest --preset default
 
 框架期望 **anchor-free** 的 YOLO 导出（`1x(4+nc)xN` 或 end-to-end NMS-free 的 `1xNx6`，解码器按输出形状自动识别）。
 
+### 仓库自带的两套模型
+
+| 文件 | 类别 | 输出 | 用途 |
+|---|---|---|---|
+| `models/yolo26n.onnx` + `coco80.names` | **COCO 80 类** | `1x1000x6` | **默认**（`configs/default.json`），开源预训练 |
+| `models/best_yolo26.onnx` + `best_yolo26.names` | 3 类（diren/tou/zhunxin） | `1x300x6` | 本项目自训练模型，改两行配置即可切回 |
+
+切回自训练模型只需改三处（`configs/*.json`）：
+
+```jsonc
+"models": [{ "name": "yolo26", "path": "models/best_yolo26.onnx",
+             "label_file": "models/best_yolo26.names", ... }],
+"pipeline": { "stages": [{ "id": "det", "model": "yolo26", ... }] }
+```
+
+COCO 模型的来源与许可：由官方 **Ultralytics YOLO26** 权重（`Ultralytics/YOLO26`，**AGPL-3.0**）本地导出：
+
 ```powershell
-# 导出一个标准 Ultralytics 模型
-uv venv --python 3.12 .venv-export
-.venv-export\Scripts\activate
-uv pip install ultralytics onnx
+# 1) 装依赖（Python 3.12，隔离环境）
+python -m venv .venv-export
+.venv-export\Scripts\python -m pip install ultralytics onnx
+# 2) 下载官方权重（约 5.3 MB）
+curl.exe -L -o yolo26n.pt https://huggingface.co/Ultralytics/YOLO26/resolve/main/yolo26n.pt
+# 3) 导出 NMS 内嵌的 end2end ONNX（输出 [1,1000,6]，无需后处理 NMS）
+python scripts/export_onnx.py --model yolo26n.pt --imgsz 640 --opset 18 --end2end --out models/yolo26n.onnx
+```
+
+```powershell
+# 零参数启动即为 COCO 模型
+.\build\nawa_demo.exe
+start http://127.0.0.1:8081/
+```
+
+> ⚠️ Ultralytics 的权重与推理代码为 **AGPL-3.0**。商用闭源部署需向 Ultralytics 购买许可，
+> 或改用 Apache-2.0 的模型（如 YOLOX）并自行导出。本仓库仅把该 ONNX 作为**演示**用途提供。
+
+### 换成自己的模型
+
+导出后只需改两处配置，无需改代码：
+
+```jsonc
+"models": [{
+  "name": "yolo26n",
+  "path": "models/yolo26n.onnx",        // 模型路径（相对仓库根）
+  "label_file": "models/coco80.names",  // 一行一个类别名；缺省则回退内置 COCO 80 名
+  "output_layout": "end2end"            // 仅作说明：解码器按输出形状自动识别，实际不读取该字段
+}]
+```
+
+```powershell
+# 标准 anchor-free 导出（输出 [1, 4+nc, N]）
 python scripts/export_onnx.py --model yolo11n --imgsz 640 --out models/yolo11n.onnx
 ```
 
-`configs/*.json` 当前指向 `models/best_yolo26.onnx` 及其标签文件 `models/best_yolo26.names`（3 类）。
-换模型只需改 `models[].path` / `models[].label_file`；模型与标签均已在 `.gitignore` 中。
+解码器按输出形状自动分流：`1xNx6` 走 end2end（NMS 已内嵌），`1x(4+nc)xN` 或 `1xNx(4+nc)` 走 anchor-free + 内置 NMS。
 
-`models[].path` 与 `models[].label_file` 都会做相对路径解析（当前目录 → exe 目录 → exe 上一级），
-所以从 `build\` 目录直接启动也能找到模型与标签。如果标签文件确实缺失，启动日志会打
-`[WARN] stage 'det': label file not found ... falling back to built-in COCO 80 names`
-——此时叠加框的类别名（`person`/`bicycle`…）与模型训练集对不上，属于配置问题而非模型问题。
-正常时会有 `[INFO] stage 'det': loaded 3 label(s) from ... (first='diren')` 一行用于自证。
+模型与标签默认在 `.gitignore` 中，仅仓库自带的四个文件（两套模型 + 两个标签）被白名单放行。
 
 ---
 
@@ -172,7 +214,7 @@ python scripts/mock_server.py --port 8080            # 需要收 HTTP 上报时�
 
 | 参数 | 说明 |
 |---|---|
-| `--config <file>` | 可选。不传则自动加载 `configs/default.json`（全功能）；`stdout.json` = CPU + JSONL 兜底 |
+| `--config <file>` | 可选。不传则自动加载 `configs/default.json`（全功能 + COCO 80 类）；`stdout.json` = CPU + JSONL 兜底；`lan_preview.json` = 局域网预览 |
 | `--source <uri\|index>` | 覆盖数据源，如 `0` 或 `D:\video.mp4`（配合配置里 `"type":"file"`） |
 | `--backend cpu\|gpu` | 覆盖推理设备 |
 | `--report http\|stdout` | 覆盖上报方式 |
