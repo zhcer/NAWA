@@ -63,7 +63,7 @@
 
 | 层 | 目录 | 职责 | 明确不负责 |
 |---|---|---|---|
-| ① 图像输入层 | `io/`、`preprocess/` | 设备/文件采集、RGB32 协商、帧池槽位管理、letterbox 预处理 | 不认识推理与上报 |
+| ① 图像输入层 | `io/`、`preprocess/` | 设备/文件采集、原生 NV12 协商与 YUV→BGRA 转换、帧池槽位管理、letterbox 预处理 | 不认识推理与上报 |
 | ② 配置层 | `config/` | 单一 `AppConfig` schema；默认值→文件→环境变量→命令行；校验与快照序列化 | 不改运行期状态 |
 | ③ 调度层 | `sched/` | 有界任务队列 + 固定工作线程池；显式背压（`block` / `drop_oldest`）；统计 | 不认识阶段语义 |
 | ④ 编排层 | `pipeline/`、`model/`、`postprocess/` | 阶段 DAG 构建（含环检测）、就绪派发、fan-out/fan-in、阶段实现 | 不直接操作线程或 IO |
@@ -106,8 +106,8 @@ docs/        DESIGN.md（本文档）
 相机 (Media Foundation)
    │  ReadSample 同步阻塞取帧
    ▼
-IMFSourceReader ── RGB32 缓冲（驱动/软件转换）
-   │  memcpy 到帧池槽位（唯一一次整帧拷贝）
+IMFSourceReader ── 设备原生 NV12 缓冲（零协商开销，无 Video Processor）
+   │  nv12ToBgra(SSE2) 写入帧池槽位（1080p 约 3 ms）
    ▼
 FramePool[4] ──► FrameHandle (shared_ptr<Frame> + shared_ptr<Buffer>)
    │                句柄析构 → 槽位归还帧池
@@ -187,7 +187,7 @@ main()
  ├─ 预览层（旁路）：PreviewHub → MjpegSink(start，期间注入控制面路由) → RtpSink(start)
  │      失败只告警并降级，不影响主流水线
  ├─ 编排层：PipelineRuntime::build(DAG + 环检测)
- ├─ 图像输入层：createMediaFoundationSource → open（RGB32 协商，打印 nominal fps）
+ ├─ 图像输入层：createMediaFoundationSource → open（原生 NV12 协商，打印 nominal fps）
  └─ 进入主循环
 ```
 
@@ -252,7 +252,8 @@ submit(ctx)
 ```
 HTTP 线程: POST /api/source → CommandQueue.pushSource(seq)
 主循环:   takeSource(cmd)
-            ├─ 目标配置与当前一致 → 直接回 ok（MF 重开代价 5~7 s，不白付）
+            ├─ 目标配置与当前一致 → 直接回 ok（不做任何动作）
+            ├─ 同设备但只改尺寸 → 拒绝并保持原流（驱动缺陷，见第 7 章）
             └─ 否则：
                  stats.state = opening
                  runtime->waitIdle()   // 在途帧全部落地
@@ -322,7 +323,7 @@ g_bStop（Ctrl+C / --seconds N / --frames N）
 | `preview.overlay / jpeg_quality / fps` | 🟢 热改 | `PreviewHub/updateConfig`、`MjpegSink/updateConfig` |
 | `preview.width / height` | 🟡 条件热改 | RTP 关闭时可热改；RTP 开启时编码器与 SDP 已固化 → `requires_restart` |
 | `logging.level` | 🟢 热改 | `setLogLevel` 立即生效 |
-| `source.index / width / height / fps / type` | 🟡 重开源 | 命令队列 + 主循环执行（5~7 s） |
+| `source.index / width / height / fps / type` | 🟡 切源 | 命令队列 + 主循环执行；同设备同尺寸为 no-op，尺寸变更被拒绝 |
 | 流水线拓扑、`models`、`device`、`backend`、`scheduler`、`preprocess`、`report`、`preview.http_port`、`preview.rtp_*`、`preview.webrtc_*` | 🔴 需重启 | 返回 `requires_restart`，页面黄条提示 |
 
 配置改动**只作用于内存**，不写回 `configs/*.json`。
@@ -343,8 +344,12 @@ g_bStop（Ctrl+C / --seconds N / --frames N）
 | H.264 编码器尺寸在 `open` 时固化 | NV12 缓冲按该尺寸分配 | 尺寸不符的帧直接丢弃；热改尺寸归 `requires_restart` |
 | `CreateStreamOnHGlobal` 必须传 `fDeleteOnRelease=FALSE` | 否则 `IStream::Release` 与 `GlobalFree` 双重释放 → 堆损坏 | 由 `encodeJpegBgr` 统一释放一次 |
 | 相机被上次进程占用 | MF 报 `0xC00D3704` | 杀进程后等数秒再启动 |
-| 驱动对 `SetCurrentMediaType(RGB32 + 任意尺寸)` 返回 `S_OK` 却静默忽略尺寸 | 本机 USB 相机实测：等 5 s，输出仍是原生 1920x1080 | 先用 `GetNativeMediaType` 枚举原生模式；命中非默认尺寸时走**两步协商**（先切原生类型再同尺寸转 RGB32），未命中原生列表则打 `WARN` 并保持原生尺寸 |
-| `SetCurrentMediaType(RGB32)` 固定耗 4.8~6.8 s | Video Processor 初始化 + USB 带宽重配，与分辨率大小无关 | 目标配置与当前一致时直接返回 `ok` 不重开；只想改预览画面大小用 `preview.width/height`（热改、零等待） |
+| 驱动对 `SetCurrentMediaType(RGB32 + 任意尺寸)` 返回 `S_OK` 却静默忽略尺寸 | 本机 USB 相机实测：等 5 s，输出仍是原生 1920x1080 | 采集改走**原生 NV12** 类型匹配（0 ms），颜色由 `nv12ToBgra` 自行转换 |
+| 相机出流后改媒体类型（含仅改尺寸）会让流永久停摆 | 本机驱动实测：先回一个 `MF_SOURCE_READERF_STREAMTICK` 再无声；`Flush`/`Stop+Shutdown`/`MFShutdown`/复用读取器均无效 | 运行时**拒绝**分辨率变更；同尺寸切换保持现状不做动作；要改采集尺寸就重启进程 |
+| 同设备"原地重配"连重建帧池都会导致停流 | 实测：no-op 存活，重建 `FramePool` 即阻塞 | 同尺寸切源完全不做动作（不重建池、不碰 MF） |
+| 硬重开后设备可能不再出样本 | 驱动释放相机后需要数秒才真正停流 | `close()` 用 `Stop+Shutdown`，重开前等 `kDeviceSettleMs`（4.5 s）；仅用于切设备索引 |
+| 相机只提供 NV12/MJPG/YUY2，无 RGB32 | 原生模式枚举结果（71 个组合 / 6 种尺寸） | NV12 直接匹配；非 NV12 兜底才回退 RGB32（会走 Video Processor） |
+| `nv12ToBgra` 必须 SSE2 | 标量实现在 Debug 构建下 1080p 需 ~50 ms（掉到 20 fps） | SSE2 版 2.7~3 ms，30 fps 稳定 |
 | 相对路径不绑死 CWD | 从 `build\` 启动也要能找到配置/模型 | 依次在 当前目录 / exe 目录 / exe 上一级 查找 |
 | 离线场景下 HTTP 上报会持续失败 | 服务端未启动 | 失败日志按 1/100 次节流；`drop_oldest` 不阻塞流水线 |
 

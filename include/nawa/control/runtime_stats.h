@@ -11,6 +11,8 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace nawa {
 
@@ -132,6 +134,14 @@ public:
     void setSourceState(const std::string& sState, const std::string& sError);
 
     /**
+     * @fn setSourceModes
+     * @brief 更新采集设备支持的原生分辨率列表
+     * @param[in] vecModes 分辨率列表，元素为 (宽, 高)
+     * @return 无
+     */
+    void setSourceModes(const std::vector<std::pair<int32_t, int32_t>>& vecModes);
+
+    /**
      * @fn setPreview
      * @brief 更新预览层计数
      * @param[in] stCounters 预览计数
@@ -195,6 +205,7 @@ private:
     std::string m_sSourceName;
     std::string m_sSourceState = "idle";
     std::string m_sSourceError;
+    std::vector<std::pair<int32_t, int32_t>> m_vecSourceModes;
     PreviewCounters m_stPreview;
     std::string m_sReportType = "http";
     int64_t m_s64UptimeSec = 0;

@@ -9,6 +9,8 @@
 #include <cstddef>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "nawa/common/frame.h"
 #include "nawa/config/config.h"
@@ -76,6 +78,13 @@ public:
      * @return 槽位总数
      */
     virtual size_t getSlotCount() const;
+
+    /**
+     * @fn getNativeModes
+     * @brief 获取设备原生支持的分辨率列表（供调试台下拉框）
+     * @return 分辨率列表，元素为 (宽, 高)；未知时为空
+     */
+    virtual const std::vector<std::pair<int32_t, int32_t>>& getNativeModes() const;
 };
 
 /**

@@ -491,6 +491,7 @@ int main(int argc, char** argv) {
         stActiveSource = stCfg.m_stSource;
         stStats.setSource(stActiveSource.m_sType, stActiveSource.m_s32Index,
                           upSource->getStreamId());
+        stStats.setSourceModes(upSource->getNativeModes());
         stStats.setSourceState("ok", "");
 
         szLimit = static_cast<size_t>(std::max(4, stCfg.m_stScheduler.m_s32QueueCapacity));
@@ -529,7 +530,7 @@ int main(int argc, char** argv) {
                     stStats.setSourceState("opening", "");
                     upRuntime->waitIdle();
                     upReporter->flush();
-                    upSource->close();
+                    // 不在这里 close：open() 内部会判断能否原地重配（同设备换分辨率无需释放设备）
                     if (false == upSource->open(stSourceCmd.m_stCfg, sErr)) {
                         NAWA_LOGW("source switch failed: %s; rolling back", sErr.c_str());
                         if (false == upSource->open(stActiveSource, sRollbackErr)) {
@@ -539,13 +540,15 @@ int main(int argc, char** argv) {
                             break;  // 无可用输入源，进入收尾
                         }
                         stQueue.reportResult(stSourceCmd.m_u64Seq, false, sErr);
-                        stStats.setSourceState("error", sErr);
+                        // 回滚成功：旧源仍在正常出流，state 保持 ok，拒绝原因放在 error 字段
+                        stStats.setSourceState("ok", sErr);
                     } else {
                         stActiveSource = stSourceCmd.m_stCfg;
                         stQueue.reportResult(stSourceCmd.m_u64Seq, true, "");
                         stStats.setSourceState("ok", "");
                         stStats.setSource(stActiveSource.m_sType, stActiveSource.m_s32Index,
                                           upSource->getStreamId());
+                        stStats.setSourceModes(upSource->getNativeModes());
                         NAWA_LOGI("source switched: %s", upSource->getStreamId().c_str());
                     }
                     tpLastStat = nawa::now();

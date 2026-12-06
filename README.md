@@ -341,7 +341,7 @@ HTTP 线程 ──/api/*──> RuntimeTunables（原子量） ──现读─�
 | `pipeline.stages[].conf / iou / max_det / every_n_frames` | 🟢 下一帧生效 |
 | `preview.overlay / jpeg_quality / fps / width / height` | 🟢 下一个发布周期生效 |
 | `logging.level` | 🟢 立即生效 |
-| `source.index / width / height / fps / type` | 🟡 需重开设备（走命令队列） |
+| `source.index / width / height / fps / type` | 🟡 切源：同设备同尺寸为 no-op；尺寸变更被拒绝（见下） |
 | 流水线拓扑、`models`、`device`、`backend`、`scheduler`、`report`、`preview.http_port`、`preview.rtp_*` | 🔴 需重启进程 |
 
 ```powershell
@@ -359,22 +359,23 @@ curl.exe -X POST -H "Content-Type: application/json" `
   http://127.0.0.1:8081/api/source
 ```
 
-注意：切换设备时主循环会 `waitIdle → close → open`，Media Foundation 重新激活相机通常需要
-**5~7 秒**（期间预览暂停，接口返回 `state=opening`）；目标配置与实际一致时直接返回 `ok`，不做重开。
-耗时几乎全部落在 `SetCurrentMediaType(RGB32)`（本机实测约 4.8~6.8 s，是 Video Processor 初始化 +
-USB 带宽重配的代价，与分辨率大小无关）。
+采集侧：`configureOutput` 用 `GetNativeMediaType` 枚举设备原生模式，**优先选原生 NV12**（本机提供
+NV12/MJPG/YUY2，没有 RGB32）。用原生类型匹配后 `SetCurrentMediaType` 只需 **0 ms**，颜色转换由
+`nv12ToBgra`（SSE2，1080p 约 3 ms）在 `readNext` 里完成。早期直接请求 RGB32 会迫使 MF 插入
+Video Processor MFT，单次协商要 **4.8 s** 且会把热重开的流弄死，已弃用。
 
-`configureOutput` 会先用 `GetNativeMediaType` 枚举设备真实支持的原生模式，再按结果决定协商方式：
+运行时切源规则（本机 USB 相机驱动限制，已实测）：
 
-| 请求尺寸 | 行为 | 实测 |
-|---|---|---|
-| 与原生首选模式相同（如 1920x1080） | 跳过尺寸，直接用原生尺寸 | ~4.8 s |
-| 命中其他原生模式（如 640x480） | **两步协商**：先把上游切到该尺寸的原生类型，再同尺寸转 RGB32 | ~6.8 s，真正生效 |
-| 不在原生列表（如 800x600） | 打 `WARN` 并保持原生尺寸，不发起无效协商 | ~4.8 s，`/api/stats` 显示实际尺寸 |
+| 场景 | 行为 |
+|---|---|
+| 同设备、同分辨率（仅 fps 或颜色字段变化） | 完全不做动作，直接返回 `ok`，流不中断 |
+| 同设备、**修改分辨率** | **拒绝**并保持原流：日志 `reject resize ...`，`POST /api/source` 返回失败 + 原因，`state` 保持 `ok` |
+| 切换设备索引 | 只能硬重开（`Stop+Shutdown → 等驱动停流 ~4.5 s → 重开`） |
 
-> 早期实现直接请求「RGB32 + 任意尺寸」，本机驱动会返回 `S_OK` 却静默忽略 `MF_MT_FRAME_SIZE`，
-> 表现为「等 5 秒但画面尺寸没变」。只想改预览画面大小而不想等设备重配时，请改用
-> `preview.width / preview.height`（可热改、零等待）。
+> **为什么不能运行时改分辨率**：本机相机驱动在开始出流之后修改媒体类型（哪怕只是换尺寸）会让
+> `ReadSample` 永久阻塞（先回一个 `MF_SOURCE_READERF_STREAMTICK` 再无声），`Flush`、`Stop+Shutdown`、
+> 复用读取器、`MFShutdown` 后重进都救不回来。**要改采集分辨率请重启进程**（改 `configs/*.json` 的
+> `source.width/height`）；只想让画面变小请用 `preview.width / preview.height`（热改、零等待、零风险）。
 配置改动**只作用于内存**，不写回配置文件。
 
 ### WebRTC（暂缓）

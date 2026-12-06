@@ -143,17 +143,13 @@ button.mini{padding:1px 7px;font-size:11px}
   <section class="card" id="card-source">
     <h2>输入源</h2>
     <select id="dev"></select>
-    <div class="row"><label>分辨率</label>
-      <select id="devres" style="flex:1 1 auto">
-        <option value="0x0">跟随设备原生</option>
-        <option value="1920x1080">1920x1080</option>
-        <option value="1280x720" selected>1280x720</option>
-        <option value="640x480">640x480</option>
-      </select>
-    </div>
+    <div class="row"><label>采集分辨率</label><span class="kv" id="srcRes">-</span></div>
+    <div class="kv" id="srcModes" style="color:var(--dim)"></div>
     <div class="row"><label>帧率</label><input type="number" id="devfps" value="30" min="1" max="240">
       <span class="spacer"></span><button class="primary" id="btnSrc">切换</button></div>
     <div class="kv" id="srcState"></div>
+    <div class="kv" id="srcErr" style="color:#e0a030;white-space:pre-wrap"></div>
+    <div class="kv" style="color:var(--dim)">采集分辨率由配置文件 source.width/height 决定，改动需重启进程；只想改画面大小请用「预览与日志设置」卡片的预览宽/高</div>
   </section>
 
   <section class="card" id="card-detect">
@@ -167,6 +163,10 @@ button.mini{padding:1px 7px;font-size:11px}
   <section class="card" id="card-preview">
     <h2>预览与日志设置</h2>
     <div class="row"><label>叠加框</label><input type="checkbox" id="p_overlay"><span class="spacer"></span></div>
+    <div class="row"><label>预览宽</label><input type="number" id="p_pw" min="0" max="7680" step="2">
+      <label>高</label><input type="number" id="p_ph" min="0" max="4320" step="2"></div>
+    <div class="kv" style="color:var(--dim)">0 = 跟随采集尺寸；填具体值只缩放预览输出（MJPEG/RTP），不影响采集与推理</div>
+    <div class="kv" style="color:var(--dim)">注意：RTP 开启时改预览尺寸需重启（H.264 编码器与 SDP 已按旧尺寸固化）；只用网页 MJPEG 预览时可关掉 RTP 以便热改</div>
     <div class="row"><label>JPEG 质量</label><input type="range" id="p_quality" min="10" max="100" step="1"><span class="val" id="v_quality"></span></div>
     <div class="row"><label>推流帧率</label><input type="range" id="p_pfps" min="1" max="60" step="1"><span class="val" id="v_pfps"></span></div>
     <div class="row"><label>日志级别</label>
@@ -271,7 +271,12 @@ async function refreshStats() {
     if (st.source) {
       const res = (st.source.width && st.source.height) ? (st.source.width + 'x' + st.source.height) : '-';
       $('srcinfo').textContent = '设备 ' + st.source.name + ' · ' + res + ' · ' + st.source.type + ' · ' + st.source.state;
-      if (st.source.state === 'error') $('srcState').textContent = '错误：' + st.source.error;
+      $('srcRes').textContent = res;
+      const modes = Array.isArray(st.source.modes) ? st.source.modes : [];
+      $('srcModes').textContent = modes.length
+        ? ('设备原生模式：' + modes.map((m) => m[0] + 'x' + m[1]).join('、'))
+        : '';
+      $('srcErr').textContent = st.source.error ? ('上次请求：' + st.source.error) : '';
     }
     fpsHist.push(st.fps ? st.fps.submit : 0);
     if (fpsHist.length > 60) fpsHist.shift();
@@ -407,8 +412,7 @@ async function loadDevices() {
   } catch (e) { $('srcState').textContent = '设备枚举失败'; }
 }
 async function applySource() {
-  const [w, h] = $('devres').value.split('x').map(Number);
-  const body = { index: Number($('dev').value), width: w, height: h, fps: Number($('devfps').value), type: 'camera' };
+  const body = { index: Number($('dev').value), fps: Number($('devfps').value), type: 'camera' };
   $('srcState').textContent = '切换中…';
   try {
     const r = await getJson('/api/source', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -444,6 +448,8 @@ async function loadConfig() {
     }
     const pv = cfg.preview || {};
     $('p_overlay').checked = !!pv.overlay;
+    $('p_pw').value = pv.width || 0;
+    $('p_ph').value = pv.height || 0;
     $('p_quality').value = pv.jpeg_quality || 70;
     $('p_pfps').value = pv.fps || 30;
     $('p_loglevel').value = (cfg.logging && cfg.logging.level) || 'info';
@@ -457,7 +463,8 @@ async function applyTunables() {
   const patch = {
     pipeline: { stages: [{ id: stageId, conf: Number($('p_conf').value), iou: Number($('p_iou').value),
                            max_det: Number($('p_maxdet').value), every_n_frames: Number($('p_everyn').value) }] },
-    preview: { overlay: $('p_overlay').checked, jpeg_quality: Number($('p_quality').value), fps: Number($('p_pfps').value) },
+    preview: { overlay: $('p_overlay').checked, jpeg_quality: Number($('p_quality').value), fps: Number($('p_pfps').value),
+               width: Number($('p_pw').value), height: Number($('p_ph').value) },
     logging: { level: $('p_loglevel').value }
   };
   try {

@@ -203,6 +203,19 @@ void RuntimeStats::setSourceState(const std::string& sState, const std::string& 
 }
 
 /**
+ * @fn setSourceModes
+ * @brief 更新采集设备支持的原生分辨率列表
+ * @param[in] vecModes 分辨率列表，元素为 (宽, 高)
+ * @return 无
+ */
+void RuntimeStats::setSourceModes(const std::vector<std::pair<int32_t, int32_t>>& vecModes) {
+    std::lock_guard<std::mutex> stLock(m_mu);
+
+    m_vecSourceModes = vecModes;
+    return;
+}
+
+/**
  * @fn setPreview
  * @brief 更新预览层计数
  * @param[in] stCounters 预览计数
@@ -264,12 +277,16 @@ void RuntimeStats::getCounters(uint64_t& u64Captured, uint64_t& u64Submitted) co
 std::string RuntimeStats::toJson() const {
     Json jRoot;
     Json jPerClass = Json::object();
+    Json jModes = Json::array();
     std::string sRet;
 
     {
         std::lock_guard<std::mutex> stLock(m_mu);
         for (const auto& stPair : m_mapPerClass) {
             jPerClass[stPair.first] = stPair.second;
+        }
+        for (const auto& stMode : m_vecSourceModes) {
+            jModes.push_back({stMode.first, stMode.second});
         }
         jRoot["uptime_s"] = m_s64UptimeSec;
         jRoot["fps"] = {{"capture", round1(m_d64FpsCapture)}, {"submit", round1(m_d64FpsSubmit)}};
@@ -286,6 +303,7 @@ std::string RuntimeStats::toJson() const {
                            {"name", m_sSourceName},
                            {"width", m_s32Width},
                            {"height", m_s32Height},
+                           {"modes", jModes},
                            {"error", m_sSourceError}};
         jRoot["latency_ms"] = {{"pre", round1(m_d64PreMs)},
                                {"infer", round1(m_d64InferMs)},
