@@ -360,8 +360,21 @@ curl.exe -X POST -H "Content-Type: application/json" `
 ```
 
 注意：切换设备时主循环会 `waitIdle → close → open`，Media Foundation 重新激活相机通常需要
-**3~6 秒**（期间预览暂停，接口返回 `state=opening`）；目标配置与实际一致时直接返回 `ok`，不做重开。
-若驱动不接受请求的分辨率，会按 `configureOutput` 的既有逻辑退回原生尺寸，`/api/stats` 里显示的是实际尺寸。
+**5~7 秒**（期间预览暂停，接口返回 `state=opening`）；目标配置与实际一致时直接返回 `ok`，不做重开。
+耗时几乎全部落在 `SetCurrentMediaType(RGB32)`（本机实测约 4.8~6.8 s，是 Video Processor 初始化 +
+USB 带宽重配的代价，与分辨率大小无关）。
+
+`configureOutput` 会先用 `GetNativeMediaType` 枚举设备真实支持的原生模式，再按结果决定协商方式：
+
+| 请求尺寸 | 行为 | 实测 |
+|---|---|---|
+| 与原生首选模式相同（如 1920x1080） | 跳过尺寸，直接用原生尺寸 | ~4.8 s |
+| 命中其他原生模式（如 640x480） | **两步协商**：先把上游切到该尺寸的原生类型，再同尺寸转 RGB32 | ~6.8 s，真正生效 |
+| 不在原生列表（如 800x600） | 打 `WARN` 并保持原生尺寸，不发起无效协商 | ~4.8 s，`/api/stats` 显示实际尺寸 |
+
+> 早期实现直接请求「RGB32 + 任意尺寸」，本机驱动会返回 `S_OK` 却静默忽略 `MF_MT_FRAME_SIZE`，
+> 表现为「等 5 秒但画面尺寸没变」。只想改预览画面大小而不想等设备重配时，请改用
+> `preview.width / preview.height`（可热改、零等待）。
 配置改动**只作用于内存**，不写回配置文件。
 
 ### WebRTC（暂缓）

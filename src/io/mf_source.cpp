@@ -14,9 +14,12 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "nawa/common/log.h"
 #include "nawa/io/frame_pool.h"
@@ -78,6 +81,25 @@ void mfRelease() {
 }
 
 namespace {
+
+// 单个流可枚举的原生媒体类型上限，避免个别驱动异常时死循环
+constexpr DWORD kMaxNativeTypes = 128;
+// 未匹配到任何原生媒体类型时的哨兵下标
+constexpr size_t kInvalidIndex = static_cast<size_t>(-1);
+
+/**
+ * @fn getElapsedMs
+ * @brief 计算自某个时间点以来的毫秒数（用于诊断耗时分布）
+ * @param[in] tpStart 起始时间点
+ * @return 毫秒数
+ */
+double getElapsedMs(std::chrono::steady_clock::time_point tpStart) {
+    double d64Ret = 0.0;
+
+    d64Ret = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tpStart)
+                 .count();
+    return d64Ret;
+}
 
 /**
  * @fn widen
@@ -368,6 +390,39 @@ private:
     }
 
     /**
+     * @fn collectNativeTypes
+     * @brief 收集当前流的全部设备原生媒体类型（保持驱动给出的原始子类型与尺寸）
+     * @param[out] vecTypes 原生媒体类型列表
+     * @return 收集到的个数；0 表示无原生格式；-1 表示读取器不可用
+     */
+    int32_t collectNativeTypes(std::vector<ComPtr<IMFMediaType>>& vecTypes) {
+        int32_t s32Ret = -1;
+        DWORD u32Stream = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
+        DWORD u32Idx = 0;
+        HRESULT hResult = S_OK;
+        ComPtr<IMFMediaType> spType;
+
+        vecTypes.clear();
+        do {
+            if (nullptr == m_spReader.Get()) {
+                break;
+            }
+            s32Ret = 0;
+            for (u32Idx = 0; u32Idx < kMaxNativeTypes; ++u32Idx) {
+                spType.Reset();
+                hResult = m_spReader->GetNativeMediaType(u32Stream, u32Idx, spType.GetAddressOf());
+                if (FAILED(hResult) || nullptr == spType.Get()) {
+                    break;  // 越界索引即枚举结束
+                }
+                vecTypes.push_back(spType);
+            }
+            s32Ret = static_cast<int32_t>(vecTypes.size());
+        } while (0);
+
+        return s32Ret;
+    }
+
+    /**
      * @fn configureOutput
      * @brief 创建 SourceReader 并协商 RGB32 输出格式
      * @param[in] stCfg 数据源配置
@@ -384,6 +439,23 @@ private:
         UINT32 u32Height = 0;
         UINT32 u32StrideAttr = 0;
         DWORD u32Stream = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
+        std::chrono::steady_clock::time_point tpMark = std::chrono::steady_clock::now();
+        std::vector<ComPtr<IMFMediaType>> vecNativeTypes;
+        std::vector<std::pair<uint32_t, uint32_t>> vecNativeSizes;
+        std::pair<uint32_t, uint32_t> stWantSize{0, 0};
+        std::pair<uint32_t, uint32_t> stNativeSize{0, 0};
+        ComPtr<IMFMediaType> spNativeMatched;
+        std::string sSizes;
+        int32_t s32NativeCount = 0;
+        UINT32 u32NativeWidth = 0;
+        UINT32 u32NativeHeight = 0;
+        size_t szIdx = 0;
+        size_t szMatched = kInvalidIndex;
+        bool bWantSize = false;
+        bool bSizeNative = false;
+        bool bSizeIsDefault = false;
+        bool bNegotiate = false;
+        bool bDuplicated = false;
         auto setUpMediaType = [this, &stCfg, u32Stream](bool bWithSize) {
             ComPtr<IMFMediaType> spType;
 
@@ -404,6 +476,7 @@ private:
             spAttrs->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
             spAttrs->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
 
+            tpMark = std::chrono::steady_clock::now();
             if (true == m_bFileMode) {
                 hResult = MFCreateSourceReaderFromURL(widen(m_sUriHint).c_str(), spAttrs.Get(),
                                                       m_spReader.GetAddressOf());
@@ -411,6 +484,7 @@ private:
                 hResult = MFCreateSourceReaderFromMediaSource(m_spSource.Get(), spAttrs.Get(),
                                                               m_spReader.GetAddressOf());
             }
+            NAWA_LOGD("mf: CreateSourceReader %.0f ms", getElapsedMs(tpMark));
             if (FAILED(hResult)) {
                 sErr = "MFCreateSourceReader failed: 0x" +
                        std::to_string(static_cast<unsigned>(hResult));
@@ -421,9 +495,109 @@ private:
                 break;
             }
 
-            hResult = setUpMediaType(true);
-            if (FAILED(hResult)) {
-                hResult = setUpMediaType(false);  // 驱动不支持缩放时退回原生尺寸
+            // 先枚举设备真实支持的原生模式：部分 USB 相机对「RGB32 + 非原生尺寸」直接返回
+            // S_OK 却静默忽略 MF_MT_FRAME_SIZE，白白付出 5 秒掉流重配代价且毫无效果。
+            // 因此改为两步协商：① 先把上游流切到目标尺寸的设备原生类型（保留 MJPG/NV12 等
+            // 原生子类型）；② 再在同一尺寸上请求 RGB32，仅由 Video Processor 做色彩转换。
+            // 请求尺寸不在原生列表里时不动采集，缩放交给预览层（preview.width/height 可热改）。
+            vecNativeTypes.clear();
+            s32NativeCount = collectNativeTypes(vecNativeTypes);
+            bWantSize = (0 < stCfg.m_s32Width && 0 < stCfg.m_s32Height);
+            if (true == bWantSize) {
+                stWantSize = std::make_pair(static_cast<uint32_t>(stCfg.m_s32Width),
+                                            static_cast<uint32_t>(stCfg.m_s32Height));
+                for (szIdx = 0; szIdx < vecNativeTypes.size(); ++szIdx) {
+                    u32NativeWidth = 0;
+                    u32NativeHeight = 0;
+                    if (FAILED(MFGetAttributeSize(vecNativeTypes[szIdx].Get(), MF_MT_FRAME_SIZE,
+                                                  &u32NativeWidth, &u32NativeHeight))) {
+                        continue;
+                    }
+                    if (stWantSize.first == u32NativeWidth && stWantSize.second == u32NativeHeight) {
+                        szMatched = szIdx;
+                        break;
+                    }
+                }
+                bSizeNative = (kInvalidIndex != szMatched);
+                bSizeIsDefault = (0 == szMatched);
+                if (true == bSizeNative) {
+                    spNativeMatched = vecNativeTypes[szMatched];
+                }
+            }
+            if (0 < s32NativeCount) {
+                vecNativeSizes.clear();
+                for (const auto& spType : vecNativeTypes) {
+                    u32NativeWidth = 0;
+                    u32NativeHeight = 0;
+                    if (FAILED(MFGetAttributeSize(spType.Get(), MF_MT_FRAME_SIZE, &u32NativeWidth,
+                                                  &u32NativeHeight)) ||
+                        0 == u32NativeWidth || 0 == u32NativeHeight) {
+                        continue;
+                    }
+                    stNativeSize = std::make_pair(u32NativeWidth, u32NativeHeight);
+                    bDuplicated = false;
+                    for (const auto& stExist : vecNativeSizes) {
+                        if (stExist == stNativeSize) {
+                            bDuplicated = true;
+                            break;
+                        }
+                    }
+                    if (false == bDuplicated) {
+                        vecNativeSizes.push_back(stNativeSize);
+                    }
+                }
+                sSizes.clear();
+                for (const auto& stSize : vecNativeSizes) {
+                    if (false == sSizes.empty()) {
+                        sSizes += ", ";
+                    }
+                    sSizes += std::to_string(stSize.first) + "x" + std::to_string(stSize.second);
+                }
+                NAWA_LOGD("mf: native modes %d format(s), %zu size(s): %s", s32NativeCount,
+                          vecNativeSizes.size(), sSizes.c_str());
+            }
+            if (true == bSizeNative) {
+                NAWA_LOGD("mf: requested %ux%u found in native modes (index=%zu, is_default=%d)",
+                          stWantSize.first, stWantSize.second, szMatched,
+                          (true == bSizeIsDefault) ? 1 : 0);
+            } else if (true == bWantSize && 0 < s32NativeCount) {
+                NAWA_LOGW("mf: requested %dx%d not offered by device (%d native mode(s)); "
+                          "keep native output and downscale via preview.width/height instead",
+                          stCfg.m_s32Width, stCfg.m_s32Height, s32NativeCount);
+            }
+            // 枚举失败（<0）或无原生格式（==0）时退回旧的“先试请求尺寸”策略
+            bNegotiate = (true == bWantSize) &&
+                         ((0 >= s32NativeCount) || (true == bSizeNative && false == bSizeIsDefault));
+
+            tpMark = std::chrono::steady_clock::now();
+            if (true == bNegotiate) {
+                hResult = S_OK;
+                if (kInvalidIndex != szMatched) {
+                    // 第一步：上游切到目标尺寸的原生类型（这一步才会真正重新协商 USB 带宽）
+                    hResult = m_spReader->SetCurrentMediaType(u32Stream, nullptr,
+                                                              spNativeMatched.Get());
+                    NAWA_LOGD("mf: SetCurrentMediaType(native %ux%u) hr=0x%08x %.0f ms",
+                              stWantSize.first, stWantSize.second,
+                              static_cast<unsigned>(hResult), getElapsedMs(tpMark));
+                }
+                if (SUCCEEDED(hResult)) {
+                    // 第二步：同尺寸转 RGB32，仅由 Video Processor 做色彩空间转换
+                    tpMark = std::chrono::steady_clock::now();
+                    hResult = setUpMediaType(true);
+                    NAWA_LOGD("mf: SetCurrentMediaType(rgb32 %dx%d) hr=0x%08x %.0f ms",
+                              stCfg.m_s32Width, stCfg.m_s32Height,
+                              static_cast<unsigned>(hResult), getElapsedMs(tpMark));
+                }
+                if (FAILED(hResult)) {
+                    tpMark = std::chrono::steady_clock::now();
+                    hResult = setUpMediaType(false);  // 协商失败时退回原生尺寸
+                    NAWA_LOGD("mf: SetCurrentMediaType(native) hr=0x%08x %.0f ms",
+                              static_cast<unsigned>(hResult), getElapsedMs(tpMark));
+                }
+            } else {
+                hResult = setUpMediaType(false);
+                NAWA_LOGD("mf: SetCurrentMediaType(native) hr=0x%08x %.0f ms (resize skipped)",
+                          static_cast<unsigned>(hResult), getElapsedMs(tpMark));
             }
             if (FAILED(hResult)) {
                 sErr = "cannot negotiate RGB32 output: 0x" +

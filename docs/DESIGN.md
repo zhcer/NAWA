@@ -252,7 +252,7 @@ submit(ctx)
 ```
 HTTP 线程: POST /api/source → CommandQueue.pushSource(seq)
 主循环:   takeSource(cmd)
-            ├─ 目标配置与当前一致 → 直接回 ok（MF 重开代价 3~6 s，不白付）
+            ├─ 目标配置与当前一致 → 直接回 ok（MF 重开代价 5~7 s，不白付）
             └─ 否则：
                  stats.state = opening
                  runtime->waitIdle()   // 在途帧全部落地
@@ -322,7 +322,7 @@ g_bStop（Ctrl+C / --seconds N / --frames N）
 | `preview.overlay / jpeg_quality / fps` | 🟢 热改 | `PreviewHub/updateConfig`、`MjpegSink/updateConfig` |
 | `preview.width / height` | 🟡 条件热改 | RTP 关闭时可热改；RTP 开启时编码器与 SDP 已固化 → `requires_restart` |
 | `logging.level` | 🟢 热改 | `setLogLevel` 立即生效 |
-| `source.index / width / height / fps / type` | 🟡 重开源 | 命令队列 + 主循环执行（3~6 s） |
+| `source.index / width / height / fps / type` | 🟡 重开源 | 命令队列 + 主循环执行（5~7 s） |
 | 流水线拓扑、`models`、`device`、`backend`、`scheduler`、`preprocess`、`report`、`preview.http_port`、`preview.rtp_*`、`preview.webrtc_*` | 🔴 需重启 | 返回 `requires_restart`，页面黄条提示 |
 
 配置改动**只作用于内存**，不写回 `configs/*.json`。
@@ -343,6 +343,8 @@ g_bStop（Ctrl+C / --seconds N / --frames N）
 | H.264 编码器尺寸在 `open` 时固化 | NV12 缓冲按该尺寸分配 | 尺寸不符的帧直接丢弃；热改尺寸归 `requires_restart` |
 | `CreateStreamOnHGlobal` 必须传 `fDeleteOnRelease=FALSE` | 否则 `IStream::Release` 与 `GlobalFree` 双重释放 → 堆损坏 | 由 `encodeJpegBgr` 统一释放一次 |
 | 相机被上次进程占用 | MF 报 `0xC00D3704` | 杀进程后等数秒再启动 |
+| 驱动对 `SetCurrentMediaType(RGB32 + 任意尺寸)` 返回 `S_OK` 却静默忽略尺寸 | 本机 USB 相机实测：等 5 s，输出仍是原生 1920x1080 | 先用 `GetNativeMediaType` 枚举原生模式；命中非默认尺寸时走**两步协商**（先切原生类型再同尺寸转 RGB32），未命中原生列表则打 `WARN` 并保持原生尺寸 |
+| `SetCurrentMediaType(RGB32)` 固定耗 4.8~6.8 s | Video Processor 初始化 + USB 带宽重配，与分辨率大小无关 | 目标配置与当前一致时直接返回 `ok` 不重开；只想改预览画面大小用 `preview.width/height`（热改、零等待） |
 | 相对路径不绑死 CWD | 从 `build\` 启动也要能找到配置/模型 | 依次在 当前目录 / exe 目录 / exe 上一级 查找 |
 | 离线场景下 HTTP 上报会持续失败 | 服务端未启动 | 失败日志按 1/100 次节流；`drop_oldest` 不阻塞流水线 |
 
