@@ -130,6 +130,8 @@ private:
     int32_t m_s32PreviewWidth = 0;
     int32_t m_s32PreviewHeight = 0;
     std::string m_sLogLevel = "info";
+    // RTP 会话的分辨率是编码器与 SDP 的一部分，运行期不能改
+    bool m_bRtpEnabled = false;
 };
 
 }  // namespace nawa

@@ -186,10 +186,23 @@ void RtpSink::loop() {
     PreviewSnapshotPtr spSnap;
     H264Frame stFrame;
     std::string sErr;
+    bool bSizeWarned = false;
 
     while (false == m_bStop.load()) {
         spSnap = m_spHub->waitSnapshot(u64Seq, 200);
         if (nullptr == spSnap.get()) {
+            continue;
+        }
+        // 编码器（含 NV12 缓冲）在 open 时按固定尺寸分配；尺寸不符的帧必须丢弃，
+        // 否则 bgrToNv12 会按旧尺寸读取更小的缓冲造成越界。
+        if (spSnap->m_s32Width != m_upEncoder->getWidth() ||
+            spSnap->m_s32Height != m_upEncoder->getHeight()) {
+            if (false == bSizeWarned) {
+                NAWA_LOGW("rtp: drop frame %dx%d (encoder expects %dx%d)", spSnap->m_s32Width,
+                          spSnap->m_s32Height, m_upEncoder->getWidth(), m_upEncoder->getHeight());
+                bSizeWarned = true;
+            }
+            m_u64Dropped.fetch_add(1);
             continue;
         }
         sErr.clear();

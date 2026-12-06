@@ -202,11 +202,13 @@ bool parsePipelinePatch(const Json& jPipeline,
  * @fn parsePreviewPatch
  * @brief 解析预览层的热改补丁
  * @param[in] jPreview preview 节点
+ * @param[in] bRtpEnabled RTP 是否启用（启用时缩放尺寸不可热改）
  * @param[out] stPatch 待提交项
  * @param[out] stResult 结果集合
  * @return true 全部字段合法
  */
-bool parsePreviewPatch(const Json& jPreview, PreviewPatch& stPatch, PatchResult& stResult) {
+bool parsePreviewPatch(const Json& jPreview, bool bRtpEnabled, PreviewPatch& stPatch,
+                       PatchResult& stResult) {
     bool bRet = false;
 
     do {
@@ -236,17 +238,22 @@ bool parsePreviewPatch(const Json& jPreview, PreviewPatch& stPatch, PatchResult&
                 } else {
                     stPatch.m_bHasFps = true;
                 }
-            } else if ("width" == sKey) {
-                if (false == readInt(jPreview, "width", 0, 7680, stPatch.m_s32Width)) {
-                    reject(stResult, "preview.width", "out of range [0,7680]");
+            } else if ("width" == sKey || "height" == sKey) {
+                // RTP 打开时编码器与 SDP 已按启动尺寸固定，改尺寸会把越界帧喂给 H.264 MFT
+                if (true == bRtpEnabled) {
+                    stResult.m_vecNeedRestart.push_back("preview." + sKey);
+                } else if ("width" == sKey) {
+                    if (false == readInt(jPreview, "width", 0, 7680, stPatch.m_s32Width)) {
+                        reject(stResult, "preview.width", "out of range [0,7680]");
+                    } else {
+                        stPatch.m_bHasWidth = true;
+                    }
                 } else {
-                    stPatch.m_bHasWidth = true;
-                }
-            } else if ("height" == sKey) {
-                if (false == readInt(jPreview, "height", 0, 4320, stPatch.m_s32Height)) {
-                    reject(stResult, "preview.height", "out of range [0,4320]");
-                } else {
-                    stPatch.m_bHasHeight = true;
+                    if (false == readInt(jPreview, "height", 0, 4320, stPatch.m_s32Height)) {
+                        reject(stResult, "preview.height", "out of range [0,4320]");
+                    } else {
+                        stPatch.m_bHasHeight = true;
+                    }
                 }
             } else {
                 stResult.m_vecNeedRestart.push_back("preview." + sKey);
@@ -283,6 +290,7 @@ RuntimeTunables::RuntimeTunables(const AppConfig& stCfg) {
     m_s32PreviewFps = (0 < stCfg.m_stPreview.m_s32Fps) ? stCfg.m_stPreview.m_s32Fps : 30;
     m_s32PreviewWidth = stCfg.m_stPreview.m_s32Width;
     m_s32PreviewHeight = stCfg.m_stPreview.m_s32Height;
+    m_bRtpEnabled = stCfg.m_stPreview.m_bEnabled && stCfg.m_stPreview.m_bRtpEnabled;
     m_sLogLevel = stCfg.m_stLogging.m_sLevel;
     return;
 }
@@ -451,7 +459,7 @@ bool RuntimeTunables::applyPatch(const std::string& sPatchJson, PatchResult& stR
             parsePipelinePatch(jPatch["pipeline"], m_mapStages, vecStagePatch, stResult);
         }
         if (true == jPatch.contains("preview")) {
-            parsePreviewPatch(jPatch["preview"], stPreviewPatch, stResult);
+            parsePreviewPatch(jPatch["preview"], m_bRtpEnabled, stPreviewPatch, stResult);
         }
         if (true == jPatch.contains("logging")) {
             if (true == jPatch["logging"].contains("level") &&

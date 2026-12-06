@@ -444,8 +444,22 @@ private:
             }
 
             m_upPool = std::make_unique<FramePool>(4, static_cast<size_t>(m_s32Width) * m_s32Height * 4);
-            NAWA_LOGI("mf: opened %s %dx%d stride=%d", m_sStreamId.c_str(), m_s32Width, m_s32Height,
-                      m_s32Stride);
+            {
+                // 打印协商结果里的名义帧率，便于区分「设备上限」与「实际交付速率」
+                UINT32 u32RateNum = 0;
+                UINT32 u32RateDen = 0;
+
+                if (SUCCEEDED(MFGetAttributeRatio(spCurrentType.Get(), MF_MT_FRAME_RATE,
+                                                  &u32RateNum, &u32RateDen)) &&
+                    0 != u32RateDen) {
+                    NAWA_LOGI("mf: opened %s %dx%d stride=%d nominal=%.1ffps", m_sStreamId.c_str(),
+                              m_s32Width, m_s32Height, m_s32Stride,
+                              static_cast<double>(u32RateNum) / static_cast<double>(u32RateDen));
+                } else {
+                    NAWA_LOGI("mf: opened %s %dx%d stride=%d nominal=unknown", m_sStreamId.c_str(),
+                              m_s32Width, m_s32Height, m_s32Stride);
+                }
+            }
             bRet = true;
         } while (0);
 
