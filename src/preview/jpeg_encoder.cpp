@@ -72,7 +72,9 @@ bool encodeJpegBgr(const uint8_t* pData, int32_t s32Width, int32_t s32Height, in
             sErr = "GlobalAlloc failed";
             break;
         }
-        if (FAILED(::CreateStreamOnHGlobal(hMem, TRUE, &pIStream))) {
+        // 第二个参数必须为 FALSE：否则 IStream 在 Release 时会自行 GlobalFree(hMem)，
+        // 与本函数末尾的 GlobalFree 构成双重释放，进程退出时 CRT 报堆损坏。
+        if (FAILED(::CreateStreamOnHGlobal(hMem, FALSE, &pIStream))) {
             sErr = "CreateStreamOnHGlobal failed";
             break;
         }

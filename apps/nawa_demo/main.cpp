@@ -598,21 +598,28 @@ int main(int argc, char** argv) {
 
         NAWA_LOGI("stopping: waiting for in-flight frames...");
         upRuntime->waitIdle();
+        NAWA_LOGD("teardown: runtime idle");
         upReporter->flush();
+        NAWA_LOGD("teardown: reporter flushed");
 
         // 关闭顺序约束：必须先在 Media Foundation 仍存活时停掉调度线程池。
         // 若先关闭 MF 源再 join 工作线程，线程会卡在退出路径。
         upPool->shutdown();
+        NAWA_LOGD("teardown: pool shutdown");
         if (nullptr != upRtp.get()) {
             upRtp->stop();
+            NAWA_LOGD("teardown: rtp stopped");
         }
         if (nullptr != upMjpeg.get()) {
             upMjpeg->stop();
+            NAWA_LOGD("teardown: mjpeg stopped");
         }
         if (nullptr != spHub.get()) {
             spHub->stop();
+            NAWA_LOGD("teardown: hub stopped");
         }
         upSource->close();
+        NAWA_LOGD("teardown: source closed");
         NAWA_LOGI("teardown complete");
 
         NAWA_LOGI("summary: captured=%llu submitted=%llu completed=%llu dropped=%llu",
@@ -623,18 +630,27 @@ int main(int argc, char** argv) {
     } while (0);
 
     upRuntime.reset();
+    NAWA_LOGD("teardown: runtime released");
     upPool.reset();
+    NAWA_LOGD("teardown: pool released");
     upRtp.reset();
+    NAWA_LOGD("teardown: rtp released");
     upMjpeg.reset();
+    NAWA_LOGD("teardown: mjpeg released");
     spHub.reset();
+    NAWA_LOGD("teardown: hub released");
     upReporter.reset();
+    NAWA_LOGD("teardown: reporter released");
     upSource.reset();      // 采集源最后释放：此时线程池已停止
+    NAWA_LOGD("teardown: source released");
     upTunables.reset();    // 阶段已随 runtime 释放，热改参数可安全回收
     mapBackends.clear();   // 释放 Ort::Env / Session，必须早于 COM 反初始化
+    NAWA_LOGD("teardown: backends released");
     nawa::closeLogFile();  // 最后关闭日志文件，保留前面所有收尾日志
     if (true == bComInit) {
         CoUninitialize();
     }
+    NAWA_LOGD("teardown: com released");
 
     // 显式清理已经完成，直接结束进程：第三方运行时（Media Foundation /
     // ONNX Runtime）的 CRT 退出处理在部分环境下会死锁，跳过 CRT atexit。

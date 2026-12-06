@@ -142,9 +142,12 @@ public:
     void flush() override {
         std::unique_lock<std::mutex> stLock(m_mu);
 
+        m_bFlushing.store(true);
         m_cvQueue.notify_all();
-        m_cvIdle.wait_for(stLock, std::chrono::seconds(5),
+        m_cvIdle.wait_for(stLock, std::chrono::seconds(2),
                           [this] { return m_dqQueue.empty() && (false == m_bSending); });
+        stLock.unlock();
+        m_bFlushing.store(false);
         return;
     }
 
@@ -225,6 +228,10 @@ private:
             u64Seq = m_u64Seq.fetch_add(1) + 1;
             vecHeaders = buildHeaders(m_stCfg, u64Seq);
             s32Attempts = (0 < m_stCfg.m_s32MaxRetries) ? (m_stCfg.m_s32MaxRetries + 1) : 1;
+            // 退出前的收尾 flush 不再重试：服务端已不可达时重试只会拖慢进程退出
+            if (true == m_bFlushing.load()) {
+                s32Attempts = 1;
+            }
 
             for (s32Attempt = 0; s32Attempt < s32Attempts; ++s32Attempt) {
                 stResult = m_upClient->post(m_stCfg.m_sUrl, sBody, vecHeaders,
@@ -301,6 +308,7 @@ private:
     std::deque<ResultEnvelope> m_dqQueue;
     bool m_bStop = false;
     bool m_bSending = false;
+    std::atomic<bool> m_bFlushing{false};
     std::thread m_thWorker;
     std::atomic<uint64_t> m_u64Seq{0};
     std::atomic<uint64_t> m_u64Enqueued{0};
