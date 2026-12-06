@@ -1,3 +1,9 @@
+/**
+ * @file mf_source.cpp
+ * @brief Media Foundation 采集源：设备/文件打开、RGB32 协商、逐帧拷贝
+ * @date 2026-12-06
+ * @details 不主动调用 MFShutdown：驱动可能阻塞且与进程退出组合会挂死
+ */
 // [AI-BEGIN]
 #include <mfapi.h>
 #include <mferror.h>

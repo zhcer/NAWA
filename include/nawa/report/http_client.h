@@ -1,3 +1,8 @@
+/**
+ * @file http_client.h
+ * @brief HTTP 客户端抽象与结果类型（WinHTTP 实现）
+ * @date 2026-12-06
+ */
 // [AI-BEGIN]
 #pragma once
 

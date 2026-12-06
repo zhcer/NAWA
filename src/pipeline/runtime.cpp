@@ -1,3 +1,8 @@
+/**
+ * @file runtime.cpp
+ * @brief 阶段 DAG 构建、环检测、就绪派发与在途计数实现
+ * @date 2026-12-06
+ */
 // [AI-BEGIN]
 #include "nawa/pipeline/runtime.h"
 

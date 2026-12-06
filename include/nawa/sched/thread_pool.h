@@ -1,3 +1,9 @@
+/**
+ * @file thread_pool.h
+ * @brief 有界任务队列线程池，含调度配置与统计
+ * @date 2026-12-06
+ * @details 空闲 worker 每轮取局部任务，避免持有上一帧句柄
+ */
 // [AI-BEGIN]
 #pragma once
 

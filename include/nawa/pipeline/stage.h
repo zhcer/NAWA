@@ -1,3 +1,8 @@
+/**
+ * @file stage.h
+ * @brief 阶段接口与阶段服务集合 StageServices
+ * @date 2026-12-06
+ */
 // [AI-BEGIN]
 #pragma once
 

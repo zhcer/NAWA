@@ -1,3 +1,7 @@
+# build.ps1 — 一键编译的 PowerShell 版本：定位 vcvars、配置、构建、拷贝 CUDA 运行库并跑 ctest
+# 创建：2026-12-06
+# 约束：需要 CMake + Ninja 在 PATH 上
+
 <#
 One-click build wrapper for PowerShell users.
 

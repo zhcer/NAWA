@@ -1,3 +1,8 @@
+/**
+ * @file envelope.cpp
+ * @brief 结果报文 JSON 组装实现
+ * @date 2026-12-06
+ */
 // [AI-BEGIN]
 #include "nawa/result/envelope.h"
 

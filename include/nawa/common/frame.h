@@ -1,3 +1,9 @@
+/**
+ * @file frame.h
+ * @brief 采集帧 Frame 与句柄：图像视图 + 帧池槽位共享所有权
+ * @date 2026-12-06
+ * @details 零拷贝：句柄析构时槽位自动归还帧池
+ */
 // [AI-BEGIN]
 #pragma once
 

@@ -1,3 +1,8 @@
+/**
+ * @file rtp_sink.cpp
+ * @brief RFC6184 打包（单 NAL / FU-A）、SPS/PPS 提取与 SDP 重写
+ * @date 2026-12-06
+ */
 // [AI-BEGIN]
 #include "nawa/preview/rtp_sink.h"
 

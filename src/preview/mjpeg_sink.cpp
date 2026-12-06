@@ -1,3 +1,9 @@
+/**
+ * @file mjpeg_sink.cpp
+ * @brief httplib 路由、JPEG 编码线程与请求时快照
+ * @date 2026-12-06
+ * @details chunked provider 每连接独立序号，否则会重复推同一帧
+ */
 // [AI-BEGIN]
 #include "nawa/preview/mjpeg_sink.h"
 

@@ -1,3 +1,8 @@
+/**
+ * @file test_core.cpp
+ * @brief 无框架单测：letterbox、解码、NMS 与帧池
+ * @date 2026-12-06
+ */
 // [AI-BEGIN]
 #include <cmath>
 #include <cstdint>

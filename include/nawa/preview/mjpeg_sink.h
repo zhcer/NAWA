@@ -1,3 +1,8 @@
+/**
+ * @file mjpeg_sink.h
+ * @brief MJPEG 与单帧快照的 HTTP 输出，并暴露路由注册钩子
+ * @date 2026-12-06
+ */
 // [AI-BEGIN]
 #pragma once
 

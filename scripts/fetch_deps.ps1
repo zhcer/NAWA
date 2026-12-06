@@ -1,3 +1,6 @@
+# fetch_deps.ps1 — 拉取运行依赖：ONNX Runtime 与 nlohmann/json 等
+# 创建：2026-12-06
+
 <#
 Fetches the C++ dependencies that are not vendored in this repository.
 

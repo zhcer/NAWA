@@ -1,3 +1,9 @@
+/**
+ * @file yolo_decode.h
+ * @brief YOLO 输出解码与 NMS 声明
+ * @date 2026-12-06
+ * @details 同时支持 v8/v11 anchor-free 与 end2end NMS-free 布局
+ */
 // [AI-BEGIN]
 #pragma once
 

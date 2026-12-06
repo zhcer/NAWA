@@ -1,3 +1,9 @@
+/**
+ * @file context.h
+ * @brief 每帧结果上下文 PipelineContext：各阶段写入自己的槽位
+ * @date 2026-12-06
+ * @details 每个阶段只写自己的字段，并行分支不争用
+ */
 // [AI-BEGIN]
 #pragma once
 

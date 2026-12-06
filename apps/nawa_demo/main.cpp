@@ -1,3 +1,9 @@
+/**
+ * @file main.cpp
+ * @brief 示例程序：装配六层组件、主循环、切源命令与退出流程
+ * @date 2026-12-06
+ * @details 退出顺序有硬约束：先停线程池再关 Media Foundation 源
+ */
 // [AI-BEGIN]
 #include <windows.h>
 

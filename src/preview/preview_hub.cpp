@@ -1,3 +1,8 @@
+/**
+ * @file preview_hub.cpp
+ * @brief 快照缩放/叠加框与订阅者等待实现
+ * @date 2026-12-06
+ */
 // [AI-BEGIN]
 #include "nawa/preview/preview_hub.h"
 

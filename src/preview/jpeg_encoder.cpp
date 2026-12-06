@@ -1,3 +1,9 @@
+/**
+ * @file jpeg_encoder.cpp
+ * @brief WIC 内存流编码：BGR24 -> JPEG
+ * @date 2026-12-06
+ * @details CreateStreamOnHGlobal 必须用 fDeleteOnRelease=FALSE，否则双重释放
+ */
 // [AI-BEGIN]
 #include "nawa/preview/jpeg_encoder.h"
 

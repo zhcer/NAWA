@@ -1,3 +1,9 @@
+/**
+ * @file envelope.h
+ * @brief 结果报文 ResultEnvelope 与 JSON 序列化
+ * @date 2026-12-06
+ * @details schema 带版本号，字段稳定，供外部模块对接
+ */
 // [AI-BEGIN]
 #pragma once
 

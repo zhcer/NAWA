@@ -1,3 +1,8 @@
+/**
+ * @file frame_source.h
+ * @brief 图像输入层接口：打开/取帧/关闭与流标识
+ * @date 2026-12-06
+ */
 // [AI-BEGIN]
 #pragma once
 

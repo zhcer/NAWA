@@ -1,3 +1,8 @@
+/**
+ * @file preprocess.cpp
+ * @brief letterbox 缩放与归一化实现
+ * @date 2026-12-06
+ */
 // [AI-BEGIN]
 #include "nawa/preprocess/preprocess.h"
 

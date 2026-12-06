@@ -1,3 +1,9 @@
+/**
+ * @file rtp_sink.h
+ * @brief RTP/H.264 推流与 SDP 生成
+ * @date 2026-12-06
+ * @details 编码器尺寸在 open 时固定，尺寸不符的帧必须丢弃
+ */
 // [AI-BEGIN]
 #pragma once
 

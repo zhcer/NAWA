@@ -1,3 +1,8 @@
+/**
+ * @file frame_pool.cpp
+ * @brief 帧池槽位分配与归还实现
+ * @date 2026-12-06
+ */
 // [AI-BEGIN]
 #include "nawa/io/frame_pool.h"
 

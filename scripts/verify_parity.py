@@ -1,3 +1,6 @@
+# verify_parity.py — 与 Python 参考实现做数值一致性校验（letterbox 与模型输出）
+# 创建：2026-12-06
+
 """Cross-check the C++ preprocessing and inference against a Python reference.
 
 Usage:

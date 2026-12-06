@@ -1,3 +1,9 @@
+/**
+ * @file http_reporter.cpp
+ * @brief 异步批量 HTTP 上报：队列、重试退避与兜底文件
+ * @date 2026-12-06
+ * @details 退出期 flush 只尝试一次，避免服务端不可达时拖慢退出
+ */
 // [AI-BEGIN]
 #include <atomic>
 #include <chrono>

@@ -1,3 +1,6 @@
+# rtp_probe.py — RTP 收流探针：统计包数/关键帧并落盘 .h264 供校验
+# 创建：2026-12-06
+
 """Minimal RTP/H.264 receiver used to validate the RtpSink output.
 
     python scripts/rtp_probe.py --port 5004 --seconds 10 --out C:\\deps\\stream.h264

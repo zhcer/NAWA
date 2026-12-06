@@ -1,3 +1,8 @@
+/**
+ * @file frame_pool.h
+ * @brief 帧缓冲池：槽位复用与零拷贝句柄回收
+ * @date 2026-12-06
+ */
 // [AI-BEGIN]
 #pragma once
 

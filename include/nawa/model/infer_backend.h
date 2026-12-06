@@ -1,3 +1,9 @@
+/**
+ * @file infer_backend.h
+ * @brief 推理后端抽象与选项（设备、模型路径、在途上限）
+ * @date 2026-12-06
+ * @details 上层只依赖接口，ONNX Runtime / TensorRT 可替换
+ */
 // [AI-BEGIN]
 #pragma once
 

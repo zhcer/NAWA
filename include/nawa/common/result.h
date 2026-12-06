@@ -1,3 +1,8 @@
+/**
+ * @file result.h
+ * @brief 结果基础类型：BBox、Detection、Track、Classification、AudioEvent
+ * @date 2026-12-06
+ */
 // [AI-BEGIN]
 #pragma once
 

@@ -12,6 +12,9 @@ models/*.onnx
 models/*.pt
 models/*.engine
 models/*.names
+# 默认演示模型随仓库提供，便于零配置启动（其余模型仍需自行导出）
+!models/best_yolo26.onnx
+!models/best_yolo26.names
 
 # runtime artifacts
 *.jsonl

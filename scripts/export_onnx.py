@@ -1,3 +1,7 @@
+# export_onnx.py — 从 Ultralytics 导出 ONNX 模型供 nawa 使用
+# 创建：2026-12-06
+# 约束：产物写入 models/（不入库）
+
 """Export a YOLO model to ONNX for the nawa pipeline.
 
 Usage:

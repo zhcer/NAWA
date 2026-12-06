@@ -1,3 +1,8 @@
+/**
+ * @file config.cpp
+ * @brief 配置加载、环境变量覆盖、校验与序列化实现
+ * @date 2026-12-06
+ */
 // [AI-BEGIN]
 #include "nawa/config/config.h"
 

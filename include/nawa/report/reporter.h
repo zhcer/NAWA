@@ -1,3 +1,8 @@
+/**
+ * @file reporter.h
+ * @brief 上报层接口：report / flush / getName
+ * @date 2026-12-06
+ */
 // [AI-BEGIN]
 #pragma once
 

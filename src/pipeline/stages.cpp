@@ -1,3 +1,9 @@
+/**
+ * @file stages.cpp
+ * @brief 内置阶段实现：YOLO 检测、预览发布、结果上报
+ * @date 2026-12-06
+ * @details 同一阶段实例会被多帧并发调用，阶段内需串行化状态
+ */
 // [AI-BEGIN]
 #include "nawa/pipeline/stage.h"
 

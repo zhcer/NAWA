@@ -1,3 +1,8 @@
+/**
+ * @file yolo_decode.cpp
+ * @brief YOLO v8/end2end 解码与按类 NMS 实现
+ * @date 2026-12-06
+ */
 // [AI-BEGIN]
 #include "nawa/postprocess/yolo_decode.h"
 

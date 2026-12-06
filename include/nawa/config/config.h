@@ -1,3 +1,9 @@
+/**
+ * @file config.h
+ * @brief 全局配置 schema 与加载/序列化接口
+ * @date 2026-12-06
+ * @details 合并顺序：内置默认值 -> 配置文件 -> 环境变量 -> 命令行
+ */
 // [AI-BEGIN]
 #pragma once
 

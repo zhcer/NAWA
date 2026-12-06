@@ -1,3 +1,8 @@
+/**
+ * @file winhttp_client.cpp
+ * @brief WinHTTP 同步 POST 实现
+ * @date 2026-12-06
+ */
 // [AI-BEGIN]
 #include "nawa/report/http_client.h"
 

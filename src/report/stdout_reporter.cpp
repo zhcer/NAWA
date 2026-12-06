@@ -1,3 +1,8 @@
+/**
+ * @file stdout_reporter.cpp
+ * @brief JSON Lines 调试上报：直接打印到标准输出
+ * @date 2026-12-06
+ */
 // [AI-BEGIN]
 #include <cstdio>
 #include <memory>

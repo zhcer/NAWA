@@ -1,3 +1,8 @@
+/**
+ * @file types.cpp
+ * @brief 公共类型辅助函数实现：时钟、状态名、Buffer 与 ImageView
+ * @date 2026-12-06
+ */
 // [AI-BEGIN]
 #include "nawa/common/types.h"
 

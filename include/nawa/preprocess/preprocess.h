@@ -1,3 +1,8 @@
+/**
+ * @file preprocess.h
+ * @brief letterbox 预处理声明：任意尺寸 -> 模型输入张量
+ * @date 2026-12-06
+ */
 // [AI-BEGIN]
 #pragma once
 

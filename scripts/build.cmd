@@ -1,4 +1,6 @@
 @echo off
+rem build.cmd — 一键编译：定位 vcvars、配置、构建、拷贝 CUDA 运行库并跑 ctest
+rem 创建：2026-12-06
 rem ===========================================================================
 rem nawa one-click build
 rem

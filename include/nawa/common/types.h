@@ -1,3 +1,9 @@
+/**
+ * @file types.h
+ * @brief 公共基础类型：时钟、状态枚举、像素格式、Buffer 与 ImageView
+ * @date 2026-12-06
+ * @details ImageView 不拥有内存，核心组件不依赖 cv::Mat
+ */
 // [AI-BEGIN]
 #pragma once
 

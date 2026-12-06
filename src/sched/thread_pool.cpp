@@ -1,3 +1,9 @@
+/**
+ * @file thread_pool.cpp
+ * @brief 工作线程循环、背压与幂等关闭实现
+ * @date 2026-12-06
+ * @details fnTask 必须是每轮局部变量，否则空闲 worker 会拖住上一帧
+ */
 // [AI-BEGIN]
 #include "nawa/sched/thread_pool.h"
 

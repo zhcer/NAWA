@@ -1,3 +1,9 @@
+/**
+ * @file runtime.h
+ * @brief 编排层：按配置构建阶段 DAG 并派发到调度层
+ * @date 2026-12-06
+ * @details fan-out / fan-in 由图形状自然表达，构建时做环检测
+ */
 // [AI-BEGIN]
 #pragma once
 

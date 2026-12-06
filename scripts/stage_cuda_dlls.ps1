@@ -1,3 +1,7 @@
+# stage_cuda_dlls.ps1 — 分阶段拷贝 CUDA 12/13 与 cuDNN 9 运行库到输出目录
+# 创建：2026-12-06
+# 约束：cuDNN 9 是 CUDA 12 构建，两套运行库必须同时提供
+
 <#
 Stages the CUDA runtime DLLs required by the ONNX Runtime CUDA provider plugin.
 

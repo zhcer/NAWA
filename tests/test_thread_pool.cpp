@@ -1,3 +1,8 @@
+/**
+ * @file test_thread_pool.cpp
+ * @brief 无框架单测：线程池提交、拒绝与关闭
+ * @date 2026-12-06
+ */
 // [AI-BEGIN]
 #include <atomic>
 #include <cstdint>

@@ -1,3 +1,8 @@
+/**
+ * @file jpeg_encoder.h
+ * @brief WIC 编码：BGR24 位图 -> JPEG 字节流
+ * @date 2026-12-06
+ */
 // [AI-BEGIN]
 #pragma once
 

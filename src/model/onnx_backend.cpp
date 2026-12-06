@@ -1,3 +1,9 @@
+/**
+ * @file onnx_backend.cpp
+ * @brief ONNX Runtime 后端：CUDA 插件注册、依赖预检、预热与 CPU 回退
+ * @date 2026-12-06
+ * @details ORT 1.32 的 CUDA 是插件 DLL，设备名必须是 CUDAExecutionProvider
+ */
 // [AI-BEGIN]
 #include "nawa/model/infer_backend.h"
 
@@ -23,8 +29,8 @@ namespace {
 
 /**
  * @fn widen
- * @brief �?UTF-8 字符串转换为宽字符串（ORT �?Windows 上使�?wchar_t 路径�?
- * @param[in] sText 输入字符�?
+ * @brief 将 UTF-8 字符串转换为宽字符串（ORT 在 Windows 上使用 wchar_t 路径）
+ * @param[in] sText 输入字符串
  * @return 宽字符串
  */
 std::wstring widen(const std::string& sText) {
@@ -44,8 +50,8 @@ std::wstring widen(const std::string& sText) {
 
 /**
  * @fn getExeDir
- * @brief 获取可执行文件所在目�?
- * @return 目录路径（不含结尾分隔符�?
+ * @brief 获取可执行文件所在目录
+ * @return 目录路径（不含结尾分隔符）
  */
 std::wstring getExeDir() {
     wchar_t awchPath[MAX_PATH] = {0};
@@ -63,8 +69,8 @@ std::wstring getExeDir() {
 
 /**
  * @fn findCudaProviderDll
- * @brief 查找 ORT CUDA 执行提供者插�?DLL（新�?ORT �?CUDA 作为独立插件�?
- * @param[out] wsPath 命中�?DLL 路径
+ * @brief 查找 ORT CUDA 执行提供者插件 DLL（新版 ORT 将 CUDA 作为独立插件）
+ * @param[out] wsPath 命中的 DLL 路径
  * @param[out] sErr 错误信息
  * @return true 找到
  */
@@ -207,7 +213,7 @@ public:
 
     /**
      * @fn infer
-     * @brief 执行一次推�?
+     * @brief 执行一次推理
      * @param[in] pInput 输入数据指针
      * @param[in] vecShape 输入形状
      * @param[out] vecOutputs 输出张量列表
@@ -366,7 +372,7 @@ private:
      * @fn readIoInfo
      * @brief 读取会话的输入输出名称与输入形状
      * @param[out] sErr 错误信息
-     * @return �?
+     * @return 无
      */
     void readIoInfo(std::string& sErr) {
         Ort::AllocatorWithDefaultOptions stAllocator;
@@ -455,7 +461,7 @@ namespace nawa {
 
 /**
  * @fn createOnnxRuntimeBackend
- * @brief 未启�?ORT 时的空实�?
+ * @brief 未启用 ORT 时的空实现
  * @return 恒为 nullptr
  */
 std::unique_ptr<IInferBackend> createOnnxRuntimeBackend() { return nullptr; }

@@ -1,3 +1,9 @@
+/**
+ * @file h264_encoder.cpp
+ * @brief MFT 异步事件驱动编码与 BGR->NV12 转换
+ * @date 2026-12-06
+ * @details NV12 缓冲按 open 时尺寸分配，热改分辨率会让它越界
+ */
 // [AI-BEGIN]
 #include "nawa/preview/h264_encoder.h"
 

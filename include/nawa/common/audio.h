@@ -1,3 +1,9 @@
+/**
+ * @file audio.h
+ * @brief 音频数据流占位：AudioChunk 与音频事件结构
+ * @date 2026-12-06
+ * @details TODO(audio)：当前仅预留接口，NAWA_WITH_AUDIO 关闭时零开销
+ */
 // [AI-BEGIN]
 #pragma once
 

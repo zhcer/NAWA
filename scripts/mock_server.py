@@ -1,3 +1,6 @@
+# mock_server.py — 假上报服务端：接收并打印 nawa 的结果报文，便于联调
+# 创建：2026-12-06
+
 """Minimal HTTP sink for validating the reporting layer.
 
     python scripts/mock_server.py --port 8080

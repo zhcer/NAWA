@@ -1,3 +1,9 @@
+/**
+ * @file h264_encoder.h
+ * @brief Media Foundation H.264 编码器封装
+ * @date 2026-12-06
+ * @details MFT 为异步模型，必须用事件驱动 ProcessInput/ProcessOutput
+ */
 // [AI-BEGIN]
 #pragma once
 

@@ -1,3 +1,7 @@
+# CMakeLists.txt — 构建脚本：核心静态库、示例程序、单元测试与编译开关
+# 创建：2026-12-06
+# 约束：NAWA_WITH_ORT / NAWA_WITH_PREVIEW / NAWA_WITH_AUDIO 三个开关
+
 cmake_minimum_required(VERSION 3.20)
 project(nawa VERSION 0.1.0 LANGUAGES CXX)
 

@@ -2,6 +2,9 @@
 
 Windows + NVIDIA GPU 上的**实时 YOLO 推理框架**，使用 C++17 编写，并按"可移植到嵌入式（Jetson / TensorRT）"的约束设计分层。
 
+> 📐 **设计文档**：[docs/DESIGN.md](docs/DESIGN.md) —— 软件框架、数据流、控制流、关键线程、同步原语、热改边界与已知约束。
+> 本文档偏使用手册（编译 / 运行 / 配置 / 调试），设计细节请优先看 DESIGN.md。
+
 ---
 
 ## 一、整体架构
@@ -42,6 +45,7 @@ models/             模型与标签文件（不入库）
 scripts/            依赖拉取、CUDA DLL 分阶段拷贝、模型导出、mock 服务端、数值校验、一键编译
 third_party/        nlohmann/json 单头文件
 tests/              无框架单测（letterbox / 解码 / NMS / 帧池 / 线程池 / 控制面）
+docs/               DESIGN.md：框架 / 数据流 / 控制流 / 关键线程说明
 ```
 
 ---

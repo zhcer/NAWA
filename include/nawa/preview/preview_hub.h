@@ -1,3 +1,9 @@
+/**
+ * @file preview_hub.h
+ * @brief 预览分发中枢：只保留最新快照的信箱与订阅计数
+ * @date 2026-12-06
+ * @details 无订阅者时不缩放、不拷贝，零开销
+ */
 // [AI-BEGIN]
 #pragma once
 
