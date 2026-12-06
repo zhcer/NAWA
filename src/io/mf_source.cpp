@@ -15,6 +15,7 @@
 #include "nawa/common/log.h"
 #include "nawa/io/frame_pool.h"
 #include "nawa/io/frame_source.h"
+#include "nawa/io/mf_runtime.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -23,6 +24,8 @@ namespace {
 
 std::mutex g_muMf;
 int32_t g_s32MfRef = 0;
+
+}  // namespace
 
 /**
  * @fn mfAcquire
@@ -67,6 +70,8 @@ void mfRelease() {
     }
     return;
 }
+
+namespace {
 
 /**
  * @fn widen
@@ -268,6 +273,24 @@ public:
      */
     const std::string& getStreamId() const override { return m_sStreamId; }
 
+    /**
+     * @fn getFreeSlots
+     * @brief 获取帧池空闲槽位数
+     * @return 空闲槽位数
+     */
+    size_t getFreeSlots() const override {
+        return (nullptr != m_upPool.get()) ? m_upPool->getFreeCount() : 0;
+    }
+
+    /**
+     * @fn getSlotCount
+     * @brief 获取帧池槽位总数
+     * @return 槽位总数
+     */
+    size_t getSlotCount() const override {
+        return (nullptr != m_upPool.get()) ? static_cast<size_t>(m_upPool->getSlotCount()) : 0;
+    }
+
 private:
     /**
      * @fn openDevice
@@ -453,6 +476,20 @@ private:
  * @return 恒为 false
  */
 bool IFrameSource::isEof() const { return false; }
+
+/**
+ * @fn getFreeSlots
+ * @brief 获取帧池空闲槽位数（默认 0）
+ * @return 空闲槽位数
+ */
+size_t IFrameSource::getFreeSlots() const { return 0; }
+
+/**
+ * @fn getSlotCount
+ * @brief 获取帧池槽位总数（默认 0）
+ * @return 槽位总数
+ */
+size_t IFrameSource::getSlotCount() const { return 0; }
 
 /**
  * @fn createMediaFoundationSource

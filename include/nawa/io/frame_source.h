@@ -1,6 +1,7 @@
 // [AI-BEGIN]
 #pragma once
 
+#include <cstddef>
 #include <memory>
 #include <string>
 
@@ -56,6 +57,20 @@ public:
      * @return 流标识字符串
      */
     virtual const std::string& getStreamId() const = 0;
+
+    /**
+     * @fn getFreeSlots
+     * @brief 获取帧池空闲槽位数
+     * @return 空闲槽位数
+     */
+    virtual size_t getFreeSlots() const;
+
+    /**
+     * @fn getSlotCount
+     * @brief 获取帧池槽位总数
+     * @return 槽位总数
+     */
+    virtual size_t getSlotCount() const;
 };
 
 /**

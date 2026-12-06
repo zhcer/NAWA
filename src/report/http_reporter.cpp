@@ -212,6 +212,7 @@ private:
         std::vector<std::pair<std::string, std::string>> vecHeaders;
         HttpResult stResult;
         uint64_t u64Seq = 0;
+        uint64_t u64Failed = 0;
         int32_t s32Attempts = 0;
         int32_t s32Attempt = 0;
         int32_t s32BackoffMs = 0;
@@ -249,8 +250,13 @@ private:
             }
 
             m_u64Failed.fetch_add(1);
-            NAWA_LOGW("http report failed (%s, status=%d, items=%zu)", stResult.m_sError.c_str(),
-                      stResult.m_s32StatusCode, vecBatch.size());
+            u64Failed = m_u64Failed.load();
+            // 服务端未启动时会持续失败，这里只在首次与每 100 次记录，避免刷屏
+            if (1 == u64Failed || 0 == (u64Failed % 100)) {
+                NAWA_LOGW("http report failed (%s, status=%d, items=%zu, total_failed=%llu)",
+                          stResult.m_sError.c_str(), stResult.m_s32StatusCode, vecBatch.size(),
+                          static_cast<unsigned long long>(u64Failed));
+            }
             appendFallback(vecBatch);
         } while (0);
         return;

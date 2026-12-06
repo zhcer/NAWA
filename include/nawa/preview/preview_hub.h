@@ -92,6 +92,14 @@ public:
     const PreviewConfig& getConfig() const;
 
     /**
+     * @fn updateConfig
+     * @brief 热更新预览参数（缩放尺寸、节流帧率、是否叠加框）
+     * @param[in] stCfg 新配置，下一个发布周期生效
+     * @return 无
+     */
+    void updateConfig(const PreviewConfig& stCfg);
+
+    /**
      * @fn stop
      * @brief 停止分发并唤醒等待者
      * @return 无

@@ -4,6 +4,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -18,6 +19,14 @@ class Server;
 }  // namespace httplib
 
 namespace nawa {
+
+// MJPEG 输出计数快照（供调试台采集）
+struct MjpegStats {
+    size_t m_szSubscribers = 0;
+    uint64_t m_u64Encoded = 0;
+    uint64_t m_u64Failures = 0;
+    size_t m_szLastJpegBytes = 0;
+};
 
 // MJPEG / 快照预览：HTTP multipart/x-mixed-replace + 单帧 JPEG。
 class MjpegSink {
@@ -53,6 +62,29 @@ public:
      */
     void stop();
 
+    /**
+     * @fn setRouteRegistrar
+     * @brief 注入额外路由注册回调（调试台 API 复用同一 HTTP 端口），必须在 start 前调用
+     * @param[in] fnRegistrar 回调，参数为内部 HTTP 服务器
+     * @return 无
+     */
+    void setRouteRegistrar(std::function<void(httplib::Server&)> fnRegistrar);
+
+    /**
+     * @fn updateConfig
+     * @brief 热更新编码参数（JPEG 质量等）
+     * @param[in] stCfg 新配置
+     * @return 无
+     */
+    void updateConfig(const PreviewConfig& stCfg);
+
+    /**
+     * @fn getStats
+     * @brief 获取 MJPEG 计数快照
+     * @return 计数快照
+     */
+    MjpegStats getStats() const;
+
 private:
     /**
      * @fn encodeLoop
@@ -71,8 +103,17 @@ private:
      */
     bool waitJpeg(std::vector<uint8_t>& vecJpeg, uint64_t& u64LastSeq, int32_t s32TimeoutMs);
 
+    /**
+     * @fn getJpegQuality
+     * @brief 读取当前 JPEG 质量
+     * @return 质量值
+     */
+    int32_t getJpegQuality() const;
+
     std::shared_ptr<PreviewHub> m_spHub;
     PreviewConfig m_stCfg;
+    mutable std::mutex m_muCfg;
+    std::function<void(httplib::Server&)> m_fnRegistrar;
     std::unique_ptr<httplib::Server> m_upServer;
     std::thread m_thEncode;
     std::thread m_thServer;
@@ -84,6 +125,7 @@ private:
     uint64_t m_u64JpegSeq = 0;
     std::atomic<uint64_t> m_u64EncodeFailures{0};
     std::atomic<uint64_t> m_u64FramesEncoded{0};
+    std::atomic<size_t> m_szLastJpegBytes{0};
 };
 
 }  // namespace nawa

@@ -259,6 +259,9 @@ bool loadConfig(const std::string& sPath, AppConfig& stOut, std::string& sErr) {
         }
         if (jRoot.contains("logging")) {
             readValue(jRoot["logging"], "level", stOut.m_stLogging.m_sLevel);
+            readValue(jRoot["logging"], "file_enabled", stOut.m_stLogging.m_bFileEnabled);
+            readValue(jRoot["logging"], "file_dir", stOut.m_stLogging.m_sFileDir);
+            readValue(jRoot["logging"], "buffer_lines", stOut.m_stLogging.m_s32BufferLines);
         }
         bRet = true;
     } while (0);
@@ -356,7 +359,10 @@ std::string configToJson(const AppConfig& stCfg) {
                   {"total_timeout_ms", stCfg.m_stReport.m_stHttp.m_s32TotalTimeoutMs},
                   {"max_retries", stCfg.m_stReport.m_stHttp.m_s32MaxRetries},
                   {"queue_capacity", stCfg.m_stReport.m_stHttp.m_s32QueueCapacity}}}};
-    jRoot["logging"] = {{"level", stCfg.m_stLogging.m_sLevel}};
+    jRoot["logging"] = {{"level", stCfg.m_stLogging.m_sLevel},
+                        {"file_enabled", stCfg.m_stLogging.m_bFileEnabled},
+                        {"file_dir", stCfg.m_stLogging.m_sFileDir},
+                        {"buffer_lines", stCfg.m_stLogging.m_s32BufferLines}};
     jRoot["preview"] = {{"enabled", stCfg.m_stPreview.m_bEnabled},
                         {"width", stCfg.m_stPreview.m_s32Width},
                         {"height", stCfg.m_stPreview.m_s32Height},

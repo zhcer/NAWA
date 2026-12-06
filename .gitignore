@@ -15,4 +15,5 @@ models/*.names
 
 # runtime artifacts
 *.jsonl
+*.sdp
 logs/

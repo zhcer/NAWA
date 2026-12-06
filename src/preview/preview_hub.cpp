@@ -136,6 +136,9 @@ void PreviewHub::publish(const ImageView& stSrc, const std::vector<Detection>& v
     float f32ScaleX = 0.f;
     float f32ScaleY = 0.f;
     int64_t s64NowNs = 0;
+    int32_t s32CfgWidth = 0;
+    int32_t s32CfgHeight = 0;
+    bool bOverlay = false;
     const uint8_t* pSrcRow = nullptr;
     PreviewSnapshotPtr spSnap;
     size_t szIdx = 0;
@@ -157,10 +160,14 @@ void PreviewHub::publish(const ImageView& stSrc, const std::vector<Detection>& v
                 break;  // 节流
             }
             m_s64LastPublishNs = s64NowNs;
+            // 配置在锁内取快照，保证与热更新不撕裂
+            s32CfgWidth = m_stCfg.m_s32Width;
+            s32CfgHeight = m_stCfg.m_s32Height;
+            bOverlay = m_stCfg.m_bOverlay;
         }
 
-        s32DstW = (0 < m_stCfg.m_s32Width) ? m_stCfg.m_s32Width : stSrc.m_s32Width;
-        s32DstH = (0 < m_stCfg.m_s32Height) ? m_stCfg.m_s32Height : stSrc.m_s32Height;
+        s32DstW = (0 < s32CfgWidth) ? s32CfgWidth : stSrc.m_s32Width;
+        s32DstH = (0 < s32CfgHeight) ? s32CfgHeight : stSrc.m_s32Height;
         s32Channels = stSrc.getChannels();
         if (4 == s32Channels) {
             s32IdxR = 2;
@@ -202,7 +209,7 @@ void PreviewHub::publish(const ImageView& stSrc, const std::vector<Detection>& v
         }
 
         // 叠加检测框
-        if (true == m_stCfg.m_bOverlay) {
+        if (true == bOverlay) {
             f32ScaleX = static_cast<float>(s32DstW) / static_cast<float>(stSrc.m_s32Width);
             f32ScaleY = static_cast<float>(s32DstH) / static_cast<float>(stSrc.m_s32Height);
             for (szIdx = 0; szIdx < vecDets.size(); ++szIdx) {
@@ -306,6 +313,23 @@ bool PreviewHub::hasSubscribers() const { return 0 < getSubscriberCount(); }
  * @return 配置引用
  */
 const PreviewConfig& PreviewHub::getConfig() const { return m_stCfg; }
+
+/**
+ * @fn updateConfig
+ * @brief 热更新预览参数（缩放尺寸、节流帧率、是否叠加框）
+ * @param[in] stCfg 新配置，下一个发布周期生效
+ * @return 无
+ */
+void PreviewHub::updateConfig(const PreviewConfig& stCfg) {
+    std::lock_guard<std::mutex> stLock(m_mu);
+
+    m_stCfg.m_s32Fps = (1 > stCfg.m_s32Fps) ? 1 : stCfg.m_s32Fps;
+    m_stCfg.m_s32Width = stCfg.m_s32Width;
+    m_stCfg.m_s32Height = stCfg.m_s32Height;
+    m_stCfg.m_bOverlay = stCfg.m_bOverlay;
+    m_stCfg.m_s32JpegQuality = stCfg.m_s32JpegQuality;
+    return;
+}
 
 /**
  * @fn stop

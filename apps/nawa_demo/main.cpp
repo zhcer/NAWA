@@ -16,6 +16,10 @@
 
 #include "nawa/common/log.h"
 #include "nawa/config/config.h"
+#include "nawa/control/command_queue.h"
+#include "nawa/control/control_api.h"
+#include "nawa/control/runtime_stats.h"
+#include "nawa/control/runtime_tunables.h"
 #include "nawa/io/frame_source.h"
 #include "nawa/model/infer_backend.h"
 #include "nawa/pipeline/runtime.h"
@@ -75,7 +79,7 @@ std::string resolveExisting(const std::string& sInput, const std::vector<std::fi
 }
 
 struct Args {
-    std::string m_sConfig = "configs/default.json";
+    std::string m_sConfig;  // 空 = 自动加载 configs/default.json
     std::string m_sSource;
     std::string m_sBackend;
     std::string m_sReport;
@@ -164,8 +168,9 @@ bool parseArgs(int argc, char** argv, Args& stArgs, std::string& sErr) {
             }
             if ("--help" == sArg || "-h" == sArg) {
                 std::printf(
-                    "nawa_demo --config <file> [--source <uri|index>] [--backend cpu|gpu]\n"
-                    "          [--report http|stdout] [--seconds N] [--frames N]\n");
+                    "nawa_demo [--config <file>] [--source <uri|index>] [--backend cpu|gpu]\n"
+                    "          [--report http|stdout] [--seconds N] [--frames N]\n"
+                    "  no args: auto-load configs/default.json (GPU + HTTP report + preview + RTP)\n");
                 std::exit(0);
             }
             sErr = "unknown argument: " + sArg;
@@ -201,6 +206,14 @@ int main(int argc, char** argv) {
     std::unique_ptr<nawa::MjpegSink> upMjpeg;
     std::unique_ptr<nawa::RtpSink> upRtp;
     nawa::StageServices stServices;
+    nawa::RuntimeStats stStats;
+    std::unique_ptr<nawa::RuntimeTunables> upTunables;
+    nawa::CommandQueue stQueue;
+    nawa::ControlContext stCtl;
+    nawa::SourceCommand stSourceCmd;
+    nawa::SourceConfig stActiveSource;
+    nawa::PreviewCounters stPreviewCounters;
+    nawa::MjpegStats stMjpegStats;
     size_t szLimit = 0;
     nawa::TimePoint tpStart;
     nawa::TimePoint tpLastStat;
@@ -211,6 +224,7 @@ int main(int argc, char** argv) {
     uint64_t u64Submitted = 0;
     uint64_t u64Dropped = 0;
     uint64_t u64LastSubmitted = 0;
+    uint64_t u64LastCaptured = 0;
     int64_t s64ElapsedSec = 0;
 
     do {
@@ -230,22 +244,51 @@ int main(int argc, char** argv) {
         std::filesystem::path pathExeDir = getExeDirPath();
         std::vector<std::filesystem::path> vecRoots = {std::filesystem::current_path(), pathExeDir,
                                                        pathExeDir.parent_path()};
-        std::string sConfigPath = resolveExisting(stArgs.m_sConfig, vecRoots);
-        if (sConfigPath != stArgs.m_sConfig) {
-            NAWA_LOGI("config resolved: %s", sConfigPath.c_str());
+        std::string sConfigPath;
+        std::vector<std::string> vecCandidates;
+
+        // 不传 --config 时自动加载默认配置：先找 configs/default.json，再找 exe 旁的 default.json
+        if (true == stArgs.m_sConfig.empty()) {
+            vecCandidates = {"configs/default.json", "default.json"};
+        } else {
+            vecCandidates = {stArgs.m_sConfig};
         }
+        for (const auto& sCandidate : vecCandidates) {
+            sConfigPath = resolveExisting(sCandidate, vecRoots);
+            if (true == std::filesystem::exists(std::filesystem::u8path(sConfigPath))) {
+                break;
+            }
+            sConfigPath.clear();
+        }
+        if (true == sConfigPath.empty()) {
+            sConfigPath = vecCandidates.front();
+            std::fprintf(stderr, "config error: no config file found, tried:");
+            for (const auto& sCandidate : vecCandidates) {
+                std::fprintf(stderr, " %s", sCandidate.c_str());
+            }
+            std::fprintf(stderr, " (cwd=%s, exe=%s)\n", vecRoots[0].u8string().c_str(),
+                         pathExeDir.u8string().c_str());
+            s32Ret = 1;
+            break;
+        }
+        NAWA_LOGI("config: %s", sConfigPath.c_str());
 
         if (false == nawa::loadConfig(sConfigPath, stCfg, sErr)) {
             std::fprintf(stderr, "config error: %s\n", sErr.c_str());
-            std::fprintf(stderr, "searched: %s, %s\\..\\\\%s, %s\\%s\n",
-                         stArgs.m_sConfig.c_str(), pathExeDir.u8string().c_str(),
-                         stArgs.m_sConfig.c_str(), pathExeDir.u8string().c_str(),
-                         stArgs.m_sConfig.c_str());
             s32Ret = 1;
             break;
         }
         if (false == sErr.empty()) {
             NAWA_LOGW("%s", sErr.c_str());
+        }
+
+        // 相对路径的输出文件（如 RTP 的 SDP）落到配置文件所在目录，便于随仓库就地查看
+        if (false == stCfg.m_stPreview.m_sRtpSdpFile.empty() &&
+            true == std::filesystem::u8path(stCfg.m_stPreview.m_sRtpSdpFile).is_relative()) {
+            stCfg.m_stPreview.m_sRtpSdpFile =
+                (std::filesystem::u8path(sConfigPath).parent_path() /
+                 std::filesystem::u8path(stCfg.m_stPreview.m_sRtpSdpFile))
+                    .u8string();
         }
 
         if (false == stArgs.m_sSource.empty()) {
@@ -260,7 +303,64 @@ int main(int argc, char** argv) {
             }
         }
         nawa::setLogLevel(toLogLevel(stCfg.m_stLogging.m_sLevel));
-        NAWA_LOGI("effective config:\n%s", nawa::configToJson(stCfg).c_str());
+
+        // 日志落盘：相对目录按配置文件所在目录展开，便于随仓库查看 logs/
+        if (true == stCfg.m_stLogging.m_bFileEnabled) {
+            std::string sLogDir = stCfg.m_stLogging.m_sFileDir;
+            std::string sLogPath;
+
+            if (false == sLogDir.empty() &&
+                true == std::filesystem::u8path(sLogDir).is_relative()) {
+                sLogDir = (std::filesystem::u8path(sConfigPath).parent_path() /
+                           std::filesystem::u8path(sLogDir))
+                              .u8string();
+            }
+            {
+                // 归一化，避免日志里出现 configs\..\logs 这类冗余路径
+                std::error_code stEc;
+
+                sLogDir = std::filesystem::weakly_canonical(std::filesystem::u8path(sLogDir), stEc)
+                              .u8string();
+            }
+            if (false == nawa::enableLogFile(sLogDir, "nawa", sLogPath, sErr)) {
+                std::fprintf(stderr, "log file disabled: %s\n", sErr.c_str());
+            }
+        }
+
+        {
+            // 摘要进 INFO，完整 JSON 降到 DEBUG：避免日志面板被一大段配置刷掉
+            const nawa::StageConfig* pDet = nullptr;
+
+            for (const auto& stStage : stCfg.m_stPipeline.m_vecStages) {
+                if ("yolo_detect" == stStage.m_sType) {
+                    pDet = &stStage;
+                    break;
+                }
+            }
+            NAWA_LOGI("config: src=%s idx=%d %dx%d@%d | det=%s %s conf=%.2f iou=%.2f | report=%s | "
+                      "preview=%s %d:%d rtp=%s | log=%s",
+                      stCfg.m_stSource.m_sType.c_str(), stCfg.m_stSource.m_s32Index,
+                      stCfg.m_stSource.m_s32Width, stCfg.m_stSource.m_s32Height,
+                      stCfg.m_stSource.m_s32Fps,
+                      (nullptr != pDet) ? pDet->m_sId.c_str() : "-",
+                      (nullptr != pDet) ? pDet->m_sDevice.c_str() : "-",
+                      (nullptr != pDet) ? pDet->m_f32Conf : 0.f,
+                      (nullptr != pDet) ? pDet->m_f32Iou : 0.f, stCfg.m_stReport.m_sType.c_str(),
+                      (true == stCfg.m_stPreview.m_bEnabled) ? "on" : "off",
+                      stCfg.m_stPreview.m_s32Fps, stCfg.m_stPreview.m_s32HttpPort,
+                      (true == stCfg.m_stPreview.m_bRtpEnabled) ? "on" : "off",
+                      stCfg.m_stLogging.m_sLevel.c_str());
+            NAWA_LOGD("effective config:\n%s", nawa::configToJson(stCfg).c_str());
+        }
+        if (false == nawa::getLogFilePath().empty()) {
+            NAWA_LOGI("log file: %s", nawa::getLogFilePath().c_str());
+        }
+
+        // 控制面：热改参数与统计容器（在预览路由注册前就要就绪）
+        upTunables = std::make_unique<nawa::RuntimeTunables>(stCfg);
+        stServices.m_pStats = &stStats;
+        stServices.m_pTunables = upTunables.get();
+        stStats.setReport(stCfg.m_stReport.m_sType);
 
         // 上报层
         if ("stdout" == stCfg.m_stReport.m_sType) {
@@ -328,8 +428,22 @@ int main(int argc, char** argv) {
         if (true == stCfg.m_stPreview.m_bEnabled) {
             spHub = std::make_shared<nawa::PreviewHub>(stCfg.m_stPreview);
             upMjpeg = std::make_unique<nawa::MjpegSink>(spHub, stCfg.m_stPreview);
+
+            // 调试台复用预览的 HTTP 端口，故必须先注入路由再启动
+            stCtl.m_pStats = &stStats;
+            stCtl.m_pTunables = upTunables.get();
+            stCtl.m_pQueue = &stQueue;
+            stCtl.m_pCfg = &stCfg;
+            stCtl.m_pHub = spHub.get();
+            stCtl.m_pMjpeg = upMjpeg.get();
+            upMjpeg->setRouteRegistrar([&stCtl](httplib::Server& stServer) {
+                nawa::registerControlRoutes(stServer, stCtl);
+            });
+
             if (false == upMjpeg->start(sErr)) {
                 NAWA_LOGW("preview disabled: %s", sErr.c_str());
+                stCtl.m_pMjpeg = nullptr;
+                stCtl.m_pHub = nullptr;
                 upMjpeg.reset();
                 spHub.reset();
             } else {
@@ -359,6 +473,10 @@ int main(int argc, char** argv) {
             s32Ret = 1;
             break;
         }
+        stActiveSource = stCfg.m_stSource;
+        stStats.setSource(stActiveSource.m_sType, stActiveSource.m_s32Index,
+                          upSource->getStreamId());
+        stStats.setSourceState("ok", "");
 
         szLimit = static_cast<size_t>(std::max(4, stCfg.m_stScheduler.m_s32QueueCapacity));
         tpStart = nawa::now();
@@ -374,6 +492,53 @@ int main(int argc, char** argv) {
                 break;
             }
 
+            // 控制面的切源命令：只能在主循环线程执行，Media Foundation 资源由此保持单所有者
+            if (true == stQueue.takeSource(stSourceCmd)) {
+                std::string sRollbackErr;
+                bool bSameCfg = (stSourceCmd.m_stCfg.m_sType == stActiveSource.m_sType) &&
+                                (stSourceCmd.m_stCfg.m_s32Index == stActiveSource.m_s32Index) &&
+                                (stSourceCmd.m_stCfg.m_sUri == stActiveSource.m_sUri) &&
+                                (stSourceCmd.m_stCfg.m_s32Width == stActiveSource.m_s32Width) &&
+                                (stSourceCmd.m_stCfg.m_s32Height == stActiveSource.m_s32Height) &&
+                                (stSourceCmd.m_stCfg.m_s32Fps == stActiveSource.m_s32Fps);
+
+                if (true == bSameCfg) {
+                    // 参数未变化时跳过重开：MF 重新激活设备需要数秒，没必要付这个代价
+                    stQueue.reportResult(stSourceCmd.m_u64Seq, true, "");
+                    stStats.setSourceState("ok", "");
+                } else {
+                    NAWA_LOGI("source switch: type=%s index=%d %dx%d@%d",
+                              stSourceCmd.m_stCfg.m_sType.c_str(), stSourceCmd.m_stCfg.m_s32Index,
+                              stSourceCmd.m_stCfg.m_s32Width, stSourceCmd.m_stCfg.m_s32Height,
+                              stSourceCmd.m_stCfg.m_s32Fps);
+                    stStats.setSourceState("opening", "");
+                    upRuntime->waitIdle();
+                    upReporter->flush();
+                    upSource->close();
+                    if (false == upSource->open(stSourceCmd.m_stCfg, sErr)) {
+                        NAWA_LOGW("source switch failed: %s; rolling back", sErr.c_str());
+                        if (false == upSource->open(stActiveSource, sRollbackErr)) {
+                            NAWA_LOGW("source rollback failed: %s", sRollbackErr.c_str());
+                            stQueue.reportResult(stSourceCmd.m_u64Seq, false, sErr);
+                            stStats.setSourceState("error", sErr + " / rollback: " + sRollbackErr);
+                            break;  // 无可用输入源，进入收尾
+                        }
+                        stQueue.reportResult(stSourceCmd.m_u64Seq, false, sErr);
+                        stStats.setSourceState("error", sErr);
+                    } else {
+                        stActiveSource = stSourceCmd.m_stCfg;
+                        stQueue.reportResult(stSourceCmd.m_u64Seq, true, "");
+                        stStats.setSourceState("ok", "");
+                        stStats.setSource(stActiveSource.m_sType, stActiveSource.m_s32Index,
+                                          upSource->getStreamId());
+                        NAWA_LOGI("source switched: %s", upSource->getStreamId().c_str());
+                    }
+                    tpLastStat = nawa::now();
+                    u64LastCaptured = u64Captured;
+                    u64LastSubmitted = u64Submitted;
+                }
+            }
+
             spFrame = upSource->readNext();
             if (nullptr == spFrame.get()) {
                 if (true == upSource->isEof()) {
@@ -383,10 +548,13 @@ int main(int argc, char** argv) {
                 continue;
             }
             ++u64Captured;
+            stStats.onFrameCaptured();
+            stStats.setFrameSize(spFrame->m_s32Width, spFrame->m_s32Height);
 
             // 背压：在途帧过多时丢弃最新帧
             if (upRuntime->getInflight() >= szLimit) {
                 ++u64Dropped;
+                stStats.onFrameDropped();
                 continue;
             }
 
@@ -397,6 +565,7 @@ int main(int argc, char** argv) {
             spCtx->m_spImage = spFrame;
             upRuntime->submit(std::move(spCtx));
             ++u64Submitted;
+            stStats.onFrameSubmitted();
 
             if (nawa::now() - tpLastStat >= std::chrono::seconds(1)) {
                 stPoolStats = upPool->getStats();
@@ -407,7 +576,22 @@ int main(int argc, char** argv) {
                           upRuntime->getInflight(), static_cast<unsigned long long>(u64Dropped),
                           stPoolStats.m_szQueued,
                           static_cast<double>(u64Submitted - u64LastSubmitted));
+                stStats.setFps(static_cast<double>(u64Captured - u64LastCaptured),
+                               static_cast<double>(u64Submitted - u64LastSubmitted));
+                stStats.setBacklog(upRuntime->getInflight(), stPoolStats.m_szQueued,
+                                   upSource->getFreeSlots(), upSource->getSlotCount());
+                stStats.setCompleted(upRuntime->getCompletedFrames());
+                stStats.setUptime(s64ElapsedSec);
+                if (nullptr != upMjpeg.get()) {
+                    stMjpegStats = upMjpeg->getStats();
+                    stPreviewCounters.m_szSubscribers = stMjpegStats.m_szSubscribers;
+                    stPreviewCounters.m_u64Encoded = stMjpegStats.m_u64Encoded;
+                    stPreviewCounters.m_u64Failures = stMjpegStats.m_u64Failures;
+                    stPreviewCounters.m_szLastJpegBytes = stMjpegStats.m_szLastJpegBytes;
+                    stStats.setPreview(stPreviewCounters);
+                }
                 u64LastSubmitted = u64Submitted;
+                u64LastCaptured = u64Captured;
                 tpLastStat = nawa::now();
             }
         }
@@ -445,7 +629,9 @@ int main(int argc, char** argv) {
     spHub.reset();
     upReporter.reset();
     upSource.reset();      // 采集源最后释放：此时线程池已停止
+    upTunables.reset();    // 阶段已随 runtime 释放，热改参数可安全回收
     mapBackends.clear();   // 释放 Ort::Env / Session，必须早于 COM 反初始化
+    nawa::closeLogFile();  // 最后关闭日志文件，保留前面所有收尾日志
     if (true == bComInit) {
         CoUninitialize();
     }

@@ -5,12 +5,15 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
 
 #include "nawa/common/log.h"
+#include "nawa/control/runtime_stats.h"
+#include "nawa/control/runtime_tunables.h"
 #include "nawa/postprocess/yolo_decode.h"
 #include "nawa/preprocess/preprocess.h"
 #include "nawa/preview/preview_hub.h"
@@ -68,13 +71,17 @@ public:
      * @param[in] stModel 模型配置
      * @param[in] pBackend 推理后端
      * @param[in] stPreCfg 预处理配置
+     * @param[in] pTune 热改参数（可为空，表示不热改）
+     * @param[in] pStats 运行时统计（可为空）
      * @return 无
      */
     YoloDetectStage(const StageConfig& stSpec, const ModelConfig& stModel, IInferBackend* pBackend,
-                    const PreprocessConfig& stPreCfg)
+                    const PreprocessConfig& stPreCfg, StageTune* pTune, RuntimeStats* pStats)
         : m_sId(stSpec.m_sId),
           m_s32EveryN(0 < stSpec.m_s32EveryNFrames ? stSpec.m_s32EveryNFrames : 1),
           m_pBackend(pBackend),
+          m_pTune(pTune),
+          m_pStats(pStats),
           m_stPre(stPreCfg) {
         std::ifstream ifsFile;
         std::string sLine;
@@ -126,9 +133,12 @@ public:
         double d64PreMs = 0.0;
         double d64InferMs = 0.0;
         double d64PostMs = 0.0;
+        int32_t s32EveryN = 0;
         PreprocessOutput stPreOut;
+        DecodeParams stParams;
         std::vector<Tensor> vecOutputs;
         std::vector<Detection> vecDets;
+        std::map<std::string, int32_t> mapPerClass;
         // 同一阶段实例会被多帧并发调用（多个 worker），而推理后端本身是串行的；
         // 这里串行化整个阶段，避免 m_vecLast 等状态竞争。
         std::lock_guard<std::mutex> stStageLock(m_muStage);
@@ -139,9 +149,21 @@ public:
                 break;
             }
 
+            // 热改参数每帧现读，nullptr 时退回构造期取值
+            s32EveryN = (nullptr != m_pTune) ? m_pTune->m_s32EveryN.load() : m_s32EveryN;
+            if (1 > s32EveryN) {
+                s32EveryN = 1;
+            }
+            stParams = m_stParams;
+            if (nullptr != m_pTune) {
+                stParams.m_f32Conf = m_pTune->m_f32Conf.load();
+                stParams.m_f32Iou = m_pTune->m_f32Iou.load();
+                stParams.m_s32MaxDet = m_pTune->m_s32MaxDet.load();
+            }
+
             // 降频运行：复用上一帧结果，保证下游结果稳定
-            if (1 < m_s32EveryN &&
-                0 != (stCtx.m_u64FrameId % static_cast<uint64_t>(m_s32EveryN))) {
+            if (1 < s32EveryN &&
+                0 != (stCtx.m_u64FrameId % static_cast<uint64_t>(s32EveryN))) {
                 std::lock_guard<std::mutex> stLock(stCtx.m_mu);
                 stCtx.m_vecDetections = m_vecLast;
                 break;
@@ -168,7 +190,7 @@ public:
             tpPost = now();
             s64PostNs = toNs(tpPost);
             if (true == vecOutputs.empty() ||
-                false == decodeYolo(vecOutputs[0], m_stParams, stPreOut.m_f32Scale,
+                false == decodeYolo(vecOutputs[0], stParams, stPreOut.m_f32Scale,
                                     stPreOut.m_s32PadX, stPreOut.m_s32PadY,
                                     stPreOut.m_s32SrcWidth, stPreOut.m_s32SrcHeight, vecDets,
                                     sErr)) {
@@ -176,6 +198,16 @@ public:
                 break;
             }
             d64PostMs = getElapsedMs(tpPost);
+
+            if (nullptr != m_pStats) {
+                for (const auto& stDet : vecDets) {
+                    mapPerClass[(true == stDet.m_sLabel.empty())
+                                    ? ("class_" + std::to_string(stDet.m_s32ClassId))
+                                    : stDet.m_sLabel] += 1;
+                }
+                m_pStats->setDetectTiming(d64PreMs, d64InferMs, d64PostMs);
+                m_pStats->setDetections(vecDets.size(), mapPerClass);
+            }
 
             {
                 std::lock_guard<std::mutex> stLock(stCtx.m_mu);
@@ -219,6 +251,8 @@ private:
     std::string m_sId;
     int32_t m_s32EveryN;
     IInferBackend* m_pBackend;
+    StageTune* m_pTune;
+    RuntimeStats* m_pStats;
     Preprocessor m_stPre;
     DecodeParams m_stParams;
     std::vector<std::string> m_vecNames;
@@ -402,7 +436,11 @@ std::unique_ptr<IStage> createStage(const StageConfig& stSpec, StageServices& st
                 break;
             }
             upRet = std::make_unique<YoloDetectStage>(stSpec, *pModel, pBackend,
-                                                     stSvc.m_pCfg->m_stPreprocess);
+                                                     stSvc.m_pCfg->m_stPreprocess,
+                                                     (nullptr != stSvc.m_pTunables)
+                                                         ? stSvc.m_pTunables->findStage(stSpec.m_sId)
+                                                         : nullptr,
+                                                     stSvc.m_pStats);
         } else if ("report" == stSpec.m_sType) {
             upRet = std::make_unique<ReportStage>(stSpec.m_sId, stSvc.m_pReporter);
             } else if ("preview" == stSpec.m_sType) {

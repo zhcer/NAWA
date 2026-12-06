@@ -13,12 +13,17 @@
 
 namespace nawa {
 
+class RuntimeStats;
+class RuntimeTunables;
+
 // 由编排层注入到各阶段的服务集合（组合而非继承）。
 struct StageServices {
     const AppConfig* m_pCfg = nullptr;
     std::unordered_map<std::string, std::unique_ptr<IInferBackend>>* m_pBackends = nullptr;
     IReporter* m_pReporter = nullptr;
     std::shared_ptr<PreviewHub> m_spPreviewHub;
+    RuntimeStats* m_pStats = nullptr;
+    RuntimeTunables* m_pTunables = nullptr;
 };
 
 class IStage {

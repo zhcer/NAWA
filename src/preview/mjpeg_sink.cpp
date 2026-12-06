@@ -63,6 +63,64 @@ MjpegSink::MjpegSink(std::shared_ptr<PreviewHub> spHub, const PreviewConfig& stC
 MjpegSink::~MjpegSink() { stop(); }
 
 /**
+ * @fn setRouteRegistrar
+ * @brief 注入额外路由注册回调，必须在 start 前调用
+ * @param[in] fnRegistrar 回调，参数为内部 HTTP 服务器
+ * @return 无
+ */
+void MjpegSink::setRouteRegistrar(std::function<void(httplib::Server&)> fnRegistrar) {
+    m_fnRegistrar = std::move(fnRegistrar);
+    return;
+}
+
+/**
+ * @fn updateConfig
+ * @brief 热更新编码参数（JPEG 质量等）
+ * @param[in] stCfg 新配置
+ * @return 无
+ */
+void MjpegSink::updateConfig(const PreviewConfig& stCfg) {
+    std::lock_guard<std::mutex> stLock(m_muCfg);
+
+    m_stCfg.m_s32JpegQuality = stCfg.m_s32JpegQuality;
+    m_stCfg.m_s32Width = stCfg.m_s32Width;
+    m_stCfg.m_s32Height = stCfg.m_s32Height;
+    m_stCfg.m_s32Fps = stCfg.m_s32Fps;
+    m_stCfg.m_bOverlay = stCfg.m_bOverlay;
+    return;
+}
+
+/**
+ * @fn getStats
+ * @brief 获取 MJPEG 计数快照
+ * @return 计数快照
+ */
+MjpegStats MjpegSink::getStats() const {
+    MjpegStats stRet;
+
+    stRet.m_szSubscribers = m_spHub->getSubscriberCount();
+    stRet.m_u64Encoded = m_u64FramesEncoded.load();
+    stRet.m_u64Failures = m_u64EncodeFailures.load();
+    stRet.m_szLastJpegBytes = m_szLastJpegBytes.load();
+    return stRet;
+}
+
+/**
+ * @fn getJpegQuality
+ * @brief 读取当前 JPEG 质量
+ * @return 质量值
+ */
+int32_t MjpegSink::getJpegQuality() const {
+    int32_t s32Ret = 0;
+
+    {
+        std::lock_guard<std::mutex> stLock(m_muCfg);
+        s32Ret = m_stCfg.m_s32JpegQuality;
+    }
+    return s32Ret;
+}
+
+/**
  * @fn start
  * @brief 启动编码线程与 HTTP 服务
  * @param[out] sErr 错误信息
@@ -79,10 +137,6 @@ bool MjpegSink::start(std::string& sErr) {
         }
         m_upServer = std::make_unique<httplib::Server>();
         s32Port = m_stCfg.m_s32HttpPort;
-
-        m_upServer->Get("/", [](const httplib::Request&, httplib::Response& stRes) {
-            stRes.set_content(kPageHtml, "text/html; charset=utf-8");
-        });
 
         // 便于对端设备（VLC 等）直接以 URL 方式打开 RTP 会话
         m_upServer->Get("/stream.sdp", [this](const httplib::Request&, httplib::Response& stRes) {
@@ -117,7 +171,7 @@ bool MjpegSink::start(std::string& sErr) {
                 if (nullptr != spSnap.get()) {
                     if (true == encodeJpegBgr(spSnap->m_vecBgr.data(), spSnap->m_s32Width,
                                               spSnap->m_s32Height, spSnap->m_s32Stride,
-                                              m_stCfg.m_s32JpegQuality, vecJpeg, sErr)) {
+                                              getJpegQuality(), vecJpeg, sErr)) {
                         NAWA_LOGD("preview: snapshot encoded on demand");
                     }
                 }
@@ -164,6 +218,15 @@ bool MjpegSink::start(std::string& sErr) {
                 NAWA_LOGI("preview: mjpeg client connected (subscribers=%zu)",
                           m_spHub->getSubscriberCount());
             });
+
+        // 调试台路由复用同一端口；未注入时退回内置静态页
+        if (nullptr != m_fnRegistrar) {
+            m_fnRegistrar(*m_upServer);
+        } else {
+            m_upServer->Get("/", [](const httplib::Request&, httplib::Response& stRes) {
+                stRes.set_content(kPageHtml, "text/html; charset=utf-8");
+            });
+        }
 
         if (false == m_upServer->bind_to_port("0.0.0.0", s32Port)) {
             sErr = "preview: cannot bind http port " + std::to_string(s32Port);
@@ -232,13 +295,14 @@ void MjpegSink::encodeLoop() {
         }
         sErr.clear();
         if (false == encodeJpegBgr(spSnap->m_vecBgr.data(), spSnap->m_s32Width, spSnap->m_s32Height,
-                                   spSnap->m_s32Stride, m_stCfg.m_s32JpegQuality, vecJpeg, sErr)) {
+                                   spSnap->m_s32Stride, getJpegQuality(), vecJpeg, sErr)) {
             m_u64EncodeFailures.fetch_add(1);
             if (1 == m_u64EncodeFailures.load()) {
                 NAWA_LOGW("preview: jpeg encode failed (%s)", sErr.c_str());
             }
             continue;
         }
+        m_szLastJpegBytes.store(vecJpeg.size());
         {
             std::lock_guard<std::mutex> stLock(m_muJpeg);
             m_vecLatestJpeg.swap(vecJpeg);

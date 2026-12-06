@@ -16,6 +16,9 @@ Windows + NVIDIA GPU 上的**实时 YOLO 推理框架**，使用 C++17 编写，
                postprocess/ YOLOv8/v11 解码 + NMS
 ⑤ 结果封装层   result/      ResultEnvelope（稳定 JSON schema，带版本号）
 ⑥ 上报层       report/      IReporter -> HTTP（WinHTTP） / stdout
+
+① 旁路：预览层 preview/    MJPEG / RTP，无订阅者零开销
+② 旁路：控制面 control/    调试台 HTTP API（统计 / 切源 / 参数热改），与数据流解耦
 ```
 
 依赖方向严格单向：`common` ← 各层。任何层都不反向依赖上层实现（输入层不认识编排层，编排层不认识具体推理后端）。
@@ -32,13 +35,13 @@ Windows + NVIDIA GPU 上的**实时 YOLO 推理框架**，使用 C++17 编写，
 
 ```
 apps/nawa_demo/     命令行示例：装配六层组件、主循环、退出流程
-include/nawa/       分层头文件（common/config/io/preprocess/model/postprocess/sched/pipeline/result/report）
+include/nawa/       分层头文件（common/config/io/preprocess/model/postprocess/sched/pipeline/result/report/preview/control）
 src/                与 include 对应的实现
 configs/            配置样例（default.json = GPU + HTTP，stdout.json = CPU + JSONL）
 models/             模型与标签文件（不入库）
 scripts/            依赖拉取、CUDA DLL 分阶段拷贝、模型导出、mock 服务端、数值校验、一键编译
 third_party/        nlohmann/json 单头文件
-tests/              无框架单测（letterbox / 解码 / NMS / 帧池 / 线程池）
+tests/              无框架单测（letterbox / 解码 / NMS / 帧池 / 线程池 / 控制面）
 ```
 
 ---
@@ -134,22 +137,32 @@ python scripts/export_onnx.py --model yolo11n --imgsz 640 --out models/yolo11n.o
 
 ## 五、运行
 
+**不带任何参数即可启动**：程序会自动加载 `configs/default.json`（GPU 推理 + HTTP 上报 + 网页调试台 +
+MJPEG + RTP 全功能）。查找顺序为「当前目录 → exe 目录 → exe 上一级（仓库根）」下的
+`configs/default.json`，找不到再试同级的 `default.json`。
+
 ```powershell
-# GPU + HTTP 上报：先起一个假服务端
-python scripts/mock_server.py --port 8080
-.\build\nawa_demo.exe --config configs\default.json
+.\build\nawa_demo.exe            # 全功能：GPU + HTTP 上报 + 预览 + 调试台
+start http://127.0.0.1:8081/     # 网页调试台（指标 / 切源 / 参数热改）
+```
+
+有自定义配置时才需要显式指定：
+
+```powershell
+python scripts/mock_server.py --port 8080            # 需要收 HTTP 上报时先起假服务端
+.\build\nawa_demo.exe --config configs\my_config.json
 
 # 本地调试：JSON Lines 输出到 stdout、CPU 后端
 .\build\nawa_demo.exe --config configs\stdout.json --backend cpu --seconds 10
 ```
 
-> 由于下文"相对路径解析"机制，`build\nawa_demo.exe` 不带参数也能找到配置与模型。
+启动日志第二行会打印实际加载的配置文件路径（`config: <path>`），无需猜测。
 
 ### 命令行参数
 
 | 参数 | 说明 |
 |---|---|
-| `--config <file>` | 配置文件（`default.json` = GPU + HTTP，`stdout.json` = CPU + JSONL） |
+| `--config <file>` | 可选。不传则自动加载 `configs/default.json`（全功能）；`stdout.json` = CPU + JSONL 兜底 |
 | `--source <uri\|index>` | 覆盖数据源，如 `0` 或 `D:\video.mp4`（配合配置里 `"type":"file"`） |
 | `--backend cpu\|gpu` | 覆盖推理设备 |
 | `--report http\|stdout` | 覆盖上报方式 |
@@ -174,7 +187,7 @@ python scripts/mock_server.py --port 8080
 | 协议 | 出口 | 状态 |
 |---|---|---|
 | MJPEG over HTTP | `http://<ip>:8081/`（内嵌页面）、`/stream`、`/snapshot.jpg` | ✅ 已实现并验证 |
-| RTP / H.264 | `udp://<ip>:5004` + SDP 文件（VLC / ffplay / GB28181 生态） | ✅ 已实现并验证 |
+| RTP / H.264 | `udp://<ip>:5004` + SDP（`/stream.sdp` 或 `configs/stream.sdp`，VLC / ffplay / GB28181 生态） | ✅ 已实现并验证 |
 | WebRTC | 需引入 libdatachannel + TLS 后端 | ⏸ 暂缓（依赖见下方说明） |
 
 ```json
@@ -188,7 +201,7 @@ python scripts/mock_server.py --port 8080
   "rtp_enabled": true,
   "rtp_host": "127.0.0.1",
   "rtp_port": 5004,
-  "rtp_sdp_file": "C:\\deps\\stream.sdp",
+  "rtp_sdp_file": "stream.sdp",
   "rtp_bitrate_kbps": 2500,
   "rtp_gop_frames": 20
 }
@@ -212,12 +225,86 @@ python scripts/mock_server.py --port 8080
 验证命令：
 
 ```powershell
-start http://127.0.0.1:8081/                                   # MJPEG 页面
+start http://127.0.0.1:8081/                                   # MJPEG 页面 / 调试台
 curl.exe -o snapshot.jpg http://127.0.0.1:8081/snapshot.jpg     # 单帧（含检测框）
+curl.exe http://127.0.0.1:8081/stream.sdp                       # SDP（VLC 直接开这个 URL）
 python scripts\rtp_probe.py --port 5004 --seconds 10 --out C:\deps\stream.h264
 ```
 
+`rtp_sdp_file` 写相对路径时会落到**配置文件所在目录**（默认即 `configs/stream.sdp`，已被 `.gitignore` 忽略）；
+局域网用 VLC 收看时把 `rtp_host` 改成观看端 IP（或改多播 `239.255.0.1`）后重启程序。
+
 实测：720p 单帧 JPEG 约 80 KB；RTP 约 0.8 Mbps，含 SPS/PPS/IDR，NAL 结构经探针校验通过。
+默认配置（1080p30 + RTP 4 Mbps）整机 ~21 fps、推理 6 ms/帧。
+
+### 调试台（control/）
+
+预览的 HTTP 端口上还挂了一套调试接口，浏览器打开 `http://<ip>:8081/` 即是控制台，分两个分页：
+
+- **实时监控**（单屏，不需要滚动）：画面 · 12 项指标 + fps 曲线 · 输入源 · 检测参数 · 预览与日志设置 · 实时日志
+- **日志文件**：列出 `logs/` 下的日志文件，支持预览尾部行、下载、删除（当前正在写入的文件禁止删除）
+
+布局可拖拽：画面与面板之间有 4 条分隔条（左列宽度、中列宽度、指标/检测高度、日志高度），
+拖到合适位置后自动存入 `localStorage`，刷新页面保持；右上角「重置布局」恢复默认（预览 48%、日志 30%）。
+
+控制面只读统计、只写「原子量 / 命令队列」，**不改 `AppConfig` 本体**。
+
+```
+HTTP 线程 ──/api/*──> RuntimeTunables（原子量） ──现读──> 检测阶段 / 预览编码
+                    ├> CommandQueue ──主循环取命令──> 重开 Media Foundation 源
+                    └> log 环形缓冲 / logs/*.log ──轮询──> 页面实时日志与文件管理
+```
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/stats` | 采集/提交帧率、端到端与分阶段耗时、检测计数、积压、预览编码、源信息 |
+| `GET /api/devices` | 枚举视频采集设备（内部补齐 COM 初始化，可安全在 HTTP 线程调用） |
+| `GET·POST /api/source` | 查询/切换输入源；POST 只入队并返回 `202`，实际执行在主循环线程 |
+| `GET /api/config` | 当前生效配置（含热改后的值）+ 可热改/需重启字段清单 |
+| `POST /api/config` | JSON Patch，返回 `applied` / `requires_restart` / `rejected` |
+| `GET /api/logs?since=<seq>&max=<n>` | 增量拉取日志（`since` 之后），返回 `seq` 作为下次游标；无新日志时 `lines` 为空 |
+| `GET /api/logfiles` | 日志目录与文件列表（名称、大小、是否当前文件） |
+| `GET /api/logfile?name=<f>&tail=<n>` | 预览尾部 n 行；加 `download=1` 则为附件下载 |
+| `DELETE /api/logfile?name=<f>` | 删除历史日志；文件名做路径穿越校验，当前文件拒绝删除 |
+
+日志落盘由 `logging` 段控制，默认每个进程一个 `logs/nawa_YYYYMMDD_HHMMSS.log`：
+
+```json
+"logging": { "level": "info", "file_enabled": true, "file_dir": "../logs", "buffer_lines": 2000 }
+```
+
+`file_dir` 为相对路径时按配置文件所在目录展开（`configs/../logs` → 仓库根 `logs/`，已 gitignore）。
+内存中保留最近 2000 行供网页轮询，页面按 `seq` 增量渲染，支持级别过滤 / 暂停 / 自动滚动 / 清空。
+
+热改边界：
+
+| 字段 | 级别 |
+|---|---|
+| `pipeline.stages[].conf / iou / max_det / every_n_frames` | 🟢 下一帧生效 |
+| `preview.overlay / jpeg_quality / fps / width / height` | 🟢 下一个发布周期生效 |
+| `logging.level` | 🟢 立即生效 |
+| `source.index / width / height / fps / type` | 🟡 需重开设备（走命令队列） |
+| 流水线拓扑、`models`、`device`、`backend`、`scheduler`、`report`、`preview.http_port`、`preview.rtp_*` | 🔴 需重启进程 |
+
+```powershell
+# 实时指标
+curl.exe http://127.0.0.1:8081/api/stats
+
+# 抬阈值（det 为配置里的 stage.id），下一帧即可看到检测框减少
+curl.exe -X POST -H "Content-Type: application/json" `
+  -d '{\"patch\":{\"pipeline\":{\"stages\":[{\"id\":\"det\",\"conf\":0.6}]}}}' `
+  http://127.0.0.1:8081/api/config
+
+# 切到第 2 个相机
+curl.exe -X POST -H "Content-Type: application/json" `
+  -d '{\"index\":1,\"width\":1280,\"height\":720,\"fps\":30}' `
+  http://127.0.0.1:8081/api/source
+```
+
+注意：切换设备时主循环会 `waitIdle → close → open`，Media Foundation 重新激活相机通常需要
+**3~6 秒**（期间预览暂停，接口返回 `state=opening`）；目标配置与实际一致时直接返回 `ok`，不做重开。
+若驱动不接受请求的分辨率，会按 `configureOutput` 的既有逻辑退回原生尺寸，`/api/stats` 里显示的是实际尺寸。
+配置改动**只作用于内存**，不写回配置文件。
 
 ### WebRTC（暂缓）
 

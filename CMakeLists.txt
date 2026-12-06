@@ -18,8 +18,14 @@ set(NAWA_CORE_SOURCES
   src/common/types.cpp
   src/common/log.cpp
   src/config/config.cpp
+  src/control/runtime_stats.cpp
+  src/control/runtime_tunables.cpp
+  src/control/command_queue.cpp
+  src/control/control_api.cpp
+  src/control/console_html.cpp
   src/io/frame_pool.cpp
   src/io/mf_source.cpp
+  src/io/video_devices.cpp
   src/preprocess/preprocess.cpp
   src/model/onnx_backend.cpp
   src/postprocess/yolo_decode.cpp
@@ -108,3 +114,15 @@ target_include_directories(nawa_pool_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/include
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 add_test(NAME nawa_pool_tests COMMAND nawa_pool_tests)
+
+add_executable(nawa_control_tests
+  tests/test_control.cpp
+  src/control/runtime_stats.cpp
+  src/control/runtime_tunables.cpp
+  src/control/command_queue.cpp
+  src/config/config.cpp
+  src/common/log.cpp)
+target_include_directories(nawa_control_tests PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/include
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
+add_test(NAME nawa_control_tests COMMAND nawa_control_tests)

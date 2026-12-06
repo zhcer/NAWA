@@ -86,6 +86,9 @@ struct ReportConfig {
 
 struct LoggingConfig {
     std::string m_sLevel = "info";
+    bool m_bFileEnabled = true;        // 是否落盘
+    std::string m_sFileDir = "../logs";  // 相对路径按配置文件所在目录展开
+    int32_t m_s32BufferLines = 2000;   // 内存环形缓冲行数（供网页实时日志）
 };
 
 // 预览/推流层配置（旁路，不影响主流水线）
