@@ -20,6 +20,7 @@
 #include "nawa/common/log.h"
 #include "nawa/control/runtime_stats.h"
 #include "nawa/control/runtime_tunables.h"
+#include "nawa/postprocess/tracker.h"
 #include "nawa/postprocess/yolo_decode.h"
 #include "nawa/preprocess/preprocess.h"
 #include "nawa/preview/preview_hub.h"
@@ -97,7 +98,15 @@ public:
         m_stParams.m_s32MaxDet = stSpec.m_s32MaxDet;
 
         // 可选标签文件：一行一个类别名
-        ifsFile.open(stModel.m_sLabelFile);
+        if (false == stModel.m_sLabelFile.empty()) {
+            ifsFile.open(stModel.m_sLabelFile);
+            if (false == ifsFile.is_open()) {
+                // 静默回退会让人误以为是数据集/模型问题，这里必须显式告警
+                NAWA_LOGW("stage '%s': label file not found (%s), falling back to built-in COCO 80 names "
+                          "-> 显示的类别名将与模型训练集不一致",
+                          m_sId.c_str(), stModel.m_sLabelFile.c_str());
+            }
+        }
         if (true == ifsFile.is_open()) {
             while (std::getline(ifsFile, sLine)) {
                 if (false == sLine.empty() && '\r' == sLine.back()) {
@@ -110,6 +119,12 @@ public:
             ifsFile.close();
             if (false == m_vecNames.empty()) {
                 m_stParams.m_pLabels = &m_vecNames;
+                NAWA_LOGI("stage '%s': loaded %zu label(s) from %s (first='%s')", m_sId.c_str(),
+                          m_vecNames.size(), stModel.m_sLabelFile.c_str(),
+                          m_vecNames.front().c_str());
+            } else {
+                NAWA_LOGW("stage '%s': label file is empty (%s), falling back to COCO names",
+                          m_sId.c_str(), stModel.m_sLabelFile.c_str());
             }
         }
         return;
@@ -205,6 +220,9 @@ public:
             }
             d64PostMs = getElapsedMs(tpPost);
 
+            // 多目标关联：给每个目标稳定 ID 与独立计时，供叠加框与报文使用
+            m_tracker.update(vecDets, static_cast<double>(toNs(stCtx.m_tpCapture)) / 1e9);
+
             if (nullptr != m_pStats) {
                 for (const auto& stDet : vecDets) {
                     mapPerClass[(true == stDet.m_sLabel.empty())
@@ -259,6 +277,7 @@ private:
     IInferBackend* m_pBackend;
     StageTune* m_pTune;
     RuntimeStats* m_pStats;
+    SimpleTracker m_tracker;
     Preprocessor m_stPre;
     DecodeParams m_stParams;
     std::vector<std::string> m_vecNames;

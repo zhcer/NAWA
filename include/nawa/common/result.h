@@ -30,6 +30,8 @@ struct Detection {
     float m_f32Score = 0.f;
     int32_t m_s32ClassId = -1;
     std::string m_sLabel;
+    int32_t m_s32TrackId = -1;  // 跟踪 ID，-1 表示未关联（未启用跟踪或首帧失败）
+    float m_f32AgeSec = 0.f;    // 该目标已持续的时间（秒），由跟踪器维护
 };
 
 struct Track {

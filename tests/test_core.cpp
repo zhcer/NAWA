@@ -12,6 +12,7 @@
 
 #include "nawa/common/frame.h"
 #include "nawa/io/frame_pool.h"
+#include "nawa/postprocess/tracker.h"
 #include "nawa/postprocess/yolo_decode.h"
 #include "nawa/preprocess/preprocess.h"
 
@@ -240,6 +241,53 @@ void testFramePool() {
     return;
 }
 
+/**
+ * @fn testTracker
+ * @brief 测试跟踪器：跨帧 ID 稳定、持续时间递增、丢失超限后移除
+ * @return 无
+ */
+void testTracker() {
+    nawa::SimpleTracker stTracker(0.3f, 3);
+    std::vector<nawa::Detection> vecDets;
+    nawa::Detection stDet;
+    int32_t s32FirstId = -1;
+    int32_t s32Idx = 0;
+
+    // 第 0 秒：一个目标出现，应分配新 ID 且时间从 0 开始
+    stDet.m_stBox = {0.f, 0.f, 100.f, 100.f};
+    stDet.m_s32ClassId = 0;
+    vecDets.push_back(stDet);
+    stTracker.update(vecDets, 0.0);
+    s32FirstId = vecDets[0].m_s32TrackId;
+    check(0 <= s32FirstId, "tracker assigns id on first sight");
+    check(std::fabs(vecDets[0].m_f32AgeSec) < 1e-4f, "new target age starts at zero");
+
+    // 第 2 秒：轻微位移仍应关联到同一 ID，持续时间变成 2 秒
+    vecDets.clear();
+    stDet.m_stBox = {3.f, 3.f, 101.f, 101.f};
+    vecDets.push_back(stDet);
+    stTracker.update(vecDets, 2.0);
+    check(s32FirstId == vecDets[0].m_s32TrackId, "same target keeps id across frames");
+    check(std::fabs(vecDets[0].m_f32AgeSec - 2.f) < 1e-3f, "age accumulates per target");
+
+    // 第 2 秒新增一个目标：必须分配不同 ID，且各自计时独立
+    stDet.m_stBox = {500.f, 500.f, 600.f, 600.f};
+    stDet.m_s32ClassId = 1;
+    vecDets.push_back(stDet);
+    stTracker.update(vecDets, 2.0);
+    check(vecDets[0].m_s32TrackId != vecDets[1].m_s32TrackId, "distinct targets get distinct ids");
+    check(std::fabs(vecDets[1].m_f32AgeSec) < 1e-4f, "second target has its own timer");
+    check(2 == stTracker.getTrackCount(), "tracker keeps both targets");
+
+    // 连续空帧超过 maxMissed：目标应被移除
+    vecDets.clear();
+    for (s32Idx = 0; s32Idx < 5; ++s32Idx) {
+        stTracker.update(vecDets, 3.0 + s32Idx);
+    }
+    check(0 == stTracker.getTrackCount(), "stale tracks are dropped after max missed frames");
+    return;
+}
+
 }  // namespace
 
 /**
@@ -255,6 +303,7 @@ int main() {
     testDecodeEnd2End();
     testNms();
     testFramePool();
+    testTracker();
     if (0 != g_s32Failures) {
         std::printf("\n%d test(s) failed\n", g_s32Failures);
         s32Ret = 1;

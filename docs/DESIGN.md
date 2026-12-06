@@ -82,12 +82,12 @@ include/nawa/ + src/
   io/        frame_pool / frame_source / mf_source / mf_runtime / video_devices
   preprocess/preprocess
   model/     infer_backend / onnx_backend
-  postprocess/yolo_decode
+  postprocess/yolo_decode、tracker（IoU 贪心多目标关联）
   sched/     thread_pool
   pipeline/  runtime / stage / stages
   result/    envelope
   report/    reporter / http_reporter / stdout_reporter / http_client / winhttp_client
-  preview/   preview_hub / jpeg_encoder / mjpeg_sink / h264_encoder / rtp_sink
+  preview/   preview_hub / jpeg_encoder / mjpeg_sink / h264_encoder / rtp_sink / text_draw（5x7 点阵字体）
   control/   runtime_stats / runtime_tunables / command_queue / control_api / console_html
 tests/       test_core / test_thread_pool / test_control（无框架最小单测）
 scripts/     build.cmd|ps1 / fetch_deps / stage_cuda_dlls / export_onnx / mock_server / rtp_probe / verify_parity
@@ -115,13 +115,15 @@ PipelineContext.m_spImage                                   （结果数据流�
    │
    ├─► YoloDetectStage
    │      letterbox → ImageView(NCHW) → IInferBackend::infer → decodeYolo/NMS
+   │      SimpleTracker：IoU 贪心关联，给每个目标分配 ID + 独立计时
    │      写 ctx.m_vecDetections + ctx.m_vecTrace
    │
    ├─► PreviewStage（旁路，有订阅者才动作）
-   │      PreviewHub::publish(view, dets) → 缩放+叠加 → 快照信箱
+   │      PreviewHub::publish(view, dets) → 缩放+叠加框+「类别名 时长s」→ 快照信箱
    │
    └─► ReportStage
-          ResultEnvelope → IReporter::report → 队列 → sender 线程 → HTTP/stdout
+          ResultEnvelope（detections 内含 track_id / age_ms）
+          → IReporter::report → 队列 → sender 线程 → HTTP/stdout
 ```
 
 **零拷贝要点**：图像只有一次「相机缓冲 → 帧池槽位」的拷贝；此后 `FrameHandle` 引用计数传递，最后一个持有者释放时槽位自动回收。`ImageView` 是非拥有视图，核心组件不依赖 `cv::Mat`。
@@ -135,7 +137,7 @@ PipelineContext.m_spImage                                   （结果数据流�
 | 字段 | 写入者 | 说明 |
 |---|---|---|
 | `m_u64FrameId` / `m_sStreamId` / `m_tpCapture` / `m_spImage` | 主循环 | 采集元信息 |
-| `m_vecDetections` | YoloDetectStage | 原图坐标检测框 |
+| `m_vecDetections` | YoloDetectStage | 原图坐标检测框；含 `m_s32TrackId` 与 `m_f32AgeSec`（目标持续时间，每个目标独立计时） |
 | `m_vecTracks` / `m_vecClassifications` / `m_vecAudioEvents` | 预留 | 跟踪/分类/音频事件 |
 | `m_vecAudio` | 预留（TODO） | 音频数据流 |
 | `m_vecTrace` | 各阶段 | `{stage, ms, startNs}` 阶段耗时 |
@@ -178,6 +180,7 @@ main()
  ├─ RuntimeTunables（热改参数）+ RuntimeStats（统计）
  ├─ 上报层：createHttpReporter / createStdoutReporter（失败即退出）
  ├─ 推理后端：按 models[] + stages[].device 决定 CPU/GPU，逐个 init
+ │      模型路径与 label_file 都做相对路径解析（否则从 build\ 启动会回退 COCO 类名）
  │      GPU 路径：注册 CUDA 插件 DLL → 依赖预检 → 预热（约 1.4 s）；失败自动回退 CPU
  ├─ 调度层：ThreadPool(cpu_threads, queue_capacity, drop_policy)
  ├─ 预览层（旁路）：PreviewHub → MjpegSink(start，期间注入控制面路由) → RtpSink(start)
@@ -214,8 +217,9 @@ submit(ctx)
              后继节点的入度在该节点完成后递减，为 0 则再次 submit（fan-in）
 ```
 
-- **串行化点**：同一个阶段实例会被多帧并发调用，而推理后端是串行的，因此 `YoloDetectStage` 内部用 `m_muStage` 串行化整段逻辑（顺带保护 `m_vecLast`）。
-- **降频**：`every_n_frames > 1` 时非采样帧直接复用上一帧检测结果，保证下游结果连续。
+- **串行化点**：同一个阶段实例会被多帧并发调用，而推理后端是串行的，因此 `YoloDetectStage` 内部用 `m_muStage` 串行化整段逻辑（顺带保护 `m_vecLast` 与跟踪器状态）。
+- **多目标关联**：检测完成后 `SimpleTracker::update()` 用 IoU 贪心匹配（同类、阈值 0.3）把当前帧检测关联到历史目标，为每个目标维护 `trackId`、首次出现时间与连续丢失计数；连续丢失超过 15 帧后删除。目标持续时间 = `now - firstSeen`，**每个目标独立计时**，供叠加框显示与报文输出；不做运动预测，快速移动目标会发生 ID 切换。
+- **降频**：`every_n_frames > 1` 时非采样帧直接复用上一帧检测结果（含跟踪 ID 与时长），保证下游结果连续。
 - **统计**：阶段把 pre / infer / post 耗时与类别计数写入 `RuntimeStats`。
 
 ### 4.4 控制面控制流
@@ -334,10 +338,12 @@ g_bStop（Ctrl+C / --seconds N / --frames N）
 | `ThreadPool` 任务变量必须每轮局部 | 否则空闲 worker 持有上一帧句柄 → 帧池耗尽 | `workerLoop` 内局部 `fnTask` 并置空 |
 | `MjpegSink` 的已发送序号必须每连接独立 | chunked provider 回调会被反复调用 | 序号放 `shared_ptr`，清理回调里退订 |
 | MF H.264 MFT 是异步的 | 同步调用返回 `E_UNEXPECTED` | `METransformNeedInput/HaveOutput` 事件驱动 |
+| 叠加文字只支持 ASCII | 内置 5x7 点阵字体覆盖 0x20~0x5F，避免引入 FreeType/GDI | 中文类别名会渲染为 `?`；需要中文时替换为位图字体 |
 | H.264 编码器尺寸在 `open` 时固化 | NV12 缓冲按该尺寸分配 | 尺寸不符的帧直接丢弃；热改尺寸归 `requires_restart` |
 | `CreateStreamOnHGlobal` 必须传 `fDeleteOnRelease=FALSE` | 否则 `IStream::Release` 与 `GlobalFree` 双重释放 → 堆损坏 | 由 `encodeJpegBgr` 统一释放一次 |
 | 相机被上次进程占用 | MF 报 `0xC00D3704` | 杀进程后等数秒再启动 |
 | 相对路径不绑死 CWD | 从 `build\` 启动也要能找到配置/模型 | 依次在 当前目录 / exe 目录 / exe 上一级 查找 |
+| `label_file` 必须与模型路径一起解析 | 只解析模型不解析标签 → 从 `build\` 启动时标签文件打不开，`decodeYolo` 静默回退内置 COCO 80 类名（第 0 类 `person`、第 1 类 `bicycle`），表现为「类别名与训练集完全不符」 | `main` 里对 `m_sLabelFile` 同样执行 `resolveExisting` 并写回配置；`YoloDetectStage` 打开失败时 `NAWA_LOGW` 显式告警，成功时打印条数与首条名称 |
 | 离线场景下 HTTP 上报会持续失败 | 服务端未启动 | 失败日志按 1/100 次节流；`drop_oldest` 不阻塞流水线 |
 
 ---

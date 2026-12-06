@@ -33,6 +33,7 @@ set(NAWA_CORE_SOURCES
   src/preprocess/preprocess.cpp
   src/model/onnx_backend.cpp
   src/postprocess/yolo_decode.cpp
+  src/postprocess/tracker.cpp
   src/sched/thread_pool.cpp
   src/pipeline/runtime.cpp
   src/pipeline/stages.cpp
@@ -42,6 +43,7 @@ set(NAWA_CORE_SOURCES
   src/report/stdout_reporter.cpp
   src/preview/preview_hub.cpp
   src/preview/jpeg_encoder.cpp
+  src/preview/text_draw.cpp
   src/preview/mjpeg_sink.cpp
   src/preview/h264_encoder.cpp
   src/preview/rtp_sink.cpp
@@ -104,6 +106,7 @@ add_executable(nawa_tests
   src/common/log.cpp
   src/preprocess/preprocess.cpp
   src/postprocess/yolo_decode.cpp
+  src/postprocess/tracker.cpp
   src/io/frame_pool.cpp)
 target_include_directories(nawa_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/include

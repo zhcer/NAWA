@@ -137,6 +137,12 @@ python scripts/export_onnx.py --model yolo11n --imgsz 640 --out models/yolo11n.o
 `configs/*.json` 当前指向 `models/best_yolo26.onnx` 及其标签文件 `models/best_yolo26.names`（3 类）。
 换模型只需改 `models[].path` / `models[].label_file`；模型与标签均已在 `.gitignore` 中。
 
+`models[].path` 与 `models[].label_file` 都会做相对路径解析（当前目录 → exe 目录 → exe 上一级），
+所以从 `build\` 目录直接启动也能找到模型与标签。如果标签文件确实缺失，启动日志会打
+`[WARN] stage 'det': label file not found ... falling back to built-in COCO 80 names`
+——此时叠加框的类别名（`person`/`bicycle`…）与模型训练集对不上，属于配置问题而非模型问题。
+正常时会有 `[INFO] stage 'det': loaded 3 label(s) from ... (first='diren')` 一行用于自证。
+
 ---
 
 ## 五、运行
@@ -225,6 +231,12 @@ python scripts/mock_server.py --port 8080            # 需要收 HTTP 上报时�
                  ├→ MjpegSink 编码线程 → HTTP 客户端（每连接独立）
                  └→ RtpSink  编码线程 → MF H.264 → RTP 打包 → UDP
 ```
+
+叠加框信息：每个检测框左上角显示 **类别名 + 该目标已持续时间**（例如 `DIREN 12.3S`），
+类别色做底衬、黑字压在上面，多目标标签重叠时自动下移错开。
+持续时间由 `SimpleTracker` 按目标独立计时（IoU 贪心关联、同类阈值 0.3、连续丢失 15 帧后删除），
+同时以 `track_id` / `age_ms` 出现在上报报文的 `detections[]` 中。
+内置 5x7 点阵字体只覆盖 ASCII，中文类别名会显示为 `?`。
 
 验证命令：
 

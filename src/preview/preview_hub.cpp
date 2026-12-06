@@ -8,15 +8,105 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
+
+#include "nawa/preview/text_draw.h"
 
 namespace nawa {
 namespace {
+
+// 叠加文字放大倍数：按画面高度自适应（1080p → 3 倍，720p → 2 倍），保证远看可读
+constexpr int32_t kTextScaleMin = 2;
+constexpr int32_t kTextScaleMax = 5;
+
+// 标签文字颜色：黑字压在类别色底衬上，任何画面上都清晰
+const uint8_t kAchTextColor[3] = {0, 0, 0};
+
+/**
+ * @fn pickTextScale
+ * @brief 依据画面高度选择文字放大倍数
+ * @param[in] s32Height 画面高度
+ * @return 放大倍数
+ */
+int32_t pickTextScale(int32_t s32Height) {
+    int32_t s32Ret = 0;
+
+    s32Ret = s32Height / 360;
+    s32Ret = (kTextScaleMin > s32Ret) ? kTextScaleMin : s32Ret;
+    s32Ret = (kTextScaleMax < s32Ret) ? kTextScaleMax : s32Ret;
+    return s32Ret;
+}
 
 // 按类别取色的高对比调色板（BGRA 顺序与内存一致）
 const uint8_t kAchPalette[8][3] = {
     {0, 255, 0},    {255, 128, 0}, {0, 191, 255}, {255, 0, 255},
     {0, 255, 255},  {255, 255, 0}, {128, 0, 255}, {255, 255, 255}};
+
+/**
+ * @fn drawRectFilled
+ * @brief 在 BGR 快照上填充实心矩形（标签底衬）
+ * @param[inout] stSnap 目标快照
+ * @param[in] s32X1 左上 x
+ * @param[in] s32Y1 左上 y
+ * @param[in] s32X2 右下 x
+ * @param[in] s32Y2 右下 y
+ * @param[in] pColor BGR 颜色
+ * @return 无
+ */
+void drawRectFilled(PreviewSnapshot& stSnap, int32_t s32X1, int32_t s32Y1, int32_t s32X2,
+                    int32_t s32Y2, const uint8_t* pColor) {
+    int32_t s32X = 0;
+    int32_t s32Y = 0;
+
+    s32X1 = std::max(0, std::min(s32X1, stSnap.m_s32Width - 1));
+    s32X2 = std::max(0, std::min(s32X2, stSnap.m_s32Width - 1));
+    s32Y1 = std::max(0, std::min(s32Y1, stSnap.m_s32Height - 1));
+    s32Y2 = std::max(0, std::min(s32Y2, stSnap.m_s32Height - 1));
+    if (s32X2 < s32X1 || s32Y2 < s32Y1) {
+        return;
+    }
+    for (s32Y = s32Y1; s32Y <= s32Y2; ++s32Y) {
+        for (s32X = s32X1; s32X <= s32X2; ++s32X) {
+            uint8_t* pPix = stSnap.m_vecBgr.data() +
+                            static_cast<size_t>(s32Y) * static_cast<size_t>(stSnap.m_s32Stride) +
+                            static_cast<size_t>(s32X) * 3;
+            std::memcpy(pPix, pColor, 3);
+        }
+    }
+    return;
+}
+
+// 已占用的标签区域，用于多目标时自动错开
+struct LabelRect {
+    int32_t m_s32X1 = 0;
+    int32_t m_s32Y1 = 0;
+    int32_t m_s32X2 = 0;
+    int32_t m_s32Y2 = 0;
+};
+
+/**
+ * @fn overlapsAny
+ * @brief 判断候选标签区域是否与已绘制区域相交
+ * @param[in] vecUsed 已占用区域
+ * @param[in] stCand 候选区域
+ * @return true 相交
+ */
+bool overlapsAny(const std::vector<LabelRect>& vecUsed, const LabelRect& stCand) {
+    bool bRet = false;
+
+    for (const auto& stUsed : vecUsed) {
+        if (stCand.m_s32X2 <= stUsed.m_s32X1 || stCand.m_s32X1 >= stUsed.m_s32X2) {
+            continue;
+        }
+        if (stCand.m_s32Y2 <= stUsed.m_s32Y1 || stCand.m_s32Y1 >= stUsed.m_s32Y2) {
+            continue;
+        }
+        bRet = true;
+        break;
+    }
+    return bRet;
+}
 
 /**
  * @fn getPaletteColor
@@ -138,6 +228,8 @@ void PreviewHub::publish(const ImageView& stSrc, const std::vector<Detection>& v
     int32_t s32BoxY1 = 0;
     int32_t s32BoxX2 = 0;
     int32_t s32BoxY2 = 0;
+    int32_t s32LabelY = 0;
+    LabelRect stLabel;
     float f32ScaleX = 0.f;
     float f32ScaleY = 0.f;
     int64_t s64NowNs = 0;
@@ -213,18 +305,49 @@ void PreviewHub::publish(const ImageView& stSrc, const std::vector<Detection>& v
             }
         }
 
-        // 叠加检测框
+        // 叠加检测框：框内左上角显示「类别名 + 目标持续时间」
         if (true == bOverlay) {
+            char achLabel[64] = {0};
+            int32_t s32TextScale = pickTextScale(s32DstH);
+            int32_t s32TextH = 7 * s32TextScale;
+            int32_t s32LabelW = 0;
+            std::vector<LabelRect> vecUsedLabels;
+
             f32ScaleX = static_cast<float>(s32DstW) / static_cast<float>(stSrc.m_s32Width);
             f32ScaleY = static_cast<float>(s32DstH) / static_cast<float>(stSrc.m_s32Height);
             for (szIdx = 0; szIdx < vecDets.size(); ++szIdx) {
                 const Detection& stDet = vecDets[szIdx];
+                const uint8_t* pColor = getPaletteColor(stDet.m_s32ClassId);
+
                 s32BoxX1 = static_cast<int32_t>(stDet.m_stBox.m_f32X1 * f32ScaleX);
                 s32BoxY1 = static_cast<int32_t>(stDet.m_stBox.m_f32Y1 * f32ScaleY);
                 s32BoxX2 = static_cast<int32_t>(stDet.m_stBox.m_f32X2 * f32ScaleX);
                 s32BoxY2 = static_cast<int32_t>(stDet.m_stBox.m_f32Y2 * f32ScaleY);
-                drawRect(*spSnap, s32BoxX1, s32BoxY1, s32BoxX2, s32BoxY2,
-                         getPaletteColor(stDet.m_s32ClassId), 3);
+                drawRect(*spSnap, s32BoxX1, s32BoxY1, s32BoxX2, s32BoxY2, pColor, 3);
+
+                if (true == stDet.m_sLabel.empty()) {
+                    continue;
+                }
+                std::snprintf(achLabel, sizeof(achLabel), "%s %.1fs", stDet.m_sLabel.c_str(),
+                              static_cast<double>(stDet.m_f32AgeSec));
+                s32LabelW = measureTextWidth(achLabel, s32TextScale) + 6;
+                stLabel.m_s32X1 = std::max(0, s32BoxX1 + 2);
+                stLabel.m_s32X2 = std::min(spSnap->m_s32Width - 1, stLabel.m_s32X1 + s32LabelW);
+                stLabel.m_s32Y1 = std::max(0, s32BoxY1 + 2);
+                stLabel.m_s32Y2 = stLabel.m_s32Y1 + s32TextH + 4;
+                // 与已画标签重叠时整体下移，避免多目标时文字糊在一起
+                while (true == overlapsAny(vecUsedLabels, stLabel) &&
+                       (stLabel.m_s32Y2 + s32TextH + 4) < spSnap->m_s32Height) {
+                    ++stLabel.m_s32Y1;
+                    ++stLabel.m_s32Y2;
+                }
+                vecUsedLabels.push_back(stLabel);
+                // 类别色做底衬、黑色文字，保证在任何画面上都可读
+                drawRectFilled(*spSnap, stLabel.m_s32X1, stLabel.m_s32Y1, stLabel.m_s32X2,
+                               stLabel.m_s32Y2, pColor);
+                drawTextBgr(spSnap->m_vecBgr.data(), spSnap->m_s32Width, spSnap->m_s32Height,
+                            spSnap->m_s32Stride, stLabel.m_s32X1 + 3, stLabel.m_s32Y1 + 2, achLabel,
+                            kAchTextColor, s32TextScale);
             }
         }
 

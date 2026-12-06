@@ -381,7 +381,7 @@ int main(int argc, char** argv) {
         }
 
         // 模型后端：同一模型被多个阶段引用时共享
-        for (const auto& stModel : stCfg.m_vecModels) {
+        for (auto& stModel : stCfg.m_vecModels) {
             bool bUsed = false;
             bool bGpu = false;
 
@@ -407,6 +407,15 @@ int main(int argc, char** argv) {
             stOpt.m_sModelPath = resolveExisting(stModel.m_sPath, vecRoots);
             if (stOpt.m_sModelPath != stModel.m_sPath) {
                 NAWA_LOGI("model resolved: %s", stOpt.m_sModelPath.c_str());
+            }
+            // 标签文件同样要解析：否则从 build\ 启动时按 CWD 找不到，会静默回退到 COCO 类别名
+            if (false == stModel.m_sLabelFile.empty()) {
+                std::string sLabelPath = resolveExisting(stModel.m_sLabelFile, vecRoots);
+
+                if (sLabelPath != stModel.m_sLabelFile) {
+                    NAWA_LOGI("labels resolved: %s", sLabelPath.c_str());
+                }
+                stModel.m_sLabelFile = sLabelPath;
             }
             stOpt.m_enDevice = bGpu ? nawa::DeviceKind::NAWA_DEVICE_GPU : nawa::DeviceKind::NAWA_DEVICE_CPU;
             stOpt.m_s32GpuId = stCfg.m_stDevice.m_s32GpuId;

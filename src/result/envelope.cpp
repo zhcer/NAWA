@@ -56,10 +56,16 @@ std::string envelopeToJson(const ResultEnvelope& stEnv) {
     }
 
     for (const auto& stDet : stEnv.m_vecDetections) {
-        jDets.push_back({{"class_id", stDet.m_s32ClassId},
-                         {"label", stDet.m_sLabel},
-                         {"score", stDet.m_f32Score},
-                         {"bbox", bboxToJson(stDet.m_stBox)}});
+        jItem = {{"class_id", stDet.m_s32ClassId},
+                 {"label", stDet.m_sLabel},
+                 {"score", stDet.m_f32Score},
+                 {"bbox", bboxToJson(stDet.m_stBox)}};
+        // 仅在启用跟踪时输出，保持旧字段对下游完全兼容
+        if (0 <= stDet.m_s32TrackId) {
+            jItem["track_id"] = stDet.m_s32TrackId;
+            jItem["age_ms"] = static_cast<int64_t>(stDet.m_f32AgeSec * 1000.f);
+        }
+        jDets.push_back(std::move(jItem));
     }
     jRoot["detections"] = std::move(jDets);
 
