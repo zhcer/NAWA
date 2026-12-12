@@ -17,6 +17,7 @@ struct HttpResult {
     bool m_bOk = false;
     int32_t m_s32StatusCode = 0;
     std::string m_sError;
+    std::string m_sBody;  // 响应体（上限 2MB，超出截断）
 };
 
 // 传输抽象：嵌入式构建可替换 WinHTTP 为其他协议栈。
@@ -48,9 +49,10 @@ public:
 /**
  * @fn createWinHttpClient
  * @brief 创建 Windows WinHTTP 客户端（无第三方依赖）
+ * @param[in] sProxy 代理地址（如 http://127.0.0.1:7897）；空表示直连
  * @return 客户端实例
  */
-std::unique_ptr<IHttpClient> createWinHttpClient();
+std::unique_ptr<IHttpClient> createWinHttpClient(const std::string& sProxy = std::string());
 
 }  // namespace nawa
 // [AI-END]

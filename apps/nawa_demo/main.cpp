@@ -12,32 +12,46 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <unordered_map>
 #include <vector>
 
+#include "nlohmann/json.hpp"
+#include "nawa/audio/audio_track.h"
+#include "nawa/audio/ispeech_recognizer.h"
 #include "nawa/common/log.h"
 #include "nawa/config/config.h"
 #include "nawa/control/command_queue.h"
 #include "nawa/control/control_api.h"
 #include "nawa/control/runtime_stats.h"
 #include "nawa/control/runtime_tunables.h"
+#include "nawa/dialog/dialog_engine.h"
+#include "nawa/dialog/intent.h"
 #include "nawa/io/frame_source.h"
 #include "nawa/model/infer_backend.h"
+#include "nawa/pipeline/orchestrator.h"
 #include "nawa/pipeline/runtime.h"
 #include "nawa/preview/mjpeg_sink.h"
 #include "nawa/preview/preview_hub.h"
 #include "nawa/preview/rtp_sink.h"
 #include "nawa/report/reporter.h"
+#include "nawa/state/iperson_state_store.h"
 
 namespace {
 
 std::atomic<bool> g_bStop{false};
 
+/// 半双工自回声保护窗口：TTS 结束后这段时间内的识别结果直接丢弃
+constexpr int64_t kSelfEchoGuardMs = 1200;
 /**
  * @fn getExeDirPath
  * @brief 获取可执行文件所在目录
@@ -84,14 +98,288 @@ std::string resolveExisting(const std::string& sInput, const std::vector<std::fi
     return sRet;
 }
 
+/**
+ * @fn resolveInteractionPaths
+ * @brief 把 interaction 段里的相对模型路径解析成可打开的路径
+ * @param[inout] stCfg 配置
+ * @param[in] vecRoots 候选根目录
+ * @return 无法解析的路径数量
+ * @details 从 build\ 启动时 CWD 不是仓库根，交互层路径必须自己解析，
+ *          否则 VAD/ASR/人脸模型都会以"文件不存在"失败
+ */
+int32_t resolveInteractionPaths(nawa::AppConfig& stCfg,
+                                const std::vector<std::filesystem::path>& vecRoots) {
+    int32_t s32Missing = 0;
+    nawa::InteractionConfig& stInt = stCfg.m_stInteraction;
+    std::vector<std::string*> vecPaths;
+
+    vecPaths.push_back(&stInt.m_stFace.m_sFaceModel);
+    vecPaths.push_back(&stInt.m_stFace.m_sEmotionModel);
+    vecPaths.push_back(&stInt.m_stVad.m_sModel);
+    vecPaths.push_back(&stInt.m_stAsr.m_sModelDir);
+    for (std::string* pPath : vecPaths) {
+        std::string sResolved;
+
+        if (nullptr == pPath || true == pPath->empty()) {
+            continue;
+        }
+        sResolved = resolveExisting(*pPath, vecRoots);
+        if (sResolved != *pPath) {
+            NAWA_LOGI("interaction path resolved: %s -> %s", pPath->c_str(), sResolved.c_str());
+            *pPath = sResolved;
+        }
+        if (false == std::filesystem::exists(std::filesystem::u8path(*pPath))) {
+            ++s32Missing;
+        }
+    }
+    return s32Missing;
+}
+
 struct Args {
     std::string m_sConfig;  // 空 = 自动加载 configs/default.json
     std::string m_sSource;
     std::string m_sBackend;
     std::string m_sReport;
+    std::string m_sSay;     // 非空 = 单轮对话模式，不启动采集与推理
+    std::string m_sAsrWav;  // 非空 = 离线音频诊断模式（wav 文件）
     int32_t m_s32Seconds = 0;
     uint64_t m_u64Frames = 0;
 };
+
+/**
+ * @fn nowMs
+ * @brief 单调时钟毫秒
+ * @return 毫秒
+ */
+int64_t nowMs() {
+    int64_t s64Ret = 0;
+
+    s64Ret = std::chrono::duration_cast<std::chrono::milliseconds>(
+                 std::chrono::steady_clock::now().time_since_epoch())
+                 .count();
+    return s64Ret;
+}
+
+/**
+ * @fn readWavMono16k
+ * @brief 读取 16bit PCM 单声道 wav 并转换成 float
+ * @param[in] sPath 文件路径
+ * @param[out] vecSamples 采样
+ * @param[out] s32SampleRate 采样率
+ * @param[out] sErr 错误信息
+ * @return true 成功
+ */
+bool readWavMono16k(const std::string& sPath, std::vector<float>& vecSamples,
+                    int32_t& s32SampleRate, std::string& sErr) {
+    bool bRet = false;
+    std::ifstream ifsFile(sPath, std::ios::binary);
+    std::vector<char> vecBuf;
+    size_t szIdx = 12;
+    uint32_t u32ChunkSize = 0;
+    uint16_t u16Format = 0;
+    uint16_t u16Channels = 0;
+    uint16_t u16Bits = 0;
+    size_t szDataOffset = 0;
+    size_t szDataBytes = 0;
+    const int16_t* pInt16 = nullptr;
+    size_t szCount = 0;
+
+    do {
+        if (false == ifsFile.is_open()) {
+            sErr = "wav not found: " + sPath;
+            break;
+        }
+        vecBuf.assign(std::istreambuf_iterator<char>(ifsFile), std::istreambuf_iterator<char>());
+        if (vecBuf.size() < 44 || 0 != std::memcmp(vecBuf.data(), "RIFF", 4) ||
+            0 != std::memcmp(vecBuf.data() + 8, "WAVE", 4)) {
+            sErr = "not a RIFF/WAVE file";
+            break;
+        }
+        while (szIdx + 8 <= vecBuf.size()) {
+            std::memcpy(&u32ChunkSize, vecBuf.data() + szIdx + 4, 4);
+            if (0 == std::memcmp(vecBuf.data() + szIdx, "fmt ", 4)) {
+                if (szIdx + 24 > vecBuf.size()) {
+                    break;
+                }
+                std::memcpy(&u16Format, vecBuf.data() + szIdx + 8, 2);
+                std::memcpy(&u16Channels, vecBuf.data() + szIdx + 10, 2);
+                std::memcpy(&s32SampleRate, vecBuf.data() + szIdx + 12, 4);
+                std::memcpy(&u16Bits, vecBuf.data() + szIdx + 22, 2);
+            } else if (0 == std::memcmp(vecBuf.data() + szIdx, "data", 4)) {
+                szDataOffset = szIdx + 8;
+                szDataBytes = u32ChunkSize;
+                break;
+            }
+            szIdx += 8 + u32ChunkSize + (u32ChunkSize & 1u);
+        }
+        if (0 == szDataOffset || szDataOffset + szDataBytes > vecBuf.size()) {
+            sErr = "wav data chunk missing";
+            break;
+        }
+        if (1 != u16Format && 0xFFFE != u16Format) {
+            sErr = "wav must be PCM";
+            break;
+        }
+        if (1 != u16Channels || 16 != u16Bits) {
+            sErr = "wav must be mono 16bit";
+            break;
+        }
+        pInt16 = reinterpret_cast<const int16_t*>(vecBuf.data() + szDataOffset);
+        szCount = szDataBytes / 2;
+        vecSamples.resize(szCount);
+        for (szIdx = 0; szIdx < szCount; ++szIdx) {
+            vecSamples[szIdx] = static_cast<float>(pInt16[szIdx]) / 32768.0F;
+        }
+        bRet = true;
+    } while (0);
+
+    return bRet;
+}
+
+/**
+ * @fn runAsrOnce
+ * @brief 离线音频诊断：读一个 wav 走完 VAD 断句 + 识别，打印结果
+ * @param[in] stCfg 已加载配置
+ * @param[in] sWavPath wav 路径（16kHz 单声道 16bit）
+ * @return 0: 成功
+ */
+int32_t runAsrOnce(const nawa::AppConfig& stCfg, const std::string& sWavPath) {
+    int32_t s32Ret = 1;
+    std::string sErr;
+    std::unique_ptr<nawa::ISpeechRecognizer> upRecognizer = nawa::createSpeechRecognizer();
+    std::vector<float> vecSamples;
+    std::vector<nawa::Utterance> vecResults;
+    nlohmann::json jOut;
+    nlohmann::json jItems = nlohmann::json::array();
+    int32_t s32SampleRate = 0;
+    int32_t s32Offset = 0;
+    int32_t s32Chunk = 512;
+    size_t szIdx = 0;
+
+    do {
+        if (nullptr == upRecognizer.get()) {
+            std::fprintf(stderr, "asr: recognizer unavailable (built without NAWA_WITH_AUDIO?)\n");
+            break;
+        }
+        if (false == readWavMono16k(sWavPath, vecSamples, s32SampleRate, sErr)) {
+            std::fprintf(stderr, "asr: %s\n", sErr.c_str());
+            break;
+        }
+        if (16000 != s32SampleRate) {
+            std::fprintf(stderr, "asr: sample_rate must be 16000, got %d\n", s32SampleRate);
+            break;
+        }
+        upRecognizer->setUtteranceHandler(
+            [&vecResults](const nawa::Utterance& stUtt) { vecResults.push_back(stUtt); });
+        if (false == upRecognizer->init(stCfg.m_stInteraction.m_stVad,
+                                       stCfg.m_stInteraction.m_stAsr, sErr)) {
+            std::fprintf(stderr, "asr: init failed: %s\n", sErr.c_str());
+            break;
+        }
+        while (s32Offset < static_cast<int32_t>(vecSamples.size())) {
+            int32_t s32Count = std::min(s32Chunk, static_cast<int32_t>(vecSamples.size()) - s32Offset);
+
+            upRecognizer->acceptPcm(vecSamples.data() + s32Offset, s32Count, nowMs());
+            s32Offset += s32Count;
+        }
+        upRecognizer->flush();
+        for (szIdx = 0; szIdx < vecResults.size(); ++szIdx) {
+            jItems.push_back({{"text", vecResults[szIdx].m_sText},
+                              {"lang", vecResults[szIdx].m_sLang},
+                              {"emotion", vecResults[szIdx].m_sEmotion},
+                              {"event", vecResults[szIdx].m_sEvent},
+                              {"samples", vecResults[szIdx].m_s32Samples},
+                              {"latency_ms", vecResults[szIdx].m_s32LatencyMs}});
+        }
+        jOut["file"] = sWavPath;
+        jOut["utterances"] = jItems;
+        std::printf("%s\n", jOut.dump(2).c_str());
+        std::fflush(stdout);
+        s32Ret = (false == vecResults.empty()) ? 0 : 1;
+    } while (0);
+
+    return s32Ret;
+}
+
+/**
+ * @fn runChatOnce
+ * @brief 单轮对话模式：状态容器 -> 中枢无关直连对话引擎 -> 打印结果
+ * @param[in] stCfg 已加载配置
+ * @param[in] sText 用户输入
+ * @return 0: 成功
+ * @details 用于在没有摄像头/麦克风的机器上验证 LLM 链路与提示词装配
+ */
+int32_t runChatOnce(const nawa::AppConfig& stCfg, const std::string& sText) {
+    int32_t s32Ret = 1;
+    std::string sErr;
+    std::unique_ptr<nawa::IPersonStateStore> upState = nawa::createPersonStateStore();
+    std::unique_ptr<nawa::IDialogEngine> upDialog;
+    nawa::PersonSnapshot stSnap;
+    nawa::DialogTurnResult stResult;
+    nlohmann::json jOut;
+    std::mutex muResult;
+    std::condition_variable cvResult;
+    bool bDone = false;
+    int32_t s32Spin = 0;
+    int64_t s64Now = nowMs();
+
+    do {
+        if (nullptr == upState.get()) {
+            std::fprintf(stderr, "chat: create state store failed\n");
+            break;
+        }
+        nawa::registerDefaultStateFields(*upState);
+        upDialog = nawa::createDialogEngine(stCfg.m_stInteraction);
+        if (nullptr == upDialog.get()) {
+            std::fprintf(stderr, "chat: create dialog engine failed\n");
+            break;
+        }
+        upDialog->setTurnHandler([&muResult, &cvResult, &bDone, &stResult](
+                                     const nawa::DialogTurnResult& stIn) {
+            {
+                std::lock_guard<std::mutex> stLock(muResult);
+                stResult = stIn;
+                bDone = true;
+            }
+            cvResult.notify_all();
+        });
+        if (false == upDialog->start(sErr)) {
+            std::fprintf(stderr, "chat: dialog start failed: %s\n", sErr.c_str());
+            break;
+        }
+        stSnap = upState->snapshot(s64Now, 0);
+        if (false == upDialog->submit(stSnap, s64Now, sText)) {
+            std::fprintf(stderr, "chat: submit rejected\n");
+            break;
+        }
+        {
+            std::unique_lock<std::mutex> stLock(muResult);
+            for (s32Spin = 0; s32Spin < 900 && false == bDone; ++s32Spin) {
+                cvResult.wait_for(stLock, std::chrono::milliseconds(100));
+            }
+        }
+        if (false == bDone) {
+            std::fprintf(stderr, "chat: turn timeout\n");
+            break;
+        }
+        jOut["ok"] = stResult.m_bOk;
+        jOut["act"] = nawa::intentActName(stResult.m_stIntent.m_enAct);
+        jOut["confidence"] = stResult.m_stIntent.m_f32Confidence;
+        jOut["reply"] = stResult.m_sReply;
+        jOut["error"] = stResult.m_sError;
+        jOut["latency_ms"] = stResult.m_s32LatencyMs;
+        jOut["plan_steps"] = static_cast<int32_t>(stResult.m_stIntent.m_vecPlan.size());
+        jOut["state_block"] = stResult.m_sStateBlock;
+        std::printf("%s\n", jOut.dump(2).c_str());
+        std::fflush(stdout);
+        s32Ret = (true == stResult.m_bOk) ? 0 : 1;
+    } while (0);
+
+    if (nullptr != upDialog.get()) {
+        upDialog->stop();
+    }
+    return s32Ret;
+}
 
 /**
  * @fn ctrlHandler
@@ -150,7 +438,8 @@ bool parseArgs(int argc, char** argv, Args& stArgs, std::string& sErr) {
         for (s32Idx = 1; s32Idx < argc; ++s32Idx) {
             sArg = argv[s32Idx];
             if ("--config" == sArg || "--source" == sArg || "--backend" == sArg ||
-                "--report" == sArg || "--seconds" == sArg || "--frames" == sArg) {
+                "--report" == sArg || "--seconds" == sArg || "--frames" == sArg ||
+                "--say" == sArg || "--asr" == sArg) {
                 if ((s32Idx + 1) >= argc) {
                     sErr = "missing value for " + sArg;
                     bRet = false;
@@ -165,6 +454,10 @@ bool parseArgs(int argc, char** argv, Args& stArgs, std::string& sErr) {
                     stArgs.m_sBackend = sValue;
                 } else if ("--report" == sArg) {
                     stArgs.m_sReport = sValue;
+                } else if ("--say" == sArg) {
+                    stArgs.m_sSay = sValue;
+                } else if ("--asr" == sArg) {
+                    stArgs.m_sAsrWav = sValue;
                 } else if ("--seconds" == sArg) {
                     stArgs.m_s32Seconds = std::stoi(sValue);
                 } else {
@@ -176,7 +469,10 @@ bool parseArgs(int argc, char** argv, Args& stArgs, std::string& sErr) {
                 std::printf(
                     "nawa_demo [--config <file>] [--source <uri|index>] [--backend cpu|gpu]\n"
                     "          [--report http|stdout] [--seconds N] [--frames N]\n"
-                    "  no args: auto-load configs/default.json (GPU + HTTP report + preview + RTP)\n");
+                    "          [--say \"<text>\"]  单轮对话模式，不启动采集\n"
+                    "          [--asr <file.wav>] 离线音频诊断：VAD + SenseVoice 识别\n"
+                    "  no args: auto-load configs/default.json (GPU + HTTP report + preview + RTP)\n"
+                    "  chat   : nawa_demo --config configs/local.json --say \"你好 nawa\"\n");
                 std::exit(0);
             }
             sErr = "unknown argument: " + sArg;
@@ -220,6 +516,12 @@ int main(int argc, char** argv) {
     nawa::SourceConfig stActiveSource;
     nawa::PreviewCounters stPreviewCounters;
     nawa::MjpegStats stMjpegStats;
+    std::unique_ptr<nawa::IPersonStateStore> upState;
+    std::unique_ptr<nawa::IOrchestrator> upOrch;
+    std::unique_ptr<nawa::IDialogEngine> upDialog;
+    std::unique_ptr<nawa::IAudioTrack> upAudio;
+    nawa::DialogStatus stDialogStatus;
+    std::atomic<int64_t> s64LastTurnEndMs{0};
     size_t szLimit = 0;
     nawa::TimePoint tpStart;
     nawa::TimePoint tpLastStat;
@@ -286,6 +588,22 @@ int main(int argc, char** argv) {
         }
         if (false == sErr.empty()) {
             NAWA_LOGW("%s", sErr.c_str());
+        }
+
+        // 交互层模型路径与视觉流水线一致地做相对路径解析（从 build\ 启动也能找到 models\）
+        if (true == stCfg.m_stInteraction.m_bEnabled) {
+            resolveInteractionPaths(stCfg, vecRoots);
+        }
+
+        // 单轮对话模式：验证 LLM 链路与提示词装配，不启动采集
+        if (false == stArgs.m_sSay.empty()) {
+            s32Ret = runChatOnce(stCfg, stArgs.m_sSay);
+            break;
+        }
+        // 离线音频诊断：用 wav 文件验证 VAD + 识别链路
+        if (false == stArgs.m_sAsrWav.empty()) {
+            s32Ret = runAsrOnce(stCfg, stArgs.m_sAsrWav);
+            break;
         }
 
         // 相对路径的输出文件（如 RTP 的 SDP）落到配置文件所在目录，便于随仓库就地查看
@@ -380,6 +698,199 @@ int main(int argc, char** argv) {
             break;
         }
 
+        // 交互层装配：状态容器 -> 编排中枢（唯一写者） -> 对话执行器 -> 音频轨
+        // 全部参数来自配置层 interaction 段，此处不出现任何硬编码模型路径或密钥
+        if (true == stCfg.m_stInteraction.m_bEnabled) {
+            upState = nawa::createPersonStateStore();
+            if (nullptr == upState.get()) {
+                NAWA_LOGW("interaction disabled: state store unavailable");
+                stCfg.m_stInteraction.m_bEnabled = false;
+            } else {
+                nawa::registerDefaultStateFields(*upState);
+            }
+        }
+        if (true == stCfg.m_stInteraction.m_bEnabled) {
+            nawa::OrchestratorConfig stOrchCfg;
+
+            upOrch = nawa::createOrchestrator(stOrchCfg);
+            upDialog = nawa::createDialogEngine(stCfg.m_stInteraction);
+            if (nullptr == upDialog.get()) {
+                NAWA_LOGW("interaction disabled: dialog engine unavailable");
+                upOrch.reset();
+                stCfg.m_stInteraction.m_bEnabled = false;
+            }
+        }
+        if (true == stCfg.m_stInteraction.m_bEnabled) {
+            // 状态写入统一经中枢：音频/对话线程只投递消息，泵线程是唯一写者
+            upOrch->setHandler(nawa::EMsgKind::NAWA_MSG_STATE_UPDATE, "",
+                               [&upState](const nawa::OrchestratorMessage& stMsg) {
+                                   std::string sField = stMsg.m_sTopic;
+                                   nlohmann::json jPayload =
+                                       nlohmann::json::parse(stMsg.m_sPayload, nullptr, false);
+
+                                   if (nullptr == upState.get() ||
+                                       true == jPayload.is_discarded()) {
+                                       return;
+                                   }
+                                   if (true == jPayload.contains("bool") &&
+                                       true == jPayload["bool"].is_boolean()) {
+                                       upState->publish(
+                                           sField,
+                                           nawa::makeStateBool(jPayload["bool"].get<bool>(), 0.9F,
+                                                               "audio", stMsg.m_s64TsMs));
+                                   } else if (true == jPayload.contains("text") &&
+                                              true == jPayload["text"].is_string()) {
+                                       upState->publish(sField,
+                                                        nawa::makeStateString(
+                                                            jPayload["text"].get<std::string>(),
+                                                            jPayload.value("conf", 0.9F), "audio",
+                                                            stMsg.m_s64TsMs));
+                                   } else if (true == jPayload.contains("number") &&
+                                              true == jPayload["number"].is_number()) {
+                                       upState->publish(sField,
+                                                        nawa::makeStateFloat(
+                                                            jPayload["number"].get<double>(),
+                                                            jPayload.value("conf", 0.9F), "audio",
+                                                            stMsg.m_s64TsMs));
+                                   }
+                               });
+            upOrch->setHandler(
+                nawa::EMsgKind::NAWA_MSG_EVENT, "asr.final",
+                [&upState, &upDialog, &upOrch, &s64LastTurnEndMs](
+                    const nawa::OrchestratorMessage& stMsg) {
+                    nlohmann::json jPayload =
+                        nlohmann::json::parse(stMsg.m_sPayload, nullptr, false);
+                    std::string sText;
+                    nawa::PersonSnapshot stSnap;
+
+                    if (true == jPayload.is_discarded() || nullptr == upState.get()) {
+                        return;
+                    }
+                    // 半双工：刚播报完的一小段时间内丢弃识别结果，避免把自己的话当成用户输入
+                    if (nowMs() - s64LastTurnEndMs.load() < kSelfEchoGuardMs) {
+                        NAWA_LOGI("asr dropped (self-echo guard)");
+                        return;
+                    }
+                    sText = jPayload.value("text", std::string());
+                    if (true == sText.empty()) {
+                        return;
+                    }
+                    upState->publish("speech.last_text",
+                                     nawa::makeStateString(sText, jPayload.value("conf", 0.9F),
+                                                           "asr", stMsg.m_s64TsMs));
+                    upState->publish("speech.last_end_ms",
+                                     nawa::makeStateInt(stMsg.m_s64TsMs, 1.0F, "asr",
+                                                        stMsg.m_s64TsMs));
+                    upState->publish("speech.language",
+                                     nawa::makeStateString(jPayload.value("lang", std::string()),
+                                                           0.9F, "asr", stMsg.m_s64TsMs));
+                    if (true == jPayload.contains("emotion") && true == jPayload["emotion"].is_string()) {
+                        upState->publish("emotion.label",
+                                         nawa::makeStateString(
+                                             jPayload["emotion"].get<std::string>(), 0.8F, "audio",
+                                             stMsg.m_s64TsMs));
+                        upState->publish("emotion.conf",
+                                         nawa::makeStateFloat(0.8, 0.8F, "audio", stMsg.m_s64TsMs));
+                    }
+                    if (nullptr == upDialog.get()) {
+                        return;
+                    }
+                    if (true == upDialog->busy()) {
+                        NAWA_LOGI("turn skipped (previous turn still running): %s", sText.c_str());
+                        return;
+                    }
+                    stSnap = upState->snapshot(stMsg.m_s64TsMs, 0);
+                    if (true == upDialog->submit(stSnap, stMsg.m_s64TsMs, sText)) {
+                        upState->publish("interaction.dialog_state",
+                                         nawa::makeStateString("THINKING", 1.0F, "dialog",
+                                                               stMsg.m_s64TsMs));
+                    }
+                });
+            upOrch->start();
+        }
+        if (true == stCfg.m_stInteraction.m_bEnabled && nullptr != upDialog.get()) {
+            upDialog->setTurnHandler([&stDialogStatus, &upOrch, &upState, &s64LastTurnEndMs](
+                                         const nawa::DialogTurnResult& stRes) {
+                {
+                    std::lock_guard<std::mutex> stLock(stDialogStatus.m_mu);
+                    stDialogStatus.m_bOk = stRes.m_bOk;
+                    stDialogStatus.m_sAct = nawa::intentActName(stRes.m_stIntent.m_enAct);
+                    stDialogStatus.m_sReply = stRes.m_sReply;
+                    stDialogStatus.m_sError = stRes.m_sError;
+                    stDialogStatus.m_s32LatencyMs = stRes.m_s32LatencyMs;
+                    stDialogStatus.m_s64TsMs = stRes.m_s64TsMs;
+                    ++stDialogStatus.m_u64Turns;
+                }
+                if (nullptr != upOrch.get()) {
+                    nawa::OrchestratorMessage stMsg;
+
+                    s64LastTurnEndMs = nowMs();
+                    stMsg.m_enKind = nawa::EMsgKind::NAWA_MSG_STATE_UPDATE;
+                    stMsg.m_sTopic = "interaction.dialog_state";
+                    stMsg.m_sPayload = "{\"text\":\"IDLE\"}";
+                    stMsg.m_s64TsMs = stRes.m_s64TsMs;
+                    upOrch->post(stMsg);
+                }
+            });
+            std::string sDialogErr;
+
+            if (false == upDialog->start(sDialogErr)) {
+                NAWA_LOGW("dialog disabled: %s", sDialogErr.c_str());
+                upDialog.reset();
+            } else {
+                NAWA_LOGI("dialog ready: llm=%s model=%s",
+                          stCfg.m_stInteraction.m_stLlm.m_sBaseUrl.c_str(),
+                          stCfg.m_stInteraction.m_stLlm.m_sModel.c_str());
+            }
+        }
+        if (true == stCfg.m_stInteraction.m_bEnabled && nullptr != upOrch.get()) {
+            nawa::AudioTrackCallbacks stAudioCb;
+
+            stAudioCb.m_fnSpeaking = [&upOrch](bool bSpeaking) {
+                nawa::OrchestratorMessage stMsg;
+
+                stMsg.m_enKind = nawa::EMsgKind::NAWA_MSG_STATE_UPDATE;
+                stMsg.m_sTopic = "speech.speaking";
+                stMsg.m_sPayload = bSpeaking ? "{\"bool\":true}" : "{\"bool\":false}";
+                stMsg.m_s64TsMs = nowMs();
+                upOrch->post(stMsg);
+            };
+            stAudioCb.m_fnUtterance = [&upOrch](const nawa::Utterance& stUtt) {
+                nawa::OrchestratorMessage stMsg;
+                nlohmann::json jPayload;
+
+                jPayload["text"] = stUtt.m_sText;
+                jPayload["lang"] = stUtt.m_sLang;
+                jPayload["emotion"] = stUtt.m_sEmotion;
+                jPayload["event"] = stUtt.m_sEvent;
+                jPayload["samples"] = stUtt.m_s32Samples;
+                jPayload["latency_ms"] = stUtt.m_s32LatencyMs;
+                stMsg.m_enKind = nawa::EMsgKind::NAWA_MSG_EVENT;
+                stMsg.m_sTopic = "asr.final";
+                stMsg.m_sPayload = jPayload.dump();
+                stMsg.m_s64TsMs = (0 != stUtt.m_s64TsMs) ? stUtt.m_s64TsMs : nowMs();
+                upOrch->post(stMsg);
+            };
+            upAudio = nawa::createAudioTrack();
+            if (nullptr != upAudio.get()) {
+                std::string sAudioErr;
+
+                if (false == upAudio->start(stCfg.m_stInteraction, stAudioCb, sAudioErr)) {
+                    NAWA_LOGW("audio disabled: %s", sAudioErr.c_str());
+                    upAudio.reset();
+                } else {
+                    NAWA_LOGI("audio ready: %d Hz mono, vad=%s", stCfg.m_stInteraction.m_stAudio.m_s32SampleRate,
+                              stCfg.m_stInteraction.m_stVad.m_sModel.c_str());
+                }
+            }
+        }
+        // 控制面共享给 /api/dialog/*
+        stCtl.m_pOrch = upOrch.get();
+        stCtl.m_pState = upState.get();
+        stCtl.m_pDialog = upDialog.get();
+        stCtl.m_pDialogStatus = &stDialogStatus;
+        stCtl.m_pInteractionCfg = &stCfg.m_stInteraction;
+
         // 模型后端：同一模型被多个阶段引用时共享
         for (auto& stModel : stCfg.m_vecModels) {
             bool bUsed = false;
@@ -438,6 +949,7 @@ int main(int argc, char** argv) {
         stServices.m_pCfg = &stCfg;
         stServices.m_pBackends = &mapBackends;
         stServices.m_pReporter = upReporter.get();
+        stServices.m_pOrch = upOrch.get();
 
         // 预览层（旁路，失败不影响主流水线）
         if (true == stCfg.m_stPreview.m_bEnabled) {
@@ -615,6 +1127,19 @@ int main(int argc, char** argv) {
         }
 
         NAWA_LOGI("stopping: waiting for in-flight frames...");
+        // 交互层先停：避免退出被 LLM 请求/播报拖住
+        if (nullptr != upAudio.get()) {
+            upAudio->stop();
+            upAudio.reset();
+        }
+        if (nullptr != upDialog.get()) {
+            upDialog->stop();
+            upDialog.reset();
+        }
+        if (nullptr != upOrch.get()) {
+            upOrch->stop();
+            upOrch.reset();
+        }
         upRuntime->waitIdle();
         NAWA_LOGD("teardown: runtime idle");
         upReporter->flush();

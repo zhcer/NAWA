@@ -1,0 +1,59 @@
+/**
+ * @file prompt_builder.h
+ * @brief 把人物状态、人设、历史与用户输入装配成 LLM 消息序列
+ * @date 2026-12-13
+ * @details 输出契约固定在 system 消息尾部；状态块由 context_builder 提供，本模块不读状态
+ */
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "nawa/dialog/illm_client.h"
+
+namespace nawa {
+
+/**
+ * @struct PromptInput
+ * @brief 一次装配的输入
+ */
+struct PromptInput {
+    std::string m_sPersona;                 ///< 人设；空则用内置
+    std::string m_sStateBlock;              ///< 【人物状态 v1】文本
+    std::vector<ChatMessage> m_vecHistory;  ///< 历史（不含本轮）
+    std::string m_sUserText;                ///< 本轮用户输入
+    std::string m_sToolsHint;               ///< 可用工具清单，空表示无动作能力
+};
+
+/**
+ * @fn buildSystemPrompt
+ * @brief 拼出 system 消息正文
+ * @param[in] stIn 装配输入
+ * @return system 正文
+ */
+std::string buildSystemPrompt(const PromptInput& stIn);
+
+/**
+ * @fn buildChatMessages
+ * @brief 拼出完整消息序列：system → history → user
+ * @param[in] stIn 装配输入
+ * @return 消息序列
+ */
+std::vector<ChatMessage> buildChatMessages(const PromptInput& stIn);
+
+/**
+ * @fn defaultPersonaText
+ * @brief 内置人设
+ * @return 文本
+ */
+const char* defaultPersonaText();
+
+/**
+ * @fn intentContractText
+ * @brief 输出契约（JSON schema 的自然语言描述）
+ * @return 文本
+ */
+const char* intentContractText();
+
+}  // namespace nawa
+// [AI-END]

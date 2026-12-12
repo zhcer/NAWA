@@ -118,6 +118,90 @@ struct PreviewConfig {
     int32_t m_s32WebRtcBitrateKbps = 3000;
 };
 
+// ---------------------------------------------------------------------------
+// 交互层配置：LLM / ASR / VAD / 视觉情绪 / TTS / 对话策略
+// 所有交互相关参数必须收敛在这里，禁止散落到模块内部硬编码
+// ---------------------------------------------------------------------------
+
+struct LlmConfig {
+    std::string m_sBaseUrl = "https://api.deepseek.com";  // 不含 /chat/completions
+    std::string m_sModel = "deepseek-chat";
+    std::string m_sApiKey;                          // 优先取 api_key，其次取环境变量
+    std::string m_sApiKeyEnv = "NAWA_LLM_API_KEY";
+    std::string m_sProxy;  // 如 http://127.0.0.1:7897；空表示直连
+    int32_t m_s32ConnectTimeoutMs = 3000;
+    int32_t m_s32TotalTimeoutMs = 60000;
+    float m_f32Temperature = 0.6f;
+    int32_t m_s32MaxTokens = 512;
+    std::string m_sResponseFormat = "json_object";  // json_object | text
+    int32_t m_s32HistoryTurns = 6;                  // 保留的历史轮数
+};
+
+struct AudioCaptureConfig {
+    bool m_bEnabled = true;
+    int32_t m_s32DeviceIndex = -1;  // -1 表示系统默认输入设备
+    int32_t m_s32SampleRate = 16000;
+    int32_t m_s32Channels = 1;
+    int32_t m_s32RingFrames = 64;  // SPSC 环形缓冲容量（每格 20ms）
+};
+
+struct VadConfig {
+    std::string m_sModel = "models/silero_vad.onnx";
+    float m_f32Threshold = 0.5f;
+    int32_t m_s32MinSilenceMs = 500;
+    int32_t m_s32MinSpeechMs = 250;
+    int32_t m_s32MaxSegmentMs = 15000;
+    int32_t m_s32PrerollMs = 300;
+};
+
+struct AsrConfig {
+    bool m_bEnabled = true;
+    std::string m_sModelDir = "models/asr/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17";
+    std::string m_sModelFile = "model.int8.onnx";
+    std::string m_sTokens = "tokens.txt";
+    std::string m_sLanguage = "auto";
+    bool m_bUseItn = true;
+    int32_t m_s32Threads = 2;
+    std::string m_sProvider = "cpu";
+};
+
+struct FaceConfig {
+    std::string m_sFaceModel = "models/face_detection_yunet_2023mar.onnx";
+    int32_t m_s32InputSize = 640;  // YuNet 输入边长；2023mar 导出模型固定 640
+    float m_f32FaceConf = 0.6f;
+    float m_f32NmsThreshold = 0.3f;
+    int32_t m_s32TopK = 50;
+    std::string m_sEmotionModel = "models/emotion-ferplus-8.onnx";
+    int32_t m_s32EveryNFrames = 3;
+};
+
+struct TtsConfig {
+    std::string m_sEngine = "sapi";  // sapi | none
+    std::string m_sVoice;            // 空表示使用系统默认语音
+    int32_t m_s32Rate = 0;           // SAPI 语速 -10..10
+    int32_t m_s32Volume = 100;       // 0..100
+};
+
+struct DialogConfig {
+    std::string m_sPersona;          // 空表示使用内置人设
+    int32_t m_s32StateBudgetTokens = 250;
+    int32_t m_s32MaxPlanSteps = 4;
+    float m_f32MinConfidence = 0.55f;
+    int32_t m_s32ReplyMaxChars = 200;
+};
+
+struct InteractionConfig {
+    bool m_bEnabled = true;
+    bool m_bHalfDuplex = true;  // 播放时禁用 ASR（打断靠显式命令）
+    LlmConfig m_stLlm;
+    AudioCaptureConfig m_stAudio;
+    VadConfig m_stVad;
+    AsrConfig m_stAsr;
+    FaceConfig m_stFace;
+    TtsConfig m_stTts;
+    DialogConfig m_stDialog;
+};
+
 struct AppConfig {
     SourceConfig m_stSource;
     PreprocessConfig m_stPreprocess;
@@ -128,6 +212,7 @@ struct AppConfig {
     ReportConfig m_stReport;
     PreviewConfig m_stPreview;
     LoggingConfig m_stLogging;
+    InteractionConfig m_stInteraction;
 
     /**
      * @fn findModel

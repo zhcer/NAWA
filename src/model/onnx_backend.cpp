@@ -227,7 +227,6 @@ public:
         Ort::MemoryInfo stMemInfo = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
         std::vector<Ort::Value> vecOutValues;
         const char* pInputNames[1] = {nullptr};
-        const char* pOutputNames[1] = {nullptr};
         std::lock_guard<std::mutex> stLock(m_mu);
 
         do {
@@ -240,9 +239,9 @@ public:
                     vecShape.data(), vecShape.size());
 
                 pInputNames[0] = m_sInputName.c_str();
-                pOutputNames[0] = m_sOutputName.c_str();
-                vecOutValues = m_upSession->Run(Ort::RunOptions{nullptr}, pInputNames, &stInput,
-                                                1, pOutputNames, 1);
+                vecOutValues =
+                    m_upSession->Run(Ort::RunOptions{nullptr}, pInputNames, &stInput, 1,
+                                     m_vecOutputPtrs.data(), m_vecOutputPtrs.size());
 
                 vecOutputs.clear();
                 for (auto& stValue : vecOutValues) {
@@ -377,6 +376,7 @@ private:
     void readIoInfo(std::string& sErr) {
         Ort::AllocatorWithDefaultOptions stAllocator;
         Ort::TypeInfo stTypeInfo;
+        size_t szIdx = 0;
 
         do {
             try {
@@ -384,6 +384,21 @@ private:
                 auto upOutputName = m_upSession->GetOutputNameAllocated(0, stAllocator);
                 m_sInputName = upInputName.get();
                 m_sOutputName = upOutputName.get();
+
+                // 多输出模型（如 YuNet 有 12 个输出）必须全部取回，否则解码无从下手
+                m_vecOutputNames.clear();
+                for (szIdx = 0; szIdx < m_upSession->GetOutputCount(); ++szIdx) {
+                    auto upName = m_upSession->GetOutputNameAllocated(szIdx, stAllocator);
+
+                    m_vecOutputNames.emplace_back(upName.get());
+                }
+                if (true == m_vecOutputNames.empty()) {
+                    m_vecOutputNames.push_back(m_sOutputName);
+                }
+                m_vecOutputPtrs.clear();
+                for (const std::string& sName : m_vecOutputNames) {
+                    m_vecOutputPtrs.push_back(sName.c_str());
+                }
 
                 stTypeInfo = m_upSession->GetInputTypeInfo(0);
                 m_vecInputShape = stTypeInfo.GetTensorTypeAndShapeInfo().GetShape();
@@ -433,6 +448,8 @@ private:
     std::unique_ptr<Ort::Session> m_upSession;
     std::string m_sInputName;
     std::string m_sOutputName;
+    std::vector<std::string> m_vecOutputNames;
+    std::vector<const char*> m_vecOutputPtrs;
     std::string m_sDeviceName = "cpu";
     std::string m_sName = "onnxruntime";
     std::vector<int64_t> m_vecInputShape;

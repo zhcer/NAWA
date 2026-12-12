@@ -16,6 +16,9 @@
 namespace nawa {
 namespace {
 
+/// 响应体读取上限，防止异常大包打爆内存
+constexpr size_t kMaxBodyBytes = 2U * 1024U * 1024U;
+
 /**
  * @fn widen
  * @brief UTF-8 转宽字符串
@@ -39,6 +42,14 @@ std::wstring widen(const std::string& sText) {
 
 class WinHttpClient : public IHttpClient {
 public:
+    /**
+     * @fn WinHttpClient
+     * @brief 构造
+     * @param[in] sProxy 代理地址；空表示直连
+     * @return 无
+     */
+    explicit WinHttpClient(const std::string& sProxy) { m_wsProxy = widen(sProxy); }
+
     /**
      * @fn post
      * @brief 发送 POST 请求并等待响应
@@ -94,8 +105,11 @@ public:
             s32ConnectMs = (0 < s32ConnectTimeoutMs) ? s32ConnectTimeoutMs : 500;
             s32TotalMs = (0 < s32TotalTimeoutMs) ? s32TotalTimeoutMs : 2000;
 
-            hSession = WinHttpOpen(L"nawa/0.1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                                   WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+            hSession = WinHttpOpen(L"nawa/0.1",
+                                   m_wsProxy.empty() ? WINHTTP_ACCESS_TYPE_DEFAULT_PROXY
+                                                     : WINHTTP_ACCESS_TYPE_NAMED_PROXY,
+                                   m_wsProxy.empty() ? WINHTTP_NO_PROXY_NAME : m_wsProxy.c_str(),
+                                   WINHTTP_NO_PROXY_BYPASS, 0);
             if (nullptr == hSession) {
                 stResult.m_sError = "WinHttpOpen failed";
                 break;
@@ -154,6 +168,9 @@ public:
                     0 == u32Read) {
                     break;
                 }
+                if (stResult.m_sBody.size() < kMaxBodyBytes) {
+                    stResult.m_sBody.append(sSink.data(), u32Read);
+                }
             }
         } while (0);
 
@@ -168,6 +185,9 @@ public:
         }
         return stResult;
     }
+
+private:
+    std::wstring m_wsProxy;
 };
 
 }  // namespace
@@ -175,12 +195,13 @@ public:
 /**
  * @fn createWinHttpClient
  * @brief 创建 Windows WinHTTP 客户端
+ * @param[in] sProxy 代理地址；空表示直连
  * @return 客户端实例
  */
-std::unique_ptr<IHttpClient> createWinHttpClient() {
+std::unique_ptr<IHttpClient> createWinHttpClient(const std::string& sProxy) {
     std::unique_ptr<IHttpClient> upRet;
 
-    upRet = std::make_unique<WinHttpClient>();
+    upRet = std::make_unique<WinHttpClient>(sProxy);
     return upRet;
 }
 

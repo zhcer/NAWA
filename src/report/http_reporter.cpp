@@ -334,7 +334,7 @@ private:
 std::unique_ptr<IReporter> createHttpReporter(const HttpReportConfig& stCfg) {
     std::unique_ptr<IReporter> upRet;
 
-    upRet = std::make_unique<HttpReporter>(stCfg, createWinHttpClient());
+    upRet = std::make_unique<HttpReporter>(stCfg, createWinHttpClient(std::string()));
     return upRet;
 }
 

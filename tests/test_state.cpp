@@ -1,0 +1,449 @@
+/**
+ * @file test_state.cpp
+ * @brief 无框架单测：状态容器合并/TTL、上下文渲染、中枢队列与派发
+ * @date 2026-12-13
+ */
+// [AI-BEGIN]
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <thread>
+
+#include "nawa/dialog/context_builder.h"
+#include "nawa/dialog/intent_validator.h"
+#include "nawa/pipeline/orchestrator.h"
+#include "nawa/state/iperson_state_store.h"
+#include "nawa/state/person_snapshot.h"
+
+namespace {
+
+int32_t g_s32Failed = 0;
+
+/**
+ * @fn check
+ * @brief 断言辅助
+ * @param[in] bCond 条件
+ * @param[in] sWhat 描述
+ * @return 无
+ */
+void check(bool bCond, const std::string& sWhat) {
+    if (true == bCond) {
+        std::printf("ok  : %s\n", sWhat.c_str());
+    } else {
+        std::printf("FAIL: %s\n", sWhat.c_str());
+        ++g_s32Failed;
+    }
+    return;
+}
+
+/**
+ * @fn makeStore
+ * @brief 构造已注册默认字段的容器
+ * @return 容器
+ */
+std::unique_ptr<nawa::IPersonStateStore> makeStore() {
+    std::unique_ptr<nawa::IPersonStateStore> upRet = nawa::createPersonStateStore();
+
+    if (nullptr != upRet.get()) {
+        nawa::registerDefaultStateFields(*upRet);
+    }
+    return upRet;
+}
+
+/**
+ * @fn testRegisterAndMerge
+ * @brief 字段注册、覆盖写与 MAX_CONF 合并
+ * @return 无
+ */
+void testRegisterAndMerge() {
+    std::unique_ptr<nawa::IPersonStateStore> upStore = makeStore();
+    int32_t s32Fields = 0;
+
+    s32Fields = static_cast<int32_t>(upStore->fieldCount());
+    check(27 <= s32Fields, "default fields registered");
+    check(true == upStore->hasField("emotion.label"), "field lookup hit");
+    check(false == upStore->hasField("no.such.field"), "field lookup miss");
+    check(true == upStore->publish("emotion.label",
+                                  nawa::makeStateString("happy", 0.9F, "video", 1000)),
+          "publish first value");
+    check(true == upStore->publish("emotion.label",
+                                  nawa::makeStateString("sad", 0.5F, "audio", 1100)),
+          "publish lower conf");
+    {
+        nawa::PersonSnapshot stSnap = upStore->snapshot(1200, 0);
+        const nawa::StateValue* pValue = nawa::findStateValue(stSnap, "emotion.label");
+
+        check(nullptr != pValue, "label present");
+        check("happy" == pValue->m_sText, "MAX_CONF keeps higher confidence");
+        check(1000 == pValue->m_s64TsMs, "MAX_CONF keeps winner timestamp");
+    }
+    check(true == upStore->publish("emotion.label",
+                                   nawa::makeStateString("angry", 0.95F, "audio", 1300)),
+          "publish higher conf");
+    {
+        nawa::PersonSnapshot stSnap = upStore->snapshot(1400, 0);
+        const nawa::StateValue* pValue = nawa::findStateValue(stSnap, "emotion.label");
+
+        check("angry" == pValue->m_sText, "MAX_CONF replaces on higher confidence");
+    }
+    return;
+}
+
+/**
+ * @fn testUnknownDoesNotOverwrite
+ * @brief unknown 不得覆盖已知值
+ * @return 无
+ */
+void testUnknownDoesNotOverwrite() {
+    std::unique_ptr<nawa::IPersonStateStore> upStore = makeStore();
+    nawa::StateValue stInvalid;
+
+    upStore->publish("person.face_visible", nawa::makeStateBool(true, 0.9F, "video", 1000));
+    stInvalid.m_enType = nawa::EStateType::NAWA_STATE_BOOL;
+    stInvalid.m_bValid = false;
+    stInvalid.m_s64TsMs = 2000;
+    upStore->publish("person.face_visible", stInvalid);
+    {
+        nawa::PersonSnapshot stSnap = upStore->snapshot(2100, 0);
+
+        check(true == nawa::isStateValid(stSnap, "person.face_visible"),
+              "unknown does not clobber known value");
+    }
+    return;
+}
+
+/**
+ * @fn testFuseRule
+ * @brief FUSE 规则做置信度加权平均
+ * @return 无
+ */
+void testFuseRule() {
+    std::unique_ptr<nawa::IPersonStateStore> upStore = makeStore();
+    nawa::PersonSnapshot stSnap;
+
+    upStore->publish("emotion.valence", nawa::makeStateFloat(-0.4, 0.8F, "video", 1000));
+    upStore->publish("emotion.valence", nawa::makeStateFloat(0.4, 0.2F, "audio", 1100));
+    stSnap = upStore->snapshot(1200, 0);
+    {
+        const nawa::StateValue* pValue = nawa::findStateValue(stSnap, "emotion.valence");
+
+        check(nullptr != pValue, "valence present");
+        // ( -0.4*0.8 + 0.4*0.2 ) / 1.0 = -0.24
+        check(pValue->m_d64Float < -0.23 && pValue->m_d64Float > -0.25,
+              "FUSE is confidence weighted average");
+        check("fused" == pValue->m_sSource, "FUSE marks fused source");
+    }
+    return;
+}
+
+/**
+ * @fn testTtlAndMissing
+ * @brief TTL 过期后字段失效并进入 missing
+ * @return 无
+ */
+void testTtlAndMissing() {
+    std::unique_ptr<nawa::IPersonStateStore> upStore = makeStore();
+    nawa::PersonSnapshot stSnap;
+    bool bHasSpeaking = false;
+    bool bHasDialog = false;
+    size_t szIdx = 0;
+
+    upStore->publish("speech.speaking", nawa::makeStateBool(true, 0.9F, "audio", 1000));
+    upStore->publish("interaction.dialog_state",
+                     nawa::makeStateString("LISTENING", 1.0F, "dialog", 1000));
+    stSnap = upStore->snapshot(2000, 0);  // speaking TTL 500ms 已过期
+    check(false == nawa::isStateValid(stSnap, "speech.speaking"), "short TTL expires");
+    check(true == nawa::isStateValid(stSnap, "interaction.dialog_state"),
+          "zero TTL never expires");
+    for (szIdx = 0; szIdx < stSnap.m_vecMissing.size(); ++szIdx) {
+        if ("speech.speaking" == stSnap.m_vecMissing[szIdx]) {
+            bHasSpeaking = true;
+        }
+        if ("interaction.dialog_state" == stSnap.m_vecMissing[szIdx]) {
+            bHasDialog = true;
+        }
+    }
+    check(true == bHasSpeaking, "expired field listed in missing");
+    check(false == bHasDialog, "live field absent from missing");
+    return;
+}
+
+/**
+ * @fn testSnapshotBefore
+ * @brief 历史快照不得包含未来更新的字段
+ * @return 无
+ */
+void testSnapshotBefore() {
+    std::unique_ptr<nawa::IPersonStateStore> upStore = makeStore();
+    nawa::PersonSnapshot stSnap;
+
+    upStore->publish("person.distance_band", nawa::makeStateString("near", 0.9F, "video", 1000));
+    upStore->publish("person.distance_band", nawa::makeStateString("far", 0.9F, "video", 5000));
+    stSnap = upStore->snapshotBefore(3000, 0);
+    check(false == nawa::isStateValid(stSnap, "person.distance_band"),
+          "snapshotBefore hides future value");
+    stSnap = upStore->snapshotBefore(6000, 0);
+    check(true == nawa::isStateValid(stSnap, "person.distance_band"),
+          "snapshotBefore keeps past value");
+    return;
+}
+
+/**
+ * @fn testContextRender
+ * @brief 状态块渲染的键顺序与相对时间
+ * @return 无
+ */
+void testContextRender() {
+    std::unique_ptr<nawa::IPersonStateStore> upStore = makeStore();
+    nawa::ContextBuildConfig stCfg;
+    nawa::PersonSnapshot stSnap;
+    std::string sBlock;
+
+    upStore->publish("person.present", nawa::makeStateBool(true, 0.9F, "video", 1000));
+    upStore->publish("person.face_visible", nawa::makeStateBool(true, 0.9F, "video", 1000));
+    upStore->publish("person.distance_band", nawa::makeStateString("near", 0.9F, "video", 1000));
+    upStore->publish("emotion.label", nawa::makeStateString("happy", 0.88F, "video", 1000));
+    upStore->publish("emotion.conf", nawa::makeStateFloat(0.88, 0.88F, "video", 1000));
+    upStore->publish("speech.last_text",
+                     nawa::makeStateString("你好 nawa", 0.93F, "asr", 1000));
+    upStore->publish("speech.last_end_ms", nawa::makeStateInt(1000, 1.0F, "asr", 1000));
+    upStore->publish("speech.language", nawa::makeStateString("zh", 1.0F, "asr", 1000));
+    stSnap = upStore->snapshot(2600, 0);
+    sBlock = nawa::renderPersonStateBlock(stSnap, 2600, stCfg);
+    std::printf("block: %s\n", sBlock.c_str());
+    check(0 == sBlock.rfind("【人物状态 v1】\n{", 0), "block starts with fixed title");
+    check(std::string::npos != sBlock.find("\"present\":true"), "renders present");
+    check(std::string::npos != sBlock.find("\"emotion\":{\"video\":\"happy:0.88\"}"),
+          "renders emotion as source:label:conf");
+    check(std::string::npos != sBlock.find("\"end_s_ago\":1.6"), "renders relative time");
+    check(std::string::npos != sBlock.find("\"missing\":["), "renders missing list");
+    check(sBlock.find("\"present\"") < sBlock.find("\"emotion\""), "key order present<emotion");
+    check(sBlock.find("\"emotion\"") < sBlock.find("\"last_utt\""), "key order emotion<last_utt");
+    return;
+}
+
+/**
+ * @fn testOrchestratorDispatch
+ * @brief 中枢投递、优先级派发与通配回调
+ * @return 无
+ */
+void testOrchestratorDispatch() {
+    nawa::OrchestratorConfig stCfg;
+    std::unique_ptr<nawa::IOrchestrator> upOrch = nawa::createOrchestrator(stCfg);
+    nawa::OrchestratorMessage stMsg;
+    nawa::OrchestratorStats stStats;
+    int32_t s32Command = 0;
+    int32_t s32Other = 0;
+    int32_t s32Pumped = 0;
+
+    upOrch->setHandler(nawa::EMsgKind::NAWA_MSG_COMMAND, "", [&s32Command](
+                                                                  const nawa::OrchestratorMessage&) {
+        ++s32Command;
+    });
+    upOrch->setHandler(nawa::EMsgKind::NAWA_MSG_EVENT, "",
+                       [&s32Other](const nawa::OrchestratorMessage&) { ++s32Other; });
+    stMsg.m_enKind = nawa::EMsgKind::NAWA_MSG_EVENT;
+    stMsg.m_sTopic = "asr.final";
+    upOrch->post(stMsg);
+    stMsg.m_enKind = nawa::EMsgKind::NAWA_MSG_COMMAND;
+    stMsg.m_sTopic = "source.switch";
+    upOrch->post(stMsg);
+    s32Pumped = upOrch->pumpOnce(8);
+    stStats = upOrch->getStats();
+    check(2 == s32Pumped, "pumpOnce drains both messages");
+    check(1 == s32Command, "command handler fired");
+    check(1 == s32Other, "event wildcard handler fired");
+    check(2 == static_cast<int32_t>(stStats.m_u64Dispatched), "dispatched counter");
+    check(0 == static_cast<int32_t>(stStats.m_u64NoHandler), "no-handler counter zero");
+    check("stopped" == stStats.m_sState, "state reported as stopped before start");
+    return;
+}
+
+/**
+ * @fn testOrchestratorOverflow
+ * @brief 队列满时丢最旧并计数
+ * @return 无
+ */
+void testOrchestratorOverflow() {
+    nawa::OrchestratorConfig stCfg;
+    std::unique_ptr<nawa::IOrchestrator> upOrch;
+    nawa::OrchestratorMessage stMsg;
+    nawa::OrchestratorStats stStats;
+    int32_t s32Idx = 0;
+    int32_t s32Handled = 0;
+
+    stCfg.m_s32MailboxCapacity = 2;
+    upOrch = nawa::createOrchestrator(stCfg);
+    upOrch->setHandler(nawa::EMsgKind::NAWA_MSG_EVENT, "",
+                       [&s32Handled](const nawa::OrchestratorMessage&) { ++s32Handled; });
+    stMsg.m_enKind = nawa::EMsgKind::NAWA_MSG_EVENT;
+    for (s32Idx = 0; s32Idx < 5; ++s32Idx) {
+        stMsg.m_sTopic = "evt";
+        stMsg.m_u64RequestId = static_cast<uint64_t>(s32Idx);
+        upOrch->post(stMsg);
+    }
+    upOrch->pumpOnce(16);
+    stStats = upOrch->getStats();
+    check(2 == s32Handled, "bounded queue keeps only capacity");
+    check(3 == static_cast<int32_t>(stStats.m_u64Dropped), "dropped counter counts overwritten");
+    return;
+}
+
+/**
+ * @fn testOrchestratorLifecycle
+ * @brief 启动泵线程后可异步消费，停止后状态回到 stopped
+ * @return 无
+ */
+void testOrchestratorLifecycle() {
+    nawa::OrchestratorConfig stCfg;
+    std::unique_ptr<nawa::IOrchestrator> upOrch = nawa::createOrchestrator(stCfg);
+    nawa::OrchestratorMessage stMsg;
+    nawa::OrchestratorStats stStats;
+    int32_t s32Count = 0;
+    int32_t s32Spin = 0;
+
+    upOrch->setHandler(nawa::EMsgKind::NAWA_MSG_STATE_UPDATE, "",
+                       [&s32Count](const nawa::OrchestratorMessage&) { ++s32Count; });
+    check(true == upOrch->start(), "start pump thread");
+    stMsg.m_enKind = nawa::EMsgKind::NAWA_MSG_STATE_UPDATE;
+    stMsg.m_sTopic = "emotion.label";
+    upOrch->post(stMsg);
+    for (s32Spin = 0; s32Spin < 200 && 0 == s32Count; ++s32Spin) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(1 == s32Count, "pump thread consumes async message");
+    stStats = upOrch->getStats();
+    check("running" == stStats.m_sState, "state reported as running");
+    upOrch->stop();
+    stStats = upOrch->getStats();
+    check("stopped" == stStats.m_sState, "state back to stopped after stop");
+    return;
+}
+
+/**
+ * @fn testIntentValid
+ * @brief 合法输出解析：act、槽位与计划
+ * @return 无
+ */
+void testIntentValid() {
+    nawa::IntentValidatorConfig stCfg;
+    nawa::IntentResult stRes;
+    const char* const pRaw =
+        "```json\n"
+        "{\"act\":\"request_action\",\"confidence\":0.86,\"reply\":\"好，放点安静的。\","
+        "\"slots\":{\"action\":\"media.play\",\"style\":\"calm\"},"
+        "\"plan\":[{\"op\":\"speak\",\"text\":\"好，放点安静的。\"},"
+        "{\"op\":\"tool\",\"name\":\"media.play\",\"args\":{\"playlist\":\"calm\"}}],"
+        "\"clarify\":null}\n"
+        "```";
+
+    stCfg.m_vecAllowedTools.push_back("media.play");
+    stRes = nawa::validateIntent(pRaw, stCfg);
+    check(true == stRes.m_bOk, "valid intent parsed");
+    check(nawa::EIntentAct::NAWA_ACT_REQUEST_ACTION == stRes.m_stIntent.m_enAct, "act parsed");
+    check(stRes.m_stIntent.m_f32Confidence > 0.85F, "confidence parsed");
+    check(2 == static_cast<int32_t>(stRes.m_stIntent.m_vecPlan.size()), "plan has two steps");
+    check(nawa::EPlanOp::NAWA_OP_TOOL == stRes.m_stIntent.m_vecPlan[1].m_enOp,
+          "second step is tool");
+    check(std::string::npos != stRes.m_stIntent.m_sSlotsJson.find("media.play"),
+          "slots kept as json");
+    return;
+}
+
+/**
+ * @fn testIntentDegrade
+ * @brief 非法 act / 解析失败 / 空 reply 的降级
+ * @return 无
+ */
+void testIntentDegrade() {
+    nawa::IntentValidatorConfig stCfg;
+    nawa::IntentResult stRes;
+
+    stRes = nawa::validateIntent("{\"act\":\"dance\",\"reply\":\"hi\"}", stCfg);
+    check(true == stRes.m_bOk, "unknown act still returns intent");
+    check(nawa::EIntentAct::NAWA_ACT_ANSWER == stRes.m_stIntent.m_enAct,
+          "unknown act degrades to answer");
+    stRes = nawa::validateIntent("not json at all", stCfg);
+    check(false == stRes.m_bOk, "unparsable output reported as not ok");
+    check(nawa::EIntentAct::NAWA_ACT_ANSWER == stRes.m_stIntent.m_enAct,
+          "unparsable output falls back to answer");
+    check("not json at all" == stRes.m_stIntent.m_sReply, "unparsable keeps raw text as reply");
+    stRes = nawa::validateIntent("{\"act\":\"answer\",\"reply\":\"\"}", stCfg);
+    check(nawa::EIntentAct::NAWA_ACT_NOOP == stRes.m_stIntent.m_enAct,
+          "empty reply degrades to noop");
+    return;
+}
+
+/**
+ * @fn testIntentPlanRules
+ * @brief 工具白名单、步数截断与强制澄清
+ * @return 无
+ */
+void testIntentPlanRules() {
+    nawa::IntentValidatorConfig stCfg;
+    nawa::IntentResult stRes;
+    const char* const pRaw =
+        "{\"act\":\"request_action\",\"confidence\":0.9,\"reply\":\"好\","
+        "\"slots\":{\"action\":\"shell.rm\"},"
+        "\"plan\":[{\"op\":\"tool\",\"name\":\"shell.rm\",\"args\":{\"path\":\"x\"}}]}";
+    const char* const pLong =
+        "{\"act\":\"answer\",\"confidence\":0.9,\"reply\":\"好\",\"plan\":["
+        "{\"op\":\"speak\",\"text\":\"1\"},{\"op\":\"speak\",\"text\":\"2\"},"
+        "{\"op\":\"speak\",\"text\":\"3\"},{\"op\":\"speak\",\"text\":\"4\"},"
+        "{\"op\":\"speak\",\"text\":\"5\"}]}";
+    const char* const pNoAction =
+        "{\"act\":\"request_action\",\"confidence\":0.9,\"reply\":\"好\",\"slots\":{},"
+        "\"plan\":[{\"op\":\"speak\",\"text\":\"好\"}]}";
+
+    stCfg.m_vecAllowedTools.push_back("media.play");
+    stRes = nawa::validateIntent(pRaw, stCfg);
+    check(0 == static_cast<int32_t>(stRes.m_stIntent.m_vecPlan.size()),
+          "disallowed tool step dropped");
+    check(std::string::npos != stRes.m_stIntent.m_sReply.find("未授权"), "reply notes unauthorised");
+    stRes = nawa::validateIntent(pLong, stCfg);
+    check(4 == static_cast<int32_t>(stRes.m_stIntent.m_vecPlan.size()), "plan truncated to 4");
+    stRes = nawa::validateIntent(pNoAction, stCfg);
+    check(nawa::EIntentAct::NAWA_ACT_CLARIFY == stRes.m_stIntent.m_enAct,
+          "missing action forces clarify");
+    check(true == stRes.m_stIntent.m_bHasClarify, "clarify hint filled");
+    check(false == stRes.m_stIntent.m_stClarify.m_sQuestion.empty(), "clarify question present");
+    stCfg.m_f32MinConfidence = 0.95F;
+    stRes = nawa::validateIntent(
+        "{\"act\":\"request_action\",\"confidence\":0.6,\"reply\":\"好\","
+        "\"slots\":{\"action\":\"media.play\"}}",
+        stCfg);
+    check(nawa::EIntentAct::NAWA_ACT_CLARIFY == stRes.m_stIntent.m_enAct,
+          "low confidence forces clarify");
+    return;
+}
+
+}  // namespace
+
+/**
+ * @fn main
+ * @brief 状态与中枢测试入口
+ * @return 0: 全部通过
+ */
+int main() {
+    testRegisterAndMerge();
+    testUnknownDoesNotOverwrite();
+    testFuseRule();
+    testTtlAndMissing();
+    testSnapshotBefore();
+    testContextRender();
+    testOrchestratorDispatch();
+    testOrchestratorOverflow();
+    testOrchestratorLifecycle();
+    testIntentValid();
+    testIntentDegrade();
+    testIntentPlanRules();
+    if (0 == g_s32Failed) {
+        std::printf("all state tests passed\n");
+    } else {
+        std::printf("%d state test(s) failed\n", g_s32Failed);
+    }
+    return g_s32Failed;
+}
+// [AI-END]

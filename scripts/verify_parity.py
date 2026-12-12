@@ -54,7 +54,7 @@ def letterbox_bgra(frame_bgra: np.ndarray, size: int = 640, pad: int = 114):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", default=r"C:\deps\parity")
-    ap.add_argument("--model", default=r"models\best_yolo26.onnx")
+    ap.add_argument("--model", default=r"models\yolo26n.onnx")
     ap.add_argument("--conf", type=float, default=0.25)
     args = ap.parse_args()
 

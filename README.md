@@ -127,35 +127,38 @@ ctest --preset default
 
 框架期望 **anchor-free** 的 YOLO 导出（`1x(4+nc)xN` 或 end-to-end NMS-free 的 `1xNx6`，解码器按输出形状自动识别）。
 
-### 仓库自带的两套模型
+### 模型不入库：一条命令拉齐
 
-| 文件 | 类别 | 输出 | 用途 |
-|---|---|---|---|
-| `models/yolo26n.onnx` + `coco80.names` | **COCO 80 类** | `1x1000x6` | **默认**（`configs/default.json`），开源预训练 |
-| `models/best_yolo26.onnx` + `best_yolo26.names` | 3 类（diren/tou/zhunxin） | `1x300x6` | 本项目自训练模型，改两行配置即可切回 |
-
-切回自训练模型只需改三处（`configs/*.json`）：
-
-```jsonc
-"models": [{ "name": "yolo26", "path": "models/best_yolo26.onnx",
-             "label_file": "models/best_yolo26.names", ... }],
-"pipeline": { "stages": [{ "id": "det", "model": "yolo26", ... }] }
-```
-
-COCO 模型的来源与许可：由官方 **Ultralytics YOLO26** 权重（`Ultralytics/YOLO26`，**AGPL-3.0**）本地导出：
+仓库**不包含任何模型权重**（体积与许可原因），首次使用先跑一次下载脚本（幂等，自动探测系统代理）：
 
 ```powershell
-# 1) 装依赖（Python 3.12，隔离环境）
+.\scripts\fetch_models.ps1
+```
+
+它会把下面这些放到 `models\` 下：
+
+| 文件 | 类别 | 输出 | 来源 / 许可 |
+|---|---|---|---|
+| `models/yolo26n.onnx` + `coco80.names` | **COCO 80 类** | `1x1000x6` | 由 Ultralytics **YOLO26** 权重（**AGPL-3.0**）本地导出，脚本会自动拉 `.pt` 并调用 `scripts/export_onnx.py` |
+| `models/face_detection_yunet_2023mar.onnx` | 人脸检测 | — | OpenCV Zoo，Apache-2.0 |
+| `models/emotion-ferplus-8.onnx` | 8 类情绪 | — | ONNX Model Zoo，MIT |
+| `models/silero_vad.onnx` | 语音端点检测 | — | Silero VAD，MIT |
+| `models/asr/sherpa-onnx-sense-voice-.../` | 中英日韩粤 ASR | — | sherpa-onnx + SenseVoice-Small，Apache-2.0 |
+
+导出 YOLO 需要 `ultralytics` + `onnx`；脚本检测不到时会只下载 `.pt` 并打印手动导出命令：
+
+```powershell
 python -m venv .venv-export
 .venv-export\Scripts\python -m pip install ultralytics onnx
-# 2) 下载官方权重（约 5.3 MB）
-curl.exe -L -o yolo26n.pt https://huggingface.co/Ultralytics/YOLO26/resolve/main/yolo26n.pt
-# 3) 导出 NMS 内嵌的 end2end ONNX（输出 [1,1000,6]，无需后处理 NMS）
-python scripts/export_onnx.py --model yolo26n.pt --imgsz 640 --opset 18 --end2end --out models/yolo26n.onnx
+.venv-export\Scripts\python scripts\export_onnx.py --model models\yolo26n.pt --imgsz 640 --opset 18 --end2end --out models\yolo26n.onnx
 ```
 
+`sherpa-onnx` 的静态库默认放在 `C:\deps\sherpa-onnx`（Release）与 `C:\deps\sherpa-onnx-debug`（Debug），同样由该脚本下载。
+
+
 ```powershell
-# 零参数启动即为 COCO 模型
+# 首次使用：先拉模型（幂等），零参数启动即为 COCO 模型
+.\scripts\fetch_models.ps1
 .\build\nawa_demo.exe
 start http://127.0.0.1:8081/
 ```

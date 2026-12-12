@@ -1,0 +1,102 @@
+/**
+ * @file prompt_builder.cpp
+ * @brief 提示词装配实现
+ * @date 2026-12-13
+ */
+// [AI-BEGIN]
+#include "nawa/dialog/prompt_builder.h"
+
+namespace nawa {
+namespace {
+
+/// 内置人设：短句口语化，承认不确定，不做能力夸大
+const char* const kDefaultPersona =
+    "你是 nawa，常驻在用户电脑上的多模态交互伙伴。"
+    "你能看到摄像头里的画面、听到用户说话，所以回答要贴合当前人物状态。"
+    "说话简短、口语化，一般不超过两句话；不确定就直说不知道，不要编造。";
+
+/// 输出契约：字段与取值约束必须与 IntentValidator 对齐
+const char* const kIntentContract =
+    "你必须只输出一个 JSON 对象，禁止输出解释文字或 Markdown 代码围栏。字段约束：\n"
+    "act: 取值 greet | answer | request_action | clarify | confirm | noop；\n"
+    "confidence: 0 到 1 的小数，表示你对 act 判定的把握；\n"
+    "reply: 要对用户说的话，act 不为 noop 时必须非空，首句不超过 30 字；\n"
+    "slots: 对象，可为空对象；需要设备动作时填 action（工具名）、target、style、quantity、"
+    "time、raw；\n"
+    "plan: 数组，可为空数组；元素为 {\"op\":\"speak\",\"text\":\"...\"} 或 "
+    "{\"op\":\"tool\",\"name\":\"工具名\",\"args\":{}}，最多 4 步；\n"
+    "clarify: act 为 clarify 时填 {\"question\":\"...\",\"missing\":[\"槽位名\"]}，"
+    "其他情况填 null。\n"
+    "没有可用工具时，不要使用 request_action，也不要输出 tool 步骤。";
+
+}  // namespace
+
+/**
+ * @fn defaultPersonaText
+ * @brief 内置人设
+ * @return 文本
+ */
+const char* defaultPersonaText() { return kDefaultPersona; }
+
+/**
+ * @fn intentContractText
+ * @brief 输出契约
+ * @return 文本
+ */
+const char* intentContractText() { return kIntentContract; }
+
+/**
+ * @fn buildSystemPrompt
+ * @brief 拼出 system 消息正文
+ * @param[in] stIn 装配输入
+ * @return system 正文
+ */
+std::string buildSystemPrompt(const PromptInput& stIn) {
+    std::string sRet;
+    const std::string& sPersona = stIn.m_sPersona.empty() ? std::string(kDefaultPersona)
+                                                           : stIn.m_sPersona;
+
+    sRet += sPersona;
+    sRet += "\n\n";
+    if (false == stIn.m_sStateBlock.empty()) {
+        sRet += "以下是此刻观测到的用户状态，仅作参考，不要逐字复述：\n";
+        sRet += stIn.m_sStateBlock;
+        sRet += "\n\n";
+    }
+    if (false == stIn.m_sToolsHint.empty()) {
+        sRet += "可用工具：\n";
+        sRet += stIn.m_sToolsHint;
+        sRet += "\n\n";
+    }
+    sRet += "输出要求：\n";
+    sRet += kIntentContract;
+    return sRet;
+}
+
+/**
+ * @fn buildChatMessages
+ * @brief 拼出完整消息序列：system → history → user
+ * @param[in] stIn 装配输入
+ * @return 消息序列
+ */
+std::vector<ChatMessage> buildChatMessages(const PromptInput& stIn) {
+    std::vector<ChatMessage> vecRet;
+    ChatMessage stMsg;
+
+    stMsg.m_sRole = "system";
+    stMsg.m_sContent = buildSystemPrompt(stIn);
+    vecRet.push_back(stMsg);
+    for (const ChatMessage& stHist : stIn.m_vecHistory) {
+        if (true == stHist.m_sContent.empty()) {
+            continue;
+        }
+        vecRet.push_back(stHist);
+    }
+    stMsg.m_sRole = "user";
+    stMsg.m_sContent = stIn.m_sUserText;
+    vecRet.push_back(stMsg);
+    return vecRet;
+}
+
+}  // namespace nawa
+// [AI-END]

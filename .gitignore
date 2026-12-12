@@ -7,18 +7,20 @@ out/
 __pycache__/
 *.pyc
 
-# models are fetched/exported, never committed
+# 模型一律不入库：用 scripts\fetch_models.ps1 一键下载（自动探测系统代理）
 models/*.onnx
 models/*.pt
 models/*.engine
 models/*.names
-# 默认演示模型随仓库提供，便于零配置启动（其余模型仍需自行导出）
-!models/best_yolo26.onnx
-!models/best_yolo26.names
-!models/yolo26n.onnx
+models/asr/
+# 类别名是纯文本标签，不是模型权重，随仓库提供
 !models/coco80.names
 
 # runtime artifacts
 *.jsonl
 *.sdp
 logs/
+
+# 本地密钥与本地配置（不入库）
+configs/local.json
+configs/local.*.json

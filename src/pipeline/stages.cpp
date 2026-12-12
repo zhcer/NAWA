@@ -466,6 +466,12 @@ std::unique_ptr<IStage> createStage(const StageConfig& stSpec, StageServices& st
                                                          ? stSvc.m_pTunables->findStage(stSpec.m_sId)
                                                          : nullptr,
                                                      stSvc.m_pStats);
+        } else if ("face_emotion" == stSpec.m_sType) {
+            if (nullptr == stSvc.m_pCfg) {
+                sErr = "no config in services";
+                break;
+            }
+            upRet = createFaceEmotionStage(stSpec, stSvc, sErr);
         } else if ("report" == stSpec.m_sType) {
             upRet = std::make_unique<ReportStage>(stSpec.m_sId, stSvc.m_pReporter);
             } else if ("preview" == stSpec.m_sType) {

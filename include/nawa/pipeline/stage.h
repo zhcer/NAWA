@@ -20,6 +20,7 @@ namespace nawa {
 
 class RuntimeStats;
 class RuntimeTunables;
+class IOrchestrator;
 
 // 由编排层注入到各阶段的服务集合（组合而非继承）。
 struct StageServices {
@@ -29,6 +30,7 @@ struct StageServices {
     std::shared_ptr<PreviewHub> m_spPreviewHub;
     RuntimeStats* m_pStats = nullptr;
     RuntimeTunables* m_pTunables = nullptr;
+    IOrchestrator* m_pOrch = nullptr;
 };
 
 class IStage {
@@ -66,6 +68,17 @@ public:
  */
 std::unique_ptr<IStage> createStage(const StageConfig& stSpec, StageServices& stSvc,
                                     std::string& sErr);
+
+/**
+ * @fn createFaceEmotionStage
+ * @brief 创建人脸/情绪阶段（实现在 face_stage.cpp）
+ * @param[in] stSpec 阶段配置
+ * @param[in] stSvc 阶段服务集合
+ * @param[out] sErr 错误信息
+ * @return 阶段实例
+ */
+std::unique_ptr<IStage> createFaceEmotionStage(const StageConfig& stSpec, StageServices& stSvc,
+                                               std::string& sErr);
 
 }  // namespace nawa
 // [AI-END]

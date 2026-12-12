@@ -15,7 +15,7 @@ if(MSVC)
 endif()
 
 option(NAWA_WITH_ORT "Enable the ONNX Runtime inference backend" ON)
-option(NAWA_WITH_AUDIO "Enable the audio data flow (TODO: not implemented)" OFF)
+option(NAWA_WITH_AUDIO "Enable the audio pipeline (WASAPI + silero VAD + sherpa-onnx ASR)" ON)
 option(NAWA_WITH_PREVIEW "Enable the preview/streaming layer (MJPEG over HTTP)" ON)
 
 set(NAWA_CORE_SOURCES
@@ -37,6 +37,20 @@ set(NAWA_CORE_SOURCES
   src/sched/thread_pool.cpp
   src/pipeline/runtime.cpp
   src/pipeline/stages.cpp
+  src/pipeline/orchestrator.cpp
+  src/pipeline/face_stage.cpp
+  src/vision/face_analyzer.cpp
+  src/state/state_store.cpp
+  src/dialog/context_builder.cpp
+  src/dialog/intent.cpp
+  src/dialog/intent_validator.cpp
+  src/dialog/prompt_builder.cpp
+  src/dialog/llm_client.cpp
+  src/dialog/tts_sapi.cpp
+  src/dialog/dialog_engine.cpp
+  src/audio/wasapi_capture.cpp
+  src/audio/asr_sherpa.cpp
+  src/audio/audio_track.cpp
   src/result/envelope.cpp
   src/report/winhttp_client.cpp
   src/report/http_reporter.cpp
@@ -57,7 +71,7 @@ target_include_directories(nawa_core PUBLIC
 
 if(WIN32)
   target_link_libraries(nawa_core PUBLIC
-    mf mfplat mfreadwrite mfuuid ole32 shlwapi winhttp windowscodecs ws2_32)
+    mf mfplat mfreadwrite mfuuid ole32 shlwapi winhttp windowscodecs ws2_32 sapi)
 endif()
 
 if(NAWA_WITH_PREVIEW)
@@ -89,9 +103,54 @@ if(NAWA_WITH_ORT)
   endif()
 endif()
 
+# --- sherpa-onnx (静态库包，含 c-api 头；用于 VAD + SenseVoice 离线识别) ---
+if(NAWA_WITH_AUDIO)
+  set(NAWA_SHERPA_ROOT "$ENV{NAWA_SHERPA_ROOT}" CACHE PATH "sherpa-onnx root with include/ lib/")
+  if(NOT NAWA_SHERPA_ROOT)
+    set(NAWA_SHERPA_ROOT "C:/deps/sherpa-onnx")
+  endif()
+
+  find_path(NAWA_SHERPA_INCLUDE sherpa-onnx/c-api/c-api.h HINTS "${NAWA_SHERPA_ROOT}/include")
+
+  # MSVC Debug 与 Release 的 CRT 不兼容，需要同变体的静态库
+  set(NAWA_SHERPA_LIB_DIR "${NAWA_SHERPA_ROOT}/lib")
+  set(NAWA_SHERPA_DEBUG_ROOT "$ENV{NAWA_SHERPA_DEBUG_ROOT}")
+  if(NOT NAWA_SHERPA_DEBUG_ROOT)
+      set(NAWA_SHERPA_DEBUG_ROOT "${NAWA_SHERPA_ROOT}-debug")
+  endif()
+  if(MSVC AND (CMAKE_BUILD_TYPE STREQUAL "Debug") AND
+     (EXISTS "${NAWA_SHERPA_DEBUG_ROOT}/lib/sherpa-onnx-c-api.lib"))
+      set(NAWA_SHERPA_LIB_DIR "${NAWA_SHERPA_DEBUG_ROOT}/lib")
+      message(STATUS "sherpa-onnx: using debug static libs (${NAWA_SHERPA_LIB_DIR})")
+  endif()
+
+  if(NAWA_SHERPA_INCLUDE)
+    message(STATUS "sherpa-onnx: ${NAWA_SHERPA_ROOT}")
+    target_include_directories(nawa_core PUBLIC ${NAWA_SHERPA_INCLUDE})
+    target_link_libraries(nawa_core PUBLIC
+      "${NAWA_SHERPA_LIB_DIR}/sherpa-onnx-c-api.lib"
+      "${NAWA_SHERPA_LIB_DIR}/sherpa-onnx-core.lib"
+      "${NAWA_SHERPA_LIB_DIR}/sherpa-onnx-cxx-api.lib"
+      "${NAWA_SHERPA_LIB_DIR}/sherpa-onnx-kaldifst-core.lib"
+      "${NAWA_SHERPA_LIB_DIR}/sherpa-onnx-fst.lib"
+      "${NAWA_SHERPA_LIB_DIR}/sherpa-onnx-fstfar.lib"
+      "${NAWA_SHERPA_LIB_DIR}/sherpa-onnx-fstlookahead.lib"
+      "${NAWA_SHERPA_LIB_DIR}/sherpa-onnx-fstngram.lib"
+      "${NAWA_SHERPA_LIB_DIR}/kaldi-decoder-core.lib"
+      "${NAWA_SHERPA_LIB_DIR}/kaldi-hmm-gmm-core.lib"
+      "${NAWA_SHERPA_LIB_DIR}/kaldi-native-fbank-core.lib"
+      "${NAWA_SHERPA_LIB_DIR}/kaldi-native-io-core.lib"
+      "${NAWA_SHERPA_LIB_DIR}/kissfft-float.lib"
+      "${NAWA_SHERPA_LIB_DIR}/ssentencepiece_core.lib"
+      "${NAWA_SHERPA_LIB_DIR}/utf8proc.lib"
+      "${NAWA_SHERPA_LIB_DIR}/onnxruntime.lib")
+  else()
+    message(WARNING "sherpa-onnx not found under ${NAWA_SHERPA_ROOT}; building without ASR")
+  endif()
+endif()
+
 add_executable(nawa_demo apps/nawa_demo/main.cpp)
 target_link_libraries(nawa_demo PRIVATE nawa_core)
-
 if(WIN32 AND NAWA_ORT_DLLS)
   add_custom_command(TARGET nawa_demo POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${NAWA_ORT_DLLS} $<TARGET_FILE_DIR:nawa_demo>
@@ -133,3 +192,15 @@ target_include_directories(nawa_control_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/include
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 add_test(NAME nawa_control_tests COMMAND nawa_control_tests)
+
+add_executable(nawa_state_tests
+  tests/test_state.cpp
+  src/state/state_store.cpp
+  src/pipeline/orchestrator.cpp
+  src/dialog/context_builder.cpp
+  src/dialog/intent.cpp
+  src/dialog/intent_validator.cpp)
+target_include_directories(nawa_state_tests PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/include
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
+add_test(NAME nawa_state_tests COMMAND nawa_state_tests)

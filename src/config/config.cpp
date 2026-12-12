@@ -167,6 +167,142 @@ void parsePreview(const Json& jNode, PreviewConfig& stCfg) {
     return;
 }
 
+/**
+ * @fn parseLlm
+ * @brief 解析 LLM 配置
+ * @param[in] jNode JSON 节点
+ * @param[out] stCfg LLM 配置
+ * @return 无
+ */
+void parseLlm(const Json& jNode, LlmConfig& stCfg) {
+    readValue(jNode, "base_url", stCfg.m_sBaseUrl);
+    readValue(jNode, "model", stCfg.m_sModel);
+    readValue(jNode, "api_key", stCfg.m_sApiKey);
+    readValue(jNode, "api_key_env", stCfg.m_sApiKeyEnv);
+    readValue(jNode, "proxy", stCfg.m_sProxy);
+    readValue(jNode, "connect_timeout_ms", stCfg.m_s32ConnectTimeoutMs);
+    readValue(jNode, "total_timeout_ms", stCfg.m_s32TotalTimeoutMs);
+    readValue(jNode, "temperature", stCfg.m_f32Temperature);
+    readValue(jNode, "max_tokens", stCfg.m_s32MaxTokens);
+    readValue(jNode, "response_format", stCfg.m_sResponseFormat);
+    readValue(jNode, "history_turns", stCfg.m_s32HistoryTurns);
+    return;
+}
+
+/**
+ * @fn parseInteraction
+ * @brief 解析交互层配置（音视频链路、对话策略全部收敛于此）
+ * @param[in] jNode JSON 节点
+ * @param[out] stCfg 交互配置
+ * @return 无
+ */
+void parseInteraction(const Json& jNode, InteractionConfig& stCfg) {
+    Json jEmpty = Json::object();
+
+    readValue(jNode, "enabled", stCfg.m_bEnabled);
+    readValue(jNode, "half_duplex", stCfg.m_bHalfDuplex);
+    if (jNode.contains("llm")) {
+        parseLlm(jNode["llm"], stCfg.m_stLlm);
+    }
+    if (jNode.contains("audio")) {
+        readValue(jNode["audio"], "enabled", stCfg.m_stAudio.m_bEnabled);
+        readValue(jNode["audio"], "device_index", stCfg.m_stAudio.m_s32DeviceIndex);
+        readValue(jNode["audio"], "sample_rate", stCfg.m_stAudio.m_s32SampleRate);
+        readValue(jNode["audio"], "channels", stCfg.m_stAudio.m_s32Channels);
+        readValue(jNode["audio"], "ring_frames", stCfg.m_stAudio.m_s32RingFrames);
+    }
+    if (jNode.contains("vad")) {
+        readValue(jNode["vad"], "model", stCfg.m_stVad.m_sModel);
+        readValue(jNode["vad"], "threshold", stCfg.m_stVad.m_f32Threshold);
+        readValue(jNode["vad"], "min_silence_ms", stCfg.m_stVad.m_s32MinSilenceMs);
+        readValue(jNode["vad"], "min_speech_ms", stCfg.m_stVad.m_s32MinSpeechMs);
+        readValue(jNode["vad"], "max_segment_ms", stCfg.m_stVad.m_s32MaxSegmentMs);
+        readValue(jNode["vad"], "preroll_ms", stCfg.m_stVad.m_s32PrerollMs);
+    }
+    if (jNode.contains("asr")) {
+        readValue(jNode["asr"], "enabled", stCfg.m_stAsr.m_bEnabled);
+        readValue(jNode["asr"], "model_dir", stCfg.m_stAsr.m_sModelDir);
+        readValue(jNode["asr"], "model_file", stCfg.m_stAsr.m_sModelFile);
+        readValue(jNode["asr"], "tokens", stCfg.m_stAsr.m_sTokens);
+        readValue(jNode["asr"], "language", stCfg.m_stAsr.m_sLanguage);
+        readValue(jNode["asr"], "use_itn", stCfg.m_stAsr.m_bUseItn);
+        readValue(jNode["asr"], "threads", stCfg.m_stAsr.m_s32Threads);
+        readValue(jNode["asr"], "provider", stCfg.m_stAsr.m_sProvider);
+    }
+    if (jNode.contains("face")) {
+        readValue(jNode["face"], "face_model", stCfg.m_stFace.m_sFaceModel);
+        readValue(jNode["face"], "input_size", stCfg.m_stFace.m_s32InputSize);
+        readValue(jNode["face"], "face_conf", stCfg.m_stFace.m_f32FaceConf);
+        readValue(jNode["face"], "nms_threshold", stCfg.m_stFace.m_f32NmsThreshold);
+        readValue(jNode["face"], "top_k", stCfg.m_stFace.m_s32TopK);
+        readValue(jNode["face"], "emotion_model", stCfg.m_stFace.m_sEmotionModel);
+        readValue(jNode["face"], "every_n_frames", stCfg.m_stFace.m_s32EveryNFrames);
+    }
+    if (jNode.contains("tts")) {
+        readValue(jNode["tts"], "engine", stCfg.m_stTts.m_sEngine);
+        readValue(jNode["tts"], "voice", stCfg.m_stTts.m_sVoice);
+        readValue(jNode["tts"], "rate", stCfg.m_stTts.m_s32Rate);
+        readValue(jNode["tts"], "volume", stCfg.m_stTts.m_s32Volume);
+    }
+    if (jNode.contains("dialog")) {
+        readValue(jNode["dialog"], "persona", stCfg.m_stDialog.m_sPersona);
+        readValue(jNode["dialog"], "state_budget_tokens", stCfg.m_stDialog.m_s32StateBudgetTokens);
+        readValue(jNode["dialog"], "max_plan_steps", stCfg.m_stDialog.m_s32MaxPlanSteps);
+        readValue(jNode["dialog"], "min_confidence", stCfg.m_stDialog.m_f32MinConfidence);
+        readValue(jNode["dialog"], "reply_max_chars", stCfg.m_stDialog.m_s32ReplyMaxChars);
+    }
+    return;
+}
+
+/**
+ * @fn interactionToJson
+ * @brief 序列化交互层配置（密钥只输出长度，避免落日志）
+ * @param[in] stCfg 交互配置
+ * @return JSON 节点
+ */
+Json interactionToJson(const InteractionConfig& stCfg) {
+    Json jRet;
+
+    jRet["enabled"] = stCfg.m_bEnabled;
+    jRet["half_duplex"] = stCfg.m_bHalfDuplex;
+    jRet["llm"] = {{"base_url", stCfg.m_stLlm.m_sBaseUrl},
+                   {"model", stCfg.m_stLlm.m_sModel},
+                   {"api_key_len", stCfg.m_stLlm.m_sApiKey.size()},
+                   {"api_key_env", stCfg.m_stLlm.m_sApiKeyEnv},
+                   {"proxy", stCfg.m_stLlm.m_sProxy},
+                   {"connect_timeout_ms", stCfg.m_stLlm.m_s32ConnectTimeoutMs},
+                   {"total_timeout_ms", stCfg.m_stLlm.m_s32TotalTimeoutMs},
+                   {"temperature", stCfg.m_stLlm.m_f32Temperature},
+                   {"max_tokens", stCfg.m_stLlm.m_s32MaxTokens},
+                   {"response_format", stCfg.m_stLlm.m_sResponseFormat},
+                   {"history_turns", stCfg.m_stLlm.m_s32HistoryTurns}};
+    jRet["audio"] = {{"enabled", stCfg.m_stAudio.m_bEnabled},
+                     {"device_index", stCfg.m_stAudio.m_s32DeviceIndex},
+                     {"sample_rate", stCfg.m_stAudio.m_s32SampleRate},
+                     {"channels", stCfg.m_stAudio.m_s32Channels}};
+    jRet["vad"] = {{"model", stCfg.m_stVad.m_sModel},
+                   {"threshold", stCfg.m_stVad.m_f32Threshold},
+                   {"min_silence_ms", stCfg.m_stVad.m_s32MinSilenceMs},
+                   {"min_speech_ms", stCfg.m_stVad.m_s32MinSpeechMs}};
+    jRet["asr"] = {{"enabled", stCfg.m_stAsr.m_bEnabled},
+                   {"model_dir", stCfg.m_stAsr.m_sModelDir},
+                   {"model_file", stCfg.m_stAsr.m_sModelFile},
+                   {"language", stCfg.m_stAsr.m_sLanguage},
+                   {"threads", stCfg.m_stAsr.m_s32Threads}};
+    jRet["face"] = {{"face_model", stCfg.m_stFace.m_sFaceModel},
+                    {"input_size", stCfg.m_stFace.m_s32InputSize},
+                    {"emotion_model", stCfg.m_stFace.m_sEmotionModel},
+                    {"every_n_frames", stCfg.m_stFace.m_s32EveryNFrames}};
+    jRet["tts"] = {{"engine", stCfg.m_stTts.m_sEngine},
+                   {"voice", stCfg.m_stTts.m_sVoice},
+                   {"rate", stCfg.m_stTts.m_s32Rate},
+                   {"volume", stCfg.m_stTts.m_s32Volume}};
+    jRet["dialog"] = {{"state_budget_tokens", stCfg.m_stDialog.m_s32StateBudgetTokens},
+                      {"max_plan_steps", stCfg.m_stDialog.m_s32MaxPlanSteps},
+                      {"min_confidence", stCfg.m_stDialog.m_f32MinConfidence}};
+    return jRet;
+}
+
 }  // namespace
 
 /**
@@ -268,6 +404,9 @@ bool loadConfig(const std::string& sPath, AppConfig& stOut, std::string& sErr) {
             readValue(jRoot["logging"], "file_dir", stOut.m_stLogging.m_sFileDir);
             readValue(jRoot["logging"], "buffer_lines", stOut.m_stLogging.m_s32BufferLines);
         }
+        if (jRoot.contains("interaction")) {
+            parseInteraction(jRoot["interaction"], stOut.m_stInteraction);
+        }
         bRet = true;
     } while (0);
 
@@ -288,11 +427,29 @@ bool loadConfig(const std::string& sPath, AppConfig& stOut, std::string& sErr) {
     if (nullptr != pEnv) {
         stOut.m_stLogging.m_sLevel = pEnv;
     }
+    // 密钥优先取配置层显式值，其次取约定的环境变量
+    if (true == stOut.m_stInteraction.m_stLlm.m_sApiKey.empty() &&
+        false == stOut.m_stInteraction.m_stLlm.m_sApiKeyEnv.empty()) {
+        pEnv = std::getenv(stOut.m_stInteraction.m_stLlm.m_sApiKeyEnv.c_str());
+        if (nullptr != pEnv) {
+            stOut.m_stInteraction.m_stLlm.m_sApiKey = pEnv;
+        }
+    }
 
     // 校验
     if (stOut.m_stSource.m_stAudio.m_bEnabled) {
         stOut.m_stSource.m_stAudio.m_bEnabled = false;
-        sErr = "audio is not implemented yet (TODO); forced disabled";
+        sErr = "source.audio is deprecated; use interaction.audio instead";
+    }
+    if (true == stOut.m_stInteraction.m_bEnabled) {
+        if (true == stOut.m_stInteraction.m_stLlm.m_sApiKey.empty()) {
+            stOut.m_stInteraction.m_bEnabled = false;
+            sErr = "interaction disabled: interaction.llm.api_key is empty (set it in config or env " +
+                   stOut.m_stInteraction.m_stLlm.m_sApiKeyEnv + ")";
+        } else if (true == stOut.m_stInteraction.m_stLlm.m_sBaseUrl.empty()) {
+            sErr = "interaction.llm.base_url must not be empty";
+            bRet = false;
+        }
     }
     if (stOut.m_stReport.m_sType == "http" && stOut.m_stReport.m_stHttp.m_sUrl.empty()) {
         sErr = "report.type=http requires report.http.url";
@@ -380,6 +537,7 @@ std::string configToJson(const AppConfig& stCfg) {
                         {"rtp_port", stCfg.m_stPreview.m_s32RtpPort},
                         {"webrtc_enabled", stCfg.m_stPreview.m_bWebRtcEnabled},
                         {"webrtc_port", stCfg.m_stPreview.m_s32WebRtcPort}};
+    jRoot["interaction"] = interactionToJson(stCfg.m_stInteraction);
     return jRoot.dump(2);
 }
 

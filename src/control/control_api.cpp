@@ -6,6 +6,7 @@
  */
 #include "nawa/control/control_api.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <deque>
@@ -22,12 +23,29 @@
 #include "nawa/control/command_queue.h"
 #include "nawa/control/runtime_stats.h"
 #include "nawa/control/runtime_tunables.h"
+#include "nawa/dialog/dialog_engine.h"
 #include "nawa/io/video_devices.h"
+#include "nawa/pipeline/orchestrator.h"
 #include "nawa/preview/mjpeg_sink.h"
 #include "nawa/preview/preview_hub.h"
+#include "nawa/state/iperson_state_store.h"
 
 namespace nawa {
 namespace {
+
+/**
+ * @fn nowMs
+ * @brief 单调时钟毫秒
+ * @return 毫秒
+ */
+int64_t nowMs() {
+    int64_t s64Ret = 0;
+
+    s64Ret = std::chrono::duration_cast<std::chrono::milliseconds>(
+                 std::chrono::steady_clock::now().time_since_epoch())
+                 .count();
+    return s64Ret;
+}
 
 using Json = nlohmann::json;
 
@@ -678,6 +696,114 @@ std::string handleLogFileDelete(const httplib::Request& stReq) {
 }  // namespace
 
 /**
+ * @fn stateValueToJson
+ * @brief 把状态值转成 JSON（只输出有效字段）
+ * @param[in] stValue 状态值
+ * @return JSON 节点
+ */
+nlohmann::json stateValueToJson(const StateValue& stValue) {
+    nlohmann::json jRet;
+
+    jRet["source"] = stValue.m_sSource;
+    jRet["conf"] = stValue.m_f32Conf;
+    jRet["ts_ms"] = stValue.m_s64TsMs;
+    if (EStateType::NAWA_STATE_BOOL == stValue.m_enType) {
+        jRet["value"] = stValue.m_bBool;
+    } else if (EStateType::NAWA_STATE_INT == stValue.m_enType) {
+        jRet["value"] = stValue.m_s64Int;
+    } else if (EStateType::NAWA_STATE_FLOAT == stValue.m_enType) {
+        jRet["value"] = stValue.m_d64Float;
+    } else {
+        jRet["value"] = stValue.m_sText;
+    }
+    return jRet;
+}
+
+/**
+ * @fn handleDialogState
+ * @brief GET /api/dialog/state：对话状态与人物状态只读视图
+ * @param[in] stCtx 控制面上下文
+ * @return JSON 文本
+ */
+std::string handleDialogState(ControlContext& stCtx) {
+    nlohmann::json jRoot;
+    nlohmann::json jFields;
+    PersonSnapshot stSnap;
+    size_t szIdx = 0;
+
+    jRoot["enabled"] = (nullptr != stCtx.m_pDialog);
+    jRoot["busy"] = (nullptr != stCtx.m_pDialog) ? stCtx.m_pDialog->busy() : false;
+    if (nullptr != stCtx.m_pInteractionCfg) {
+        jRoot["llm"] = {{"base_url", stCtx.m_pInteractionCfg->m_stLlm.m_sBaseUrl},
+                        {"model", stCtx.m_pInteractionCfg->m_stLlm.m_sModel},
+                        {"audio_enabled", stCtx.m_pInteractionCfg->m_stAudio.m_bEnabled},
+                        {"tts_engine", stCtx.m_pInteractionCfg->m_stTts.m_sEngine}};
+    }
+    if (nullptr != stCtx.m_pDialogStatus) {
+        std::lock_guard<std::mutex> stLock(stCtx.m_pDialogStatus->m_mu);
+
+        jRoot["last_turn"] = {{"ok", stCtx.m_pDialogStatus->m_bOk},
+                              {"act", stCtx.m_pDialogStatus->m_sAct},
+                              {"reply", stCtx.m_pDialogStatus->m_sReply},
+                              {"error", stCtx.m_pDialogStatus->m_sError},
+                              {"latency_ms", stCtx.m_pDialogStatus->m_s32LatencyMs},
+                              {"ts_ms", stCtx.m_pDialogStatus->m_s64TsMs},
+                              {"turns", stCtx.m_pDialogStatus->m_u64Turns}};
+    }
+    if (nullptr != stCtx.m_pState) {
+        stSnap = stCtx.m_pState->snapshot(nowMs(), 0);
+        for (const auto& stPair : stSnap.m_mapFields) {
+            if (true == stPair.second.m_bValid) {
+                jFields[stPair.first] = stateValueToJson(stPair.second);
+            }
+        }
+        jRoot["state"]["fields"] = jFields;
+        jRoot["state"]["missing"] = stSnap.m_vecMissing;
+    }
+    return jRoot.dump(2);
+}
+
+/**
+ * @fn handleDialogInput
+ * @brief POST /api/dialog/input：把文本当作一次用户输入投递到中枢
+ * @param[in] stCtx 控制面上下文
+ * @param[in] sBody 请求体 {"text":"..."}
+ * @return JSON 文本
+ */
+std::string handleDialogInput(ControlContext& stCtx, const std::string& sBody) {
+    nlohmann::json jIn = nlohmann::json::parse(sBody, nullptr, false);
+    nlohmann::json jOut;
+    OrchestratorMessage stMsg;
+    std::string sText;
+
+    do {
+        if (true == jIn.is_discarded() || false == jIn.is_object()) {
+            jOut["accepted"] = false;
+            jOut["error"] = "invalid json body, expected {\"text\":\"...\"}";
+            break;
+        }
+        sText = jIn.value("text", std::string());
+        if (true == sText.empty()) {
+            jOut["accepted"] = false;
+            jOut["error"] = "text must not be empty";
+            break;
+        }
+        if (nullptr == stCtx.m_pOrch) {
+            jOut["accepted"] = false;
+            jOut["error"] = "interaction disabled";
+            break;
+        }
+        stMsg.m_enKind = EMsgKind::NAWA_MSG_EVENT;
+        stMsg.m_sTopic = "asr.final";
+        stMsg.m_sPayload = nlohmann::json({{"text", sText}, {"conf", 1.0}}).dump();
+        stMsg.m_s64TsMs = nowMs();
+        jOut["accepted"] = stCtx.m_pOrch->post(stMsg);
+    } while (0);
+
+    return jOut.dump(2);
+}
+
+/**
  * @fn registerControlRoutes
  * @brief 注册调试台页面与 /api/* 路由
  * @param[in] stServer HTTP 服务器
@@ -736,6 +862,13 @@ void registerControlRoutes(httplib::Server& stServer, ControlContext& stCtx) {
                     [](const httplib::Request& stReq, httplib::Response& stRes) {
                         stRes.set_content(handleLogFileDelete(stReq), getContentType());
                     });
+    stServer.Get("/api/dialog/state", [&stCtx](const httplib::Request&, httplib::Response& stRes) {
+        stRes.set_content(handleDialogState(stCtx), getContentType());
+    });
+    stServer.Post("/api/dialog/input",
+                  [&stCtx](const httplib::Request& stReq, httplib::Response& stRes) {
+                      stRes.set_content(handleDialogInput(stCtx, stReq.body), getContentType());
+                  });
     NAWA_LOGI("control: debug console routes registered (http://127.0.0.1:<port>/)");
     return;
 }

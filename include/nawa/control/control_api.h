@@ -6,6 +6,8 @@
  */
 #pragma once
 
+#include <cstdint>
+#include <mutex>
 #include <string>
 
 namespace httplib {
@@ -19,7 +21,26 @@ class MjpegSink;
 class PreviewHub;
 class RuntimeStats;
 class RuntimeTunables;
+class IOrchestrator;
+class IPersonStateStore;
+class IDialogEngine;
 struct AppConfig;
+struct InteractionConfig;
+
+/**
+ * @struct DialogStatus
+ * @brief 最近一次对话回合的快照（控制面只读展示）
+ */
+struct DialogStatus {
+    mutable std::mutex m_mu;
+    bool m_bOk = false;
+    std::string m_sAct;
+    std::string m_sReply;
+    std::string m_sError;
+    int32_t m_s32LatencyMs = 0;
+    int64_t m_s64TsMs = 0;
+    uint64_t m_u64Turns = 0;
+};
 
 // 控制面依赖的运行期对象集合（均由 main 持有，保证生命周期长于 HTTP 服务器）
 struct ControlContext {
@@ -29,6 +50,11 @@ struct ControlContext {
     const AppConfig* m_pCfg = nullptr;
     PreviewHub* m_pHub = nullptr;
     MjpegSink* m_pMjpeg = nullptr;
+    IOrchestrator* m_pOrch = nullptr;
+    IPersonStateStore* m_pState = nullptr;
+    IDialogEngine* m_pDialog = nullptr;
+    DialogStatus* m_pDialogStatus = nullptr;
+    const InteractionConfig* m_pInteractionCfg = nullptr;
 };
 
 /**
