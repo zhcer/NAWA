@@ -7,15 +7,8 @@ out/
 __pycache__/
 *.pyc
 
-# 模型一律不入库：用 scripts\fetch_models.ps1 一键下载（自动探测系统代理）
-models/*.onnx
+# 模型随仓库提供（.pt 训练权重不入库，onnx 均入库）
 models/*.pt
-models/*.engine
-models/*.names
-models/sensevoice.tokens.txt
-models/test_wavs/
-# 类别名是纯文本标签，不是模型权重，随仓库提供
-!models/coco80.names
 
 # runtime artifacts
 *.jsonl
