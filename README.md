@@ -138,16 +138,22 @@ ctest --preset default
 | `models/emotion-ferplus-8.onnx` | 8 类情绪 | ONNX Model Zoo，MIT |
 | `models/silero_vad.onnx` | 语音端点检测 | Silero VAD，MIT |
 | `models/sensevoice.tokens.txt` + `models/test_wavs/*.wav` | ASR 词表与自检音频 | sherpa-onnx / SenseVoice-Small，Apache-2.0 |
+| `models/sensevoice.int8.onnx.part1..3` | ASR 权重（228MB，切片入库，脚本拼装） | sherpa-onnx / SenseVoice-Small，Apache-2.0 |
 | `models/coco80.names` | COCO 80 类别名 | — |
 
-**唯一不入库的**是 `models/sensevoice.int8.onnx`（228MB，SenseVoice-Small ASR 权重）：
-Gitee 单文件上限 100MB（实测压缩后 157.7MB 被拒），且 **Git LFS 仅对付费/企业版仓库开放**。
-需要语音识别时跑一次脚本补齐（幂等，自动探测系统代理）：
+**`models/sensevoice.int8.onnx`（228MB，SenseVoice-Small ASR 权重）按 80MB 切片入库**：
+Gitee 单文件上限 100MB（实测 228MB 压缩后 157.7MB 被拒），且 Git LFS 仅对付费/企业版仓库开放，
+因此仓库里存的是 `sensevoice.int8.onnx.part1..3`（压缩后各 53~56MB）。
+
+克隆后**不需要联网**，跑一次脚本即可在本地拼装并校验：
 
 ```powershell
-.\scripts\fetch_models.ps1          # 补齐缺失模型（含上面那个 228MB 权重）
+.\scripts\fetch_models.ps1          # 拼装切片 + 补齐其它缺失项（幂等）
 .\scripts\fetch_models.ps1 -Check   # 只检查，列出缺哪个文件
 ```
+
+拼装后会校验 `size=239233841` 与 `sha256=C71F0CE0…CD51`，不一致直接报错删除产物。
+切片缺失时才回退到从 sherpa-onnx 官方发布包下载。
 
 脚本也会把整个 `models\` 还原成上表布局（`-ModelsDir <dir>` 可还原到别处做验证）。
 常用开关：`-Force` 重下/重导出、`-SkipAsr`、`-SkipSherpa`、`-SkipYolo`。

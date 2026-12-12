@@ -40,6 +40,10 @@ if ([string]::IsNullOrEmpty($ModelsDir)) {
 $sherpaDir = Join-Path $deps "sherpa-onnx"
 $exportVenv = Join-Path $deps "nawa-export-venv"
 
+# SenseVoice int8 权重的原始大小与摘要（切片拼装后必须完全一致）
+$SenseVoiceSize = 239233841
+$SenseVoiceSha256 = "C71F0CE00BEC95B07744E116345E33D8CBBE08CEF896382CF907BF4B51A2CD51"
+
 # 还原目标清单：文件名必须与之一致
 $expectFiles = @(
     "coco80.names",
@@ -79,6 +83,10 @@ if ($Check) {
         $path = Join-Path $models $name
         if (Test-Path $path) {
             "{0,-38} OK      {1,12:N0} bytes" -f $name, (Get-Item $path).Length | Write-Host
+        } elseif (($name -eq "sensevoice.int8.onnx") -and
+                  (Test-Path (Join-Path $models "sensevoice.int8.onnx.part1"))) {
+            "{0,-38} MISSING (切片在本地，去掉 -Check 会自动拼装)" -f $name | Write-Host
+            $missing += 1
         } else {
             "{0,-38} MISSING" -f $name | Write-Host
             $missing += 1
@@ -259,12 +267,38 @@ if ($SkipSherpa -or $SkipAsr) {
     Copy-Item (Join-Path $sherpaDir "include\sherpa-onnx\c-api\c-api.h") $hdrDbgDir -Force
 }
 
-# --- 5. SenseVoice-Small：只留 int8 权重、词表与样例音频；fp32（约 894MB）解压后丢弃 ---
+# --- 5. SenseVoice-Small：优先用仓库内的切片本地拼装，缺失时才联网下载 ---
+#   228MB 超过 Gitee 单文件上限，仓库里存的是 sensevoice.int8.onnx.part1..3
 $asrModel = Join-Path $models "sensevoice.int8.onnx"
+$asrParts = @()
+foreach ($idx in 1..3) {
+    $cand = Join-Path $models ("sensevoice.int8.onnx.part" + $idx)
+    if (Test-Path $cand) { $asrParts += $cand }
+}
 if ($SkipAsr) {
     Write-Host "[skip ] sensevoice (-SkipAsr)"
 } elseif ((Test-Path $asrModel) -and (-not $Force)) {
     Write-Host ("[skip ] sensevoice.int8.onnx ({0:N0} bytes)" -f (Get-Item $asrModel).Length)
+} elseif ($asrParts.Count -eq 3) {
+    # 本地拼装：克隆后无需联网即可得到完整权重
+    Write-Host "[join ] sensevoice.int8.onnx <- part1..3"
+    $outStream = [System.IO.File]::Create($asrModel)
+    try {
+        foreach ($part in $asrParts) {
+            $inStream = [System.IO.File]::OpenRead($part)
+            try { $inStream.CopyTo($outStream) } finally { $inStream.Dispose() }
+            Write-Host ("[join ]   + " + (Split-Path -Leaf $part))
+        }
+    } finally {
+        $outStream.Dispose()
+    }
+    $hash = (Get-FileHash $asrModel -Algorithm SHA256).Hash
+    $len = (Get-Item $asrModel).Length
+    if ($len -ne $SenseVoiceSize -or $hash -ne $SenseVoiceSha256) {
+        Remove-Item $asrModel -Force
+        throw ("sensevoice assembly failed: size=" + $len + " sha256=" + $hash)
+    }
+    Write-Host ("[ok  ] sensevoice.int8.onnx ({0:N0} bytes, sha256 校验通过)" -f $len)
 } else {
     $asrName = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
     $asrPkg = Join-Path $deps ($asrName + ".tar.bz2")

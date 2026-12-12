@@ -1939,7 +1939,7 @@ M0 把交互相关参数全部收敛进 `configs/*.json` 的 `interaction` 段�
 
 | 资产 | 路径 | 说明 |
 |---|---|---|
-| 全部模型 | `models/`（扁平存放，含 `sensevoice.int8.onnx` / `sensevoice.tokens.txt` / `test_wavs/`） | 由 `scripts/fetch_models.ps1` 幂等下载（自动探测 IE 代理） |
+| 全部模型 | `models/`（扁平存放：小模型直接入库；SenseVoice 以 `sensevoice.int8.onnx.part1..3` 切片入库） | 克隆后跑 `scripts/fetch_models.ps1` 拼装并校验 SHA256；切片缺失时才回退联网下载 |
 | 小模型入 git | `models/face_detection_yunet_2023mar.onnx`、`models/silero_vad.onnx` | 均 < 2MB，`.gitignore` 白名单 |
 | sherpa-onnx 静态库 | `C:\deps\sherpa-onnx`（Release）与 `C:\deps\sherpa-onnx-debug`（Debug） | 静态链入 onnxruntime，避免与本工程 `onnxruntime.dll` 重名；Debug/Release 的 CRT 不通用，两套都要有 |
 | c-api 头 | `C:\deps\sherpa-onnx\include\sherpa-onnx\c-api\c-api.h` | 从对应 tag 源码取，静态库包内不含头文件 |
@@ -2310,7 +2310,7 @@ Silero VAD（分段） → sherpa-onnx + SenseVoice-Small（final）
 | 情绪（起步） | `models/emotion/emotion_ferplus.onnx` | ~1.3 MB | ✅ 建议入 | ONNX Model Zoo |
 | 情绪（升级） | `models/emotion/hsemotion_b0.onnx` | ~16 MB | ❌ fetch | HSEmotion |
 | VAD | `models/vad/silero_vad.onnx` | ~1~2 MB | ✅ 建议入 | Silero |
-| ASR | `models/sensevoice.int8.onnx` + `sensevoice.tokens.txt` | ~228 MB | ❌ fetch | sherpa-onnx 模型库 |
+| ASR | `models/sensevoice.int8.onnx.part1..3` + `sensevoice.tokens.txt` | ~228 MB | ✅ 切片入库（脚本本地拼装并校验 SHA256） | sherpa-onnx 模型库 |
 | 流式 ASR（可选） | 另行下载 zipformer 模型 | ~70~220 MB | ❌ fetch | sherpa-onnx 模型库 |
 | 目标检测 | `models/yolo26n.onnx`（已有） | 9.4 MB | ✅ 已入 | Ultralytics 导出（见 11.6） |
 
