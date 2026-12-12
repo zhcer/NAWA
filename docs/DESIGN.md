@@ -494,7 +494,7 @@ g_bStop（Ctrl+C / --seconds N / --frames N）
 | `interaction.tts.voice / rate` | 🟢 热改 | 下一句生效 |
 | `interaction.audio.vad.*`（阈值与时长） | 🟢 热改 | 下一帧生效 |
 | `interaction.tools.allow / enabled` | 🟡 重载 | 重建工具注册表，不停流水线 |
-| `interaction.audio.device_index / sample_rate`、`asr.model_dir`、`llm.base_url / model`、`tts.backend` | 🔴 需重启 | 返回 `requires_restart` |
+| `interaction.audio.device_index / sample_rate`、`asr.model`、`llm.base_url / model`、`tts.backend` | 🔴 需重启 | 返回 `requires_restart` |
 | 流水线拓扑、`models`、`device`、`backend`、`scheduler`、`preprocess`、`report`、`preview.http_port`、`preview.rtp_*`、`preview.webrtc_*` | 🔴 需重启 | 返回 `requires_restart`，页面黄条提示 |
 
 配置改动**只作用于内存**，不写回 `configs/*.json`。
@@ -1814,7 +1814,8 @@ messages 由四段拼成，**顺序固定**（静态在前，利于 prompt 缓�
   },
   "asr": {
     "backend": "sherpa_onnx",
-    "model_dir": "models/sensevoice",
+    "model": "models/sensevoice.int8.onnx",
+    "tokens": "models/sensevoice.tokens.txt",
     "language": "zh",
     "partial_enabled": true,
     "partial_interval_ms": 200,          // partial 回调节流
@@ -1896,8 +1897,8 @@ M0 把交互相关参数全部收敛进 `configs/*.json` 的 `interaction` 段�
               "min_silence_ms": 500, "min_speech_ms": 250,
               "max_segment_ms": 15000, "preroll_ms": 300 },
   "asr":    { "enabled": true,
-              "model_dir": "models/asr/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
-              "model_file": "model.int8.onnx", "tokens": "tokens.txt",
+              "model": "models/sensevoice.int8.onnx",
+              "tokens": "models/sensevoice.tokens.txt",
               "language": "auto", "use_itn": true, "threads": 2, "provider": "cpu" },
   "face":   { "face_model": "models/face_detection_yunet_2023mar.onnx", "face_conf": 0.6,
               "nms_threshold": 0.3, "top_k": 50,
@@ -1938,7 +1939,7 @@ M0 把交互相关参数全部收敛进 `configs/*.json` 的 `interaction` 段�
 
 | 资产 | 路径 | 说明 |
 |---|---|---|
-| 全部模型 | `models/` 与 `models/asr/` | 由 `scripts/fetch_models.ps1` 幂等下载（自动探测 IE 代理） |
+| 全部模型 | `models/`（扁平存放，含 `sensevoice.int8.onnx` / `sensevoice.tokens.txt` / `test_wavs/`） | 由 `scripts/fetch_models.ps1` 幂等下载（自动探测 IE 代理） |
 | 小模型入 git | `models/face_detection_yunet_2023mar.onnx`、`models/silero_vad.onnx` | 均 < 2MB，`.gitignore` 白名单 |
 | sherpa-onnx 静态库 | `C:\deps\sherpa-onnx`（Release）与 `C:\deps\sherpa-onnx-debug`（Debug） | 静态链入 onnxruntime，避免与本工程 `onnxruntime.dll` 重名；Debug/Release 的 CRT 不通用，两套都要有 |
 | c-api 头 | `C:\deps\sherpa-onnx\include\sherpa-onnx\c-api\c-api.h` | 从对应 tag 源码取，静态库包内不含头文件 |
@@ -1955,7 +1956,7 @@ M0 把交互相关参数全部收敛进 `configs/*.json` 的 `interaction` 段�
 | `tts.voice / rate` | 🟢 下一句生效 |
 | `audio.vad.start/end_threshold / trailing_silence_ms` | 🟢 下一帧生效 |
 | `audio.device_index / sample_rate` | 🔴 需重启 |
-| `asr.model_dir / backend`、`llm.base_url / model`、`tts.backend` | 🔴 需重启 |
+| `asr.model / backend`、`llm.base_url / model`、`tts.backend` | 🔴 需重启 |
 | `tools.allow / enabled` | 🟡 重载注册表（不停流水线） |
 
 ---
@@ -2254,7 +2255,7 @@ Silero VAD（分段） → sherpa-onnx + SenseVoice-Small（final）
 | 库 | **sherpa-onnx**（C++ API，基于 ONNX Runtime） |
 | 库许可 | **Apache-2.0** |
 | 模型 | **SenseVoice-Small**（int8 ONNX） |
-| 模型目录 | `models/asr/sensevoice/`（`model.int8.onnx` + `tokens.txt`） |
+| 模型文件 | `models/sensevoice.int8.onnx` + `models/sensevoice.tokens.txt` |
 | 体积 | 约 230 MB（int8） |
 | 模式 | **非流式**（整段识别），与 10.11.6 的"断句后 finish"完全对应 |
 | 语言 | 中 / 英 / 粤 / 日 / 韩（自动） |
@@ -2309,8 +2310,8 @@ Silero VAD（分段） → sherpa-onnx + SenseVoice-Small（final）
 | 情绪（起步） | `models/emotion/emotion_ferplus.onnx` | ~1.3 MB | ✅ 建议入 | ONNX Model Zoo |
 | 情绪（升级） | `models/emotion/hsemotion_b0.onnx` | ~16 MB | ❌ fetch | HSEmotion |
 | VAD | `models/vad/silero_vad.onnx` | ~1~2 MB | ✅ 建议入 | Silero |
-| ASR | `models/asr/sensevoice/{model.int8.onnx, tokens.txt}` | ~230 MB | ❌ fetch | sherpa-onnx 模型库 |
-| 流式 ASR（可选） | `models/asr/zipformer_zh/` | ~70~220 MB | ❌ fetch | sherpa-onnx 模型库 |
+| ASR | `models/sensevoice.int8.onnx` + `sensevoice.tokens.txt` | ~228 MB | ❌ fetch | sherpa-onnx 模型库 |
+| 流式 ASR（可选） | 另行下载 zipformer 模型 | ~70~220 MB | ❌ fetch | sherpa-onnx 模型库 |
 | 目标检测 | `models/yolo26n.onnx`（已有） | 9.4 MB | ✅ 已入 | Ultralytics 导出（见 11.6） |
 
 **策略**

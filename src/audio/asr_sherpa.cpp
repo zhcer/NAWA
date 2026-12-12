@@ -95,9 +95,8 @@ public:
 
         do {
             m_sVadModel = stVad.m_sModel;
-            m_sModelDir = stAsr.m_sModelDir;
-            m_sModelPath = stAsr.m_sModelDir + "/" + stAsr.m_sModelFile;
-            m_sTokensPath = stAsr.m_sModelDir + "/" + stAsr.m_sTokens;
+            m_sModelPath = stAsr.m_sModel;
+            m_sTokensPath = stAsr.m_sTokens;
             m_sLang = stAsr.m_sLanguage;
             m_s32SampleRate = 16000;
 
@@ -271,7 +270,6 @@ private:
     const SherpaOnnxOfflineRecognizer* m_pAsr = nullptr;
     UtteranceHandler m_fnHandler;
     std::string m_sVadModel;
-    std::string m_sModelDir;
     std::string m_sModelPath;
     std::string m_sTokensPath;
     std::string m_sLang;

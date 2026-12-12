@@ -221,8 +221,7 @@ void parseInteraction(const Json& jNode, InteractionConfig& stCfg) {
     }
     if (jNode.contains("asr")) {
         readValue(jNode["asr"], "enabled", stCfg.m_stAsr.m_bEnabled);
-        readValue(jNode["asr"], "model_dir", stCfg.m_stAsr.m_sModelDir);
-        readValue(jNode["asr"], "model_file", stCfg.m_stAsr.m_sModelFile);
+        readValue(jNode["asr"], "model", stCfg.m_stAsr.m_sModel);
         readValue(jNode["asr"], "tokens", stCfg.m_stAsr.m_sTokens);
         readValue(jNode["asr"], "language", stCfg.m_stAsr.m_sLanguage);
         readValue(jNode["asr"], "use_itn", stCfg.m_stAsr.m_bUseItn);
@@ -285,8 +284,8 @@ Json interactionToJson(const InteractionConfig& stCfg) {
                    {"min_silence_ms", stCfg.m_stVad.m_s32MinSilenceMs},
                    {"min_speech_ms", stCfg.m_stVad.m_s32MinSpeechMs}};
     jRet["asr"] = {{"enabled", stCfg.m_stAsr.m_bEnabled},
-                   {"model_dir", stCfg.m_stAsr.m_sModelDir},
-                   {"model_file", stCfg.m_stAsr.m_sModelFile},
+                   {"model", stCfg.m_stAsr.m_sModel},
+                   {"tokens", stCfg.m_stAsr.m_sTokens},
                    {"language", stCfg.m_stAsr.m_sLanguage},
                    {"threads", stCfg.m_stAsr.m_s32Threads}};
     jRet["face"] = {{"face_model", stCfg.m_stFace.m_sFaceModel},

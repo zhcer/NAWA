@@ -116,7 +116,8 @@ int32_t resolveInteractionPaths(nawa::AppConfig& stCfg,
     vecPaths.push_back(&stInt.m_stFace.m_sFaceModel);
     vecPaths.push_back(&stInt.m_stFace.m_sEmotionModel);
     vecPaths.push_back(&stInt.m_stVad.m_sModel);
-    vecPaths.push_back(&stInt.m_stAsr.m_sModelDir);
+    vecPaths.push_back(&stInt.m_stAsr.m_sModel);
+    vecPaths.push_back(&stInt.m_stAsr.m_sTokens);
     for (std::string* pPath : vecPaths) {
         std::string sResolved;
 
@@ -602,7 +603,7 @@ int main(int argc, char** argv) {
         }
         // 离线音频诊断：用 wav 文件验证 VAD + 识别链路
         if (false == stArgs.m_sAsrWav.empty()) {
-            s32Ret = runAsrOnce(stCfg, stArgs.m_sAsrWav);
+            s32Ret = runAsrOnce(stCfg, resolveExisting(stArgs.m_sAsrWav, vecRoots));
             break;
         }
 

@@ -156,9 +156,8 @@ struct VadConfig {
 
 struct AsrConfig {
     bool m_bEnabled = true;
-    std::string m_sModelDir = "models/asr/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17";
-    std::string m_sModelFile = "model.int8.onnx";
-    std::string m_sTokens = "tokens.txt";
+    std::string m_sModel = "models/sensevoice.int8.onnx";
+    std::string m_sTokens = "models/sensevoice.tokens.txt";
     std::string m_sLanguage = "auto";
     bool m_bUseItn = true;
     int32_t m_s32Threads = 2;

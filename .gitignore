@@ -12,7 +12,8 @@ models/*.onnx
 models/*.pt
 models/*.engine
 models/*.names
-models/asr/
+models/sensevoice.tokens.txt
+models/test_wavs/
 # 类别名是纯文本标签，不是模型权重，随仓库提供
 !models/coco80.names
 

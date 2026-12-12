@@ -185,20 +185,33 @@ if (-not $SkipAsr) {
     if (-not (Test-Path $hdrDir)) { New-Item -ItemType Directory -Path $hdrDir -Force | Out-Null }
     Copy-Item (Join-Path $sherpaDir "include\sherpa-onnx\c-api\c-api.h") $hdrDir -Force
 
-    # --- 5. SenseVoice-Small 中英日韩粤（自带情绪与音频事件，约 230MB int8） ---
+    # --- 5. SenseVoice-Small 中英日韩粤（自带情绪与音频事件） ---
+    #   只保留实际使用的 int8 权重与词表，fp32 版（约 894MB）解压后立即丢弃
     $asrName = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
     $asrPkg = Join-Path $deps ($asrName + ".tar.bz2")
-    $asrDir = Join-Path $models "asr"
-    Invoke-Download `
-        -Url ("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/" + $asrName + ".tar.bz2") `
-        -OutFile $asrPkg -MinBytes 10000000
-    if (Test-Path (Join-Path $asrDir $asrName)) {
-        Write-Host "[skip ] sensevoice already extracted"
+    $asrTmp = Join-Path $deps "sensevoice_tmp"
+    $asrModel = Join-Path $models "sensevoice.int8.onnx"
+    if ((Test-Path $asrModel) -and (-not $Force)) {
+        Write-Host ("[skip ] sensevoice.int8.onnx ({0:N0} bytes)" -f (Get-Item $asrModel).Length)
     } else {
-        if (-not (Test-Path $asrDir)) { New-Item -ItemType Directory -Path $asrDir | Out-Null }
-        Write-Host "[unzip] sensevoice"
-        & tar.exe -xjf $asrPkg -C $asrDir
+        Invoke-Download `
+            -Url ("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/" + $asrName + ".tar.bz2") `
+            -OutFile $asrPkg -MinBytes 10000000
+        if (Test-Path $asrTmp) { Remove-Item $asrTmp -Recurse -Force }
+        New-Item -ItemType Directory -Path $asrTmp | Out-Null
+        Write-Host "[unzip] sensevoice (int8 only)"
+        & tar.exe -xjf $asrPkg -C $asrTmp
         if ($LASTEXITCODE -ne 0) { throw "tar extract failed: $asrPkg" }
+        $pkgDir = Join-Path $asrTmp $asrName
+        Move-Item (Join-Path $pkgDir "model.int8.onnx") $asrModel -Force
+        Move-Item (Join-Path $pkgDir "tokens.txt") (Join-Path $models "sensevoice.tokens.txt") -Force
+        if (-not (Test-Path (Join-Path $models "test_wavs"))) {
+            New-Item -ItemType Directory -Path (Join-Path $models "test_wavs") | Out-Null
+        }
+        if (Test-Path (Join-Path $pkgDir "test_wavs")) {
+            Move-Item (Join-Path $pkgDir "test_wavs\*.wav") (Join-Path $models "test_wavs") -Force
+        }
+        Remove-Item $asrTmp -Recurse -Force
     }
 }
 

@@ -143,7 +143,7 @@ ctest --preset default
 | `models/face_detection_yunet_2023mar.onnx` | 人脸检测 | — | OpenCV Zoo，Apache-2.0 |
 | `models/emotion-ferplus-8.onnx` | 8 类情绪 | — | ONNX Model Zoo，MIT |
 | `models/silero_vad.onnx` | 语音端点检测 | — | Silero VAD，MIT |
-| `models/asr/sherpa-onnx-sense-voice-.../` | 中英日韩粤 ASR | — | sherpa-onnx + SenseVoice-Small，Apache-2.0 |
+| `models/sensevoice.int8.onnx` + `sensevoice.tokens.txt` | 中英日韩粤 ASR | — | sherpa-onnx + SenseVoice-Small，Apache-2.0 |
 
 导出 YOLO 需要 `ultralytics` + `onnx`；脚本检测不到时会只下载 `.pt` 并打印手动导出命令：
 
