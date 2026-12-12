@@ -7,7 +7,9 @@ out/
 __pycache__/
 *.pyc
 
-# 模型：小模型随仓库提供；超大模型不入库（Gitee 单文件 100MB 上限，LFS 仅付费版可用）
+# 模型：小模型与切片随仓库提供；拼装产物不入库
+# sensevoice.int8.onnx 228MB 超过 Gitee 单文件 100MB 上限，按 80MB 切成 *.part1..3 入库
+# 克隆后运行 scripts\fetch_models.ps1 会本地拼装（无需联网）
 models/*.pt
 models/sensevoice.int8.onnx
 
