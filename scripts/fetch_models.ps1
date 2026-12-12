@@ -26,6 +26,7 @@ param(
     [switch]$SkipSherpa,
     [switch]$SkipYolo,
     [switch]$Check,
+    [switch]$KeepParts,
     [string]$ModelsDir = ""
 )
 
@@ -299,6 +300,22 @@ if ($SkipAsr) {
         throw ("sensevoice assembly failed: size=" + $len + " sha256=" + $hash)
     }
     Write-Host ("[ok  ] sensevoice.int8.onnx ({0:N0} bytes, sha256 校验通过)" -f $len)
+
+    # 拼装成功即删除切片，避免 228MB 重复占用（-KeepParts 可保留）
+    if (-not $KeepParts) {
+        $relParts = @()
+        foreach ($part in $asrParts) {
+            Remove-Item $part -Force
+            $relParts += ("models/" + (Split-Path -Leaf $part))
+        }
+        Write-Host "[clean] 已删除切片 part1..3（-KeepParts 可保留）"
+        # 切片是入库文件，删除后让 git status 保持干净；恢复方法写进提示
+        if ($models -eq (Join-Path $root "models")) {
+            & git -C $root update-index --skip-worktree @relParts 2>$null
+            Write-Host "[clean] 已对这些路径设置 skip-worktree，git status 不会显示删除"
+            Write-Host ("[clean] 需要恢复切片：git update-index --no-skip-worktree " + ($relParts -join " ") + " ; git checkout -- models/")
+        }
+    }
 } else {
     $asrName = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
     $asrPkg = Join-Path $deps ($asrName + ".tar.bz2")

@@ -153,10 +153,21 @@ Gitee 单文件上限 100MB（实测 228MB 压缩后 157.7MB 被拒），且 Git
 ```
 
 拼装后会校验 `size=239233841` 与 `sha256=C71F0CE0…CD51`，不一致直接报错删除产物。
+**拼装成功后默认自动删除切片**（避免 228MB 重复占用），并对这些入库路径设置 `skip-worktree`，
+所以 `git status` 不会显示"删除"；想保留切片用 `-KeepParts`。恢复切片：
+
+```powershell
+git update-index --no-skip-worktree models/sensevoice.int8.onnx.part1 models/sensevoice.int8.onnx.part2 models/sensevoice.int8.onnx.part3
+git checkout -- models/
+```
+
 切片缺失时才回退到从 sherpa-onnx 官方发布包下载。
 
+**脚本永远先看本地**：每一项都先判断目标文件是否存在（大小达标），存在就 `[skip]`，
+只有缺失才联网；SenseVoice 优先用本地切片拼装（完全不联网），切片也没有才下载。
+
 脚本也会把整个 `models\` 还原成上表布局（`-ModelsDir <dir>` 可还原到别处做验证）。
-常用开关：`-Force` 重下/重导出、`-SkipAsr`、`-SkipSherpa`、`-SkipYolo`。
+常用开关：`-Force` 重下/重导出、`-SkipAsr`、`-SkipSherpa`、`-SkipYolo`、`-KeepParts`。
 
 导出 YOLO 需要 `ultralytics` + `onnx`（依赖 torch，约 2~3GB）；脚本会在**仓库外**自动建 `C:\deps\nawa-export-venv` 安装，不污染工作区，`.pt` 权重也只落在 `C:\deps`。
 `sherpa-onnx` 的静态库同样由该脚本下载到 `C:\deps\sherpa-onnx`（Release）与 `C:\deps\sherpa-onnx-debug`（Debug）。
