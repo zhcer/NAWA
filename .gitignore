@@ -7,8 +7,9 @@ out/
 __pycache__/
 *.pyc
 
-# 模型随仓库提供（.pt 训练权重不入库，onnx 均入库）
+# 模型：小模型随仓库提供；超大模型不入库（Gitee 单文件 100MB 上限，LFS 仅付费版可用）
 models/*.pt
+models/sensevoice.int8.onnx
 
 # runtime artifacts
 *.jsonl

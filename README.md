@@ -31,7 +31,7 @@ Windows + NVIDIA GPU 上的**实时 YOLO 推理框架**，使用 C++17 编写，
 | 数据流 | 载体 | 说明 |
 |---|---|---|
 | 图像流 | `FrameHandle`（帧池槽位 + 引用计数） | 零拷贝：只传句柄，最后一个持有者释放时槽位自动归还帧池 |
-| 音频流 | `AudioChunk` / `IAudioSource` | **TODO：暂未实现**，仅预留结构与接口，`NAWA_WITH_AUDIO` 编译期关闭，运行期零开销 |
+| 音频流 | `IAudioCapture` / `ISpeechRecognizer` / `IAudioTrack` | WASAPI 采集 + Silero VAD 断句 + SenseVoice 识别，`NAWA_WITH_AUDIO` 默认开启 |
 | 结果流 | `PipelineContext` | 每帧创建，各阶段逐步富化；每个阶段只写自己的槽位，并行分支不争用同一字段 |
 
 ### 目录结构
@@ -118,7 +118,7 @@ ctest --preset default
 | 开关 | 默认 | 说明 |
 |---|---|---|
 | `-DNAWA_WITH_ORT=OFF` | ON | 关闭推理后端，只留采集 + 上报骨架 |
-| `-DNAWA_WITH_AUDIO=ON` | OFF | 打开音频流编译开关（TODO，暂无实现） |
+| `-DNAWA_WITH_AUDIO=OFF` | ON | 关闭音频链路（WASAPI + VAD + ASR），不需要语音输入时更轻 |
 | `-DNAWA_ORT_ROOT=<path>` | `C:/deps/onnxruntime` | ONNX Runtime 根目录 |
 
 ---
@@ -127,30 +127,33 @@ ctest --preset default
 
 框架期望 **anchor-free** 的 YOLO 导出（`1x(4+nc)xN` 或 end-to-end NMS-free 的 `1xNx6`，解码器按输出形状自动识别）。
 
-### 模型不入库：一条命令还原
+### 模型：小模型随仓库、超大模型走脚本
 
-仓库**不包含任何模型权重**（体积与许可原因），首次使用跑一次脚本即可把 `models\` 还原成默认布局（幂等，自动探测系统代理）：
+仓库里**直接包含以下模型**（合计约 46MB，克隆即可跑视觉与 TTS 链路）：
+
+| 文件 | 类别 | 来源 / 许可 |
+|---|---|---|
+| `models/yolo26n.onnx` | COCO 80 目标检测 | Ultralytics **YOLO26**（**AGPL-3.0**），本地导出 |
+| `models/face_detection_yunet_2023mar.onnx` | 人脸检测 | OpenCV Zoo，Apache-2.0 |
+| `models/emotion-ferplus-8.onnx` | 8 类情绪 | ONNX Model Zoo，MIT |
+| `models/silero_vad.onnx` | 语音端点检测 | Silero VAD，MIT |
+| `models/sensevoice.tokens.txt` + `models/test_wavs/*.wav` | ASR 词表与自检音频 | sherpa-onnx / SenseVoice-Small，Apache-2.0 |
+| `models/coco80.names` | COCO 80 类别名 | — |
+
+**唯一不入库的**是 `models/sensevoice.int8.onnx`（228MB，SenseVoice-Small ASR 权重）：
+Gitee 单文件上限 100MB（实测压缩后 157.7MB 被拒），且 **Git LFS 仅对付费/企业版仓库开放**。
+需要语音识别时跑一次脚本补齐（幂等，自动探测系统代理）：
 
 ```powershell
-.\scripts\fetch_models.ps1          # 还原全部
+.\scripts\fetch_models.ps1          # 补齐缺失模型（含上面那个 228MB 权重）
 .\scripts\fetch_models.ps1 -Check   # 只检查，列出缺哪个文件
 ```
 
-| 文件 | 类别 | 来源 / 许可 | 脚本如何得到 |
-|---|---|---|---|
-| `models/yolo26n.onnx` | COCO 80 | Ultralytics **YOLO26**（**AGPL-3.0**） | 拉官方 `.pt` 后本地导出 |
-| `models/face_detection_yunet_2023mar.onnx` | 人脸检测 | OpenCV Zoo，Apache-2.0 | 直接下载 |
-| `models/emotion-ferplus-8.onnx` | 8 类情绪 | ONNX Model Zoo，MIT | 直接下载 |
-| `models/silero_vad.onnx` | 语音端点检测 | Silero VAD，MIT | 直接下载 |
-| `models/sensevoice.int8.onnx` + `sensevoice.tokens.txt` | 中英日韩粤 ASR | sherpa-onnx + SenseVoice-Small，Apache-2.0 | 解压后只留 int8 与词表 |
-| `models/test_wavs/*.wav` | ASR 自检素材 | 同模型包 | 解压后一并保留 |
-| `models/coco80.names` | COCO 80 类别名 | — | **随 git 提供**，脚本不下载 |
+脚本也会把整个 `models\` 还原成上表布局（`-ModelsDir <dir>` 可还原到别处做验证）。
+常用开关：`-Force` 重下/重导出、`-SkipAsr`、`-SkipSherpa`、`-SkipYolo`。
 
-导出 YOLO 需要 `ultralytics` + `onnx`（依赖 torch，约 2~3GB）。脚本会在**仓库外**自动建 `C:\deps\nawa-export-venv` 并安装，不污染工作区；`.pt` 权重也只落在 `C:\deps`，不进 `models\`。
-
-常用开关：`-Force` 重下/重导出、`-SkipAsr`、`-SkipSherpa`、`-SkipYolo`、`-ModelsDir <dir>`（还原到别处，便于验证）。
-
-`sherpa-onnx` 的静态库放在 `C:\deps\sherpa-onnx`（Release）与 `C:\deps\sherpa-onnx-debug`（Debug），同样由该脚本下载。
+导出 YOLO 需要 `ultralytics` + `onnx`（依赖 torch，约 2~3GB）；脚本会在**仓库外**自动建 `C:\deps\nawa-export-venv` 安装，不污染工作区，`.pt` 权重也只落在 `C:\deps`。
+`sherpa-onnx` 的静态库同样由该脚本下载到 `C:\deps\sherpa-onnx`（Release）与 `C:\deps\sherpa-onnx-debug`（Debug）。
 
 
 
@@ -445,5 +448,5 @@ python scripts\verify_parity.py --dir C:\deps\parity
 * **多模型协作**：在配置里加 `inputs: ["det"]` 的阶段即可形成 fan-out；分支在多个 worker 上并行，
   在 `fuse` 阶段汇合。
 * **新增上报通道**：实现 `IHttpClient`（换传输）或 `IReporter`（换语义）。
-* **启用音频**：实现 `IAudioSource`（`src/io/`），打开 `NAWA_WITH_AUDIO`；
+* **关闭音频**：`-DNAWA_WITH_AUDIO=OFF`，不链 sherpa-onnx，也不需要 ASR 模型；
   上下文槽位与 JSON 里的 `audio_events` 字段已就绪。
