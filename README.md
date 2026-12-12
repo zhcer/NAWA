@@ -127,33 +127,31 @@ ctest --preset default
 
 框架期望 **anchor-free** 的 YOLO 导出（`1x(4+nc)xN` 或 end-to-end NMS-free 的 `1xNx6`，解码器按输出形状自动识别）。
 
-### 模型不入库：一条命令拉齐
+### 模型不入库：一条命令还原
 
-仓库**不包含任何模型权重**（体积与许可原因），首次使用先跑一次下载脚本（幂等，自动探测系统代理）：
+仓库**不包含任何模型权重**（体积与许可原因），首次使用跑一次脚本即可把 `models\` 还原成默认布局（幂等，自动探测系统代理）：
 
 ```powershell
-.\scripts\fetch_models.ps1
+.\scripts\fetch_models.ps1          # 还原全部
+.\scripts\fetch_models.ps1 -Check   # 只检查，列出缺哪个文件
 ```
 
-它会把下面这些放到 `models\` 下：
-
-| 文件 | 类别 | 输出 | 来源 / 许可 |
+| 文件 | 类别 | 来源 / 许可 | 脚本如何得到 |
 |---|---|---|---|
-| `models/yolo26n.onnx` + `coco80.names` | **COCO 80 类** | `1x1000x6` | 由 Ultralytics **YOLO26** 权重（**AGPL-3.0**）本地导出，脚本会自动拉 `.pt` 并调用 `scripts/export_onnx.py` |
-| `models/face_detection_yunet_2023mar.onnx` | 人脸检测 | — | OpenCV Zoo，Apache-2.0 |
-| `models/emotion-ferplus-8.onnx` | 8 类情绪 | — | ONNX Model Zoo，MIT |
-| `models/silero_vad.onnx` | 语音端点检测 | — | Silero VAD，MIT |
-| `models/sensevoice.int8.onnx` + `sensevoice.tokens.txt` | 中英日韩粤 ASR | — | sherpa-onnx + SenseVoice-Small，Apache-2.0 |
+| `models/yolo26n.onnx` | COCO 80 | Ultralytics **YOLO26**（**AGPL-3.0**） | 拉官方 `.pt` 后本地导出 |
+| `models/face_detection_yunet_2023mar.onnx` | 人脸检测 | OpenCV Zoo，Apache-2.0 | 直接下载 |
+| `models/emotion-ferplus-8.onnx` | 8 类情绪 | ONNX Model Zoo，MIT | 直接下载 |
+| `models/silero_vad.onnx` | 语音端点检测 | Silero VAD，MIT | 直接下载 |
+| `models/sensevoice.int8.onnx` + `sensevoice.tokens.txt` | 中英日韩粤 ASR | sherpa-onnx + SenseVoice-Small，Apache-2.0 | 解压后只留 int8 与词表 |
+| `models/test_wavs/*.wav` | ASR 自检素材 | 同模型包 | 解压后一并保留 |
+| `models/coco80.names` | COCO 80 类别名 | — | **随 git 提供**，脚本不下载 |
 
-导出 YOLO 需要 `ultralytics` + `onnx`；脚本检测不到时会只下载 `.pt` 并打印手动导出命令：
+导出 YOLO 需要 `ultralytics` + `onnx`（依赖 torch，约 2~3GB）。脚本会在**仓库外**自动建 `C:\deps\nawa-export-venv` 并安装，不污染工作区；`.pt` 权重也只落在 `C:\deps`，不进 `models\`。
 
-```powershell
-python -m venv .venv-export
-.venv-export\Scripts\python -m pip install ultralytics onnx
-.venv-export\Scripts\python scripts\export_onnx.py --model models\yolo26n.pt --imgsz 640 --opset 18 --end2end --out models\yolo26n.onnx
-```
+常用开关：`-Force` 重下/重导出、`-SkipAsr`、`-SkipSherpa`、`-SkipYolo`、`-ModelsDir <dir>`（还原到别处，便于验证）。
 
-`sherpa-onnx` 的静态库默认放在 `C:\deps\sherpa-onnx`（Release）与 `C:\deps\sherpa-onnx-debug`（Debug），同样由该脚本下载。
+`sherpa-onnx` 的静态库放在 `C:\deps\sherpa-onnx`（Release）与 `C:\deps\sherpa-onnx-debug`（Debug），同样由该脚本下载。
+
 
 
 ```powershell
