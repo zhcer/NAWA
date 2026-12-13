@@ -145,7 +145,6 @@ struct AudioCaptureConfig {
     int32_t m_s32DeviceIndex = -1;  // -1 表示系统默认输入设备
     int32_t m_s32SampleRate = 16000;
     int32_t m_s32Channels = 1;
-    int32_t m_s32RingFrames = 64;  // SPSC 环形缓冲容量（每格 20ms）
 };
 
 struct VadConfig {
@@ -154,7 +153,6 @@ struct VadConfig {
     int32_t m_s32MinSilenceMs = 500;
     int32_t m_s32MinSpeechMs = 250;
     int32_t m_s32MaxSegmentMs = 8000;
-    int32_t m_s32PrerollMs = 300;
 };
 
 struct AsrConfig {
@@ -219,7 +217,6 @@ struct AttentionConfig {
 
 struct InteractionConfig {
     bool m_bEnabled = true;
-    bool m_bHalfDuplex = true;  // 播放时禁用 ASR（打断靠显式命令）
     LlmConfig m_stLlm;
     AudioCaptureConfig m_stAudio;
     VadConfig m_stVad;

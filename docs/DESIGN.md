@@ -22,11 +22,11 @@
 | 章节 | 能力 | 状态 |
 |---|---|---|
 | 1~9 | 图像推理框架（采集 / 检测 / 跟踪 / 预览 / 上报 / 控制面） | ✅ 已实现 |
-| 10.4~10.8 | 双图编排、状态容器、字段字典、模板渲染 | ⬜ 待实现 |
-| 10.9~10.11 | 状态机、注意力门控、音频子系统 | ⬜ 待实现 |
-| 10.12~10.13 | ASR / LLM / TTS 接入、意图与执行 | ⬜ 待实现 |
-| 10.16 | 观测接口与面板 | ⬜ 待实现 |
-| 11 | 模型与算法选型（人脸/情绪/VAD/ASR） | 📋 已定稿，待下载验证 |
+| 10.4~10.8 | 双图编排、状态容器、字段字典、模板渲染 | ✅ 已实现（与设计有偏差，见 docs/NOTES-现状差异.md） |
+| 10.9~10.11 | 状态机、注意力门控、音频子系统 | ✅ 已实现（音频为 sherpa 内置 VAD，非自研状态机） |
+| 10.12~10.13 | ASR / LLM / TTS 接入、意图与执行 | 🟡 部分实现（LLM 非流式；工具链 M4 未实现） |
+| 10.16 | 观测接口与面板 | ✅ 已实现（/api/graph、/api/dialog/* 等） |
+| 11 | 模型与算法选型（人脸/情绪/VAD/ASR） | ✅ 已接入并跑通（YuNet/ferplus/Silero/SenseVoice） |
 
 ---
 
@@ -1873,12 +1873,11 @@ messages 由四段拼成，**顺序固定**（静态在前，利于 prompt 缓�
 #### 10.15.1 M0 实际生效的配置结构（以实现为准）
 
 M0 把交互相关参数全部收敛进 `configs/*.json` 的 `interaction` 段，代码中不再出现任何模型路径、密钥或超时硬编码。
-与上文理想结构相比，M0 先把 `vad`/`asr`/`face` 提为平级块（尚未拆出 `aec`/`attention`/`tools`/`state`）：
+与上文理想结构相比，M0 先把 `vad`/`asr`/`face` 提为平级块（`aec`/`tools`/`state` 尚未拆出；`attention` 已在同一段内实现）：
 
 ```jsonc
 "interaction": {
   "enabled": true,
-  "half_duplex": true,
   "llm": {
     "base_url": "https://api.deepseek.com",   // 不含 /chat/completions
     "model": "deepseek-flash",
@@ -1892,10 +1891,10 @@ M0 把交互相关参数全部收敛进 `configs/*.json` 的 `interaction` 段�
     "response_format": "json_object",         // json_object | text
     "history_turns": 6
   },
-  "audio":  { "enabled": true, "device_index": -1, "sample_rate": 16000, "channels": 1, "ring_frames": 64 },
+  "audio":  { "enabled": true, "device_index": -1, "sample_rate": 16000, "channels": 1 },
   "vad":    { "model": "models/silero_vad.onnx", "threshold": 0.5,
               "min_silence_ms": 500, "min_speech_ms": 250,
-              "max_segment_ms": 8000, "preroll_ms": 300 },
+              "max_segment_ms": 8000 },
   "asr":    { "enabled": true,
               "model": "models/sensevoice.int8.onnx",
               "tokens": "models/sensevoice.tokens.txt",
@@ -1909,6 +1908,10 @@ M0 把交互相关参数全部收敛进 `configs/*.json` 的 `interaction` 段�
               "min_confidence": 0.55, "reply_max_chars": 200 }
 }
 ```
+
+> **已移除的死配置**（只解析不消费，2026-12-13 清理）：`interaction.half_duplex`、`interaction.audio.ring_frames`、
+> `interaction.vad.preroll_ms`、`scheduler.io_threads`。半双工语义实际由「文本域自回声判别 + 打断白名单」实现，
+> 不由开关控制；`interaction.face.every_n_frames` 现在优先于 `pipeline.stages[].every_n_frames` 生效。
 
 **提示词的三处可配置点**（装配实现在 [prompt_builder.cpp](../../src/dialog/prompt_builder.cpp)）：
 

@@ -63,6 +63,11 @@ public:
 
         do {
             m_stCfg = stCfg;
+            // 交互层 face.every_n_frames 优先于 stage 的 every_n_frames；
+            // 未显式配置（<=0）时沿用构造期从 stage 取到的值
+            if (0 < stCfg.m_s32EveryNFrames) {
+                m_s32EveryN = stCfg.m_s32EveryNFrames;
+            }
             m_upAnalyzer = createFaceAnalyzer();
             if (nullptr == m_upAnalyzer.get()) {
                 sErr = "face analyzer unavailable (built without NAWA_WITH_ORT?)";

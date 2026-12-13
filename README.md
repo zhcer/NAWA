@@ -214,6 +214,10 @@ python scripts/export_onnx.py --model yolo11n --imgsz 640 --out models/yolo11n.o
 MJPEG + RTP 全功能）。查找顺序为「当前目录 → exe 目录 → exe 上一级（仓库根）」下的
 `configs/default.json`，找不到再试同级的 `default.json`。
 
+> 🗣️ `configs/default.json` **不含 `interaction` 段**，所以零参数启动只有视觉链路。要跑多模态交互
+> （麦克风 + ASR + LLM + TTS）请用 `--config configs\local.json`（该文件被 gitignore，需自备 `llm.api_key`
+> 或设置 `NAWA_LLM_API_KEY`）；没有密钥时交互层会自动关闭并只打一条告警，进程继续跑视觉。
+
 ```powershell
 .\build\nawa_demo.exe            # 全功能：GPU + HTTP 上报 + 预览 + 调试台
 start http://127.0.0.1:8081/     # 网页调试台（指标 / 切源 / 参数热改）
@@ -338,13 +342,18 @@ HTTP 线程 ──/api/*──> RuntimeTunables（原子量） ──现读─�
 |---|---|
 | `GET /api/stats` | 采集/提交帧率、端到端与分阶段耗时、检测计数、积压、预览编码、源信息 |
 | `GET /api/devices` | 枚举视频采集设备（内部补齐 COM 初始化，可安全在 HTTP 线程调用） |
-| `GET·POST /api/source` | 查询/切换输入源；POST 只入队并返回 `202`，实际执行在主循环线程 |
+| `GET·POST /api/source` | 查询/切换输入源；POST 只入队并返回 `200 + {"accepted":true,"seq":n}`，实际执行在主循环线程 |
 | `GET /api/config` | 当前生效配置（含热改后的值）+ 可热改/需重启字段清单 |
 | `POST /api/config` | JSON Patch，返回 `applied` / `requires_restart` / `rejected` |
 | `GET /api/logs?since=<seq>&max=<n>` | 增量拉取日志（`since` 之后），返回 `seq` 作为下次游标；无新日志时 `lines` 为空 |
 | `GET /api/logfiles` | 日志目录与文件列表（名称、大小、是否当前文件） |
 | `GET /api/logfile?name=<f>&tail=<n>` | 预览尾部 n 行；加 `download=1` 则为附件下载 |
 | `DELETE /api/logfile?name=<f>` | 删除历史日志；文件名做路径穿越校验，当前文件拒绝删除 |
+| `GET /api/graph` · `GET /api/graph/node?id=` | 架构图实时监控台：6 层泳道拓扑与单节点输入/输出（只回数字） |
+| `GET /api/dialog/state` · `GET·POST /api/dialog/prompt` | 对话/门控/人物状态只读视图；提示词预览（`preview` / `system_prompt` / `warnings`） |
+| `POST /api/dialog/input` · `POST /api/dialog/interrupt` | 注入文本（`explicit=true` 绕过注意力门控）；打断当前播报 |
+
+> ⚠️ 控制面**没有鉴权**，且 HTTP 服务 bind 在 `0.0.0.0`。只应在可信网络内使用。
 
 日志落盘由 `logging` 段控制，默认每个进程一个 `logs/nawa_YYYYMMDD_HHMMSS.log`：
 

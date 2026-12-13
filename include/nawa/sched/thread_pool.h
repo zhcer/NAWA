@@ -22,7 +22,6 @@ namespace nawa {
 
 struct SchedulerConfig {
     int32_t m_s32CpuThreads = 4;
-    int32_t m_s32IoThreads = 2;
     int32_t m_s32QueueCapacity = 64;
     std::string m_sDropPolicy = "block";  // block | drop_oldest
 };

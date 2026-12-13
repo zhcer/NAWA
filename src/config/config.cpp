@@ -85,7 +85,6 @@ void parsePreprocess(const Json& jNode, PreprocessConfig& stCfg) {
  */
 void parseScheduler(const Json& jNode, SchedulerConfig& stCfg) {
     readValue(jNode, "cpu_threads", stCfg.m_s32CpuThreads);
-    readValue(jNode, "io_threads", stCfg.m_s32IoThreads);
     readValue(jNode, "queue_capacity", stCfg.m_s32QueueCapacity);
     readValue(jNode, "drop_policy", stCfg.m_sDropPolicy);
     return;
@@ -200,7 +199,6 @@ void parseInteraction(const Json& jNode, InteractionConfig& stCfg) {
     Json jEmpty = Json::object();
 
     readValue(jNode, "enabled", stCfg.m_bEnabled);
-    readValue(jNode, "half_duplex", stCfg.m_bHalfDuplex);
     if (jNode.contains("llm")) {
         parseLlm(jNode["llm"], stCfg.m_stLlm);
     }
@@ -209,7 +207,6 @@ void parseInteraction(const Json& jNode, InteractionConfig& stCfg) {
         readValue(jNode["audio"], "device_index", stCfg.m_stAudio.m_s32DeviceIndex);
         readValue(jNode["audio"], "sample_rate", stCfg.m_stAudio.m_s32SampleRate);
         readValue(jNode["audio"], "channels", stCfg.m_stAudio.m_s32Channels);
-        readValue(jNode["audio"], "ring_frames", stCfg.m_stAudio.m_s32RingFrames);
     }
     if (jNode.contains("vad")) {
         readValue(jNode["vad"], "model", stCfg.m_stVad.m_sModel);
@@ -217,7 +214,6 @@ void parseInteraction(const Json& jNode, InteractionConfig& stCfg) {
         readValue(jNode["vad"], "min_silence_ms", stCfg.m_stVad.m_s32MinSilenceMs);
         readValue(jNode["vad"], "min_speech_ms", stCfg.m_stVad.m_s32MinSpeechMs);
         readValue(jNode["vad"], "max_segment_ms", stCfg.m_stVad.m_s32MaxSegmentMs);
-        readValue(jNode["vad"], "preroll_ms", stCfg.m_stVad.m_s32PrerollMs);
     }
     if (jNode.contains("asr")) {
         readValue(jNode["asr"], "enabled", stCfg.m_stAsr.m_bEnabled);
@@ -293,7 +289,6 @@ Json interactionToJson(const InteractionConfig& stCfg) {
     Json jRet;
 
     jRet["enabled"] = stCfg.m_bEnabled;
-    jRet["half_duplex"] = stCfg.m_bHalfDuplex;
     jRet["llm"] = {{"base_url", stCfg.m_stLlm.m_sBaseUrl},
                    {"model", stCfg.m_stLlm.m_sModel},
                    {"api_key_len", stCfg.m_stLlm.m_sApiKey.size()},
@@ -557,7 +552,6 @@ std::string configToJson(const AppConfig& stCfg) {
     jRoot["device"] = {{"gpu_id", stCfg.m_stDevice.m_s32GpuId},
                        {"max_inflight_per_gpu", stCfg.m_stDevice.m_s32MaxInflightPerGpu}};
     jRoot["scheduler"] = {{"cpu_threads", stCfg.m_stScheduler.m_s32CpuThreads},
-                          {"io_threads", stCfg.m_stScheduler.m_s32IoThreads},
                           {"queue_capacity", stCfg.m_stScheduler.m_s32QueueCapacity},
                           {"drop_policy", stCfg.m_stScheduler.m_sDropPolicy}};
     jRoot["models"] = std::move(jModels);
