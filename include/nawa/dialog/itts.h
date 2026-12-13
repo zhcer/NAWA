@@ -2,7 +2,7 @@
  * @file itts.h
  * @brief 语音合成抽象
  * @date 2026-12-13
- * @details 同步接口，调用方负责放到对话线程执行；禁止在编排层泵线程调用
+ * @details 同步接口，调用方负责放到对话线程执行；speak 可被 stop 从其它线程打断
  */
 #pragma once
 
@@ -37,18 +37,26 @@ public:
 
     /**
      * @fn speak
-     * @brief 同步朗读一段文本，阻塞到播报结束
+     * @brief 朗读一段文本，阻塞到播报结束或被 stop 打断
      * @param[in] sText 文本（UTF-8）
-     * @return true 成功
+     * @return true 正常播完；false 失败或被打断
+     * @details 必须可从其它线程用 stop() 中断，供「用户插话」使用
      */
     virtual bool speak(const std::string& sText) = 0;
 
     /**
      * @fn stop
-     * @brief 中断正在进行的播报
+     * @brief 中断正在进行的播报（可从任意线程调用）
      * @return 无
      */
     virtual void stop() = 0;
+
+    /**
+     * @fn isSpeaking
+     * @brief 当前是否正在播报
+     * @return true 播报中
+     */
+    virtual bool isSpeaking() const = 0;
 };
 
 /**

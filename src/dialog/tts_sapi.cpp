@@ -10,7 +10,11 @@
 #include <windows.h>
 #include <sapi.h>
 
+#include <atomic>
+#include <chrono>
+#include <cstring>
 #include <string>
+#include <thread>
 
 #include "nawa/common/log.h"
 
@@ -104,14 +108,15 @@ public:
 
     /**
      * @fn speak
-     * @brief 同步朗读
+     * @brief 异步朗读并轮询，直到播完或被 stop 打断
      * @param[in] sText UTF-8 文本
-     * @return true 成功
+     * @return true 正常播完；false 失败或被打断
      */
     bool speak(const std::string& sText) override {
         bool bRet = false;
         std::wstring wsText;
         HRESULT hRes = E_FAIL;
+        SPVOICESTATUS stStatus;
 
         do {
             if (nullptr == m_pVoice || true == sText.empty()) {
@@ -121,12 +126,31 @@ public:
             if (true == wsText.empty()) {
                 break;
             }
-            hRes = m_pVoice->Speak(wsText.c_str(), SPF_DEFAULT, nullptr);
-            bRet = SUCCEEDED(hRes);
-            if (false == bRet) {
+            m_bStopRequested = false;
+            // 异步启动 + 自行轮询：这样 stop() 才能及时打断（同步 Speak 无法中断）
+            hRes = m_pVoice->Speak(wsText.c_str(), SPF_ASYNC | SPF_PURGEBEFORESPEAK, nullptr);
+            if (FAILED(hRes)) {
                 logMessage(LogLevel::NAWA_LOG_LEVEL_WARN, "[tts] Speak failed: %ld",
                            static_cast<long>(hRes));
+                break;
             }
+            m_bSpeaking = true;
+            while (false == m_bStopRequested.load()) {
+                std::memset(&stStatus, 0, sizeof(stStatus));
+                if (FAILED(m_pVoice->GetStatus(&stStatus, nullptr))) {
+                    break;
+                }
+                if (SPRS_DONE == stStatus.dwRunningState) {
+                    bRet = true;
+                    break;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+            if (true == m_bStopRequested.load()) {
+                m_pVoice->Speak(nullptr, SPF_PURGEBEFORESPEAK, nullptr);
+                logMessage(LogLevel::NAWA_LOG_LEVEL_INFO, "[tts] interrupted by user");
+            }
+            m_bSpeaking = false;
         } while (0);
 
         return bRet;
@@ -134,19 +158,26 @@ public:
 
     /**
      * @fn stop
-     * @brief 打断播报
+     * @brief 中断播报（可从任意线程调用）
      * @return 无
      */
     void stop() override {
-        if (nullptr != m_pVoice) {
-            m_pVoice->Speak(nullptr, SPF_PURGEBEFORESPEAK, nullptr);
-        }
+        m_bStopRequested = true;
         return;
     }
+
+    /**
+     * @fn isSpeaking
+     * @brief 是否正在播报
+     * @return true 播报中
+     */
+    bool isSpeaking() const override { return m_bSpeaking.load(); }
 
 private:
     ISpVoice* m_pVoice = nullptr;
     bool m_bComReady = false;
+    std::atomic<bool> m_bStopRequested{false};
+    std::atomic<bool> m_bSpeaking{false};
 };
 
 }  // namespace

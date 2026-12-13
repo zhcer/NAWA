@@ -37,6 +37,7 @@
 #include "nawa/dialog/attention_gate.h"
 #include "nawa/dialog/dialog_engine.h"
 #include "nawa/dialog/intent.h"
+#include "nawa/dialog/speech_echo.h"
 #include "nawa/io/frame_source.h"
 #include "nawa/model/infer_backend.h"
 #include "nawa/pipeline/orchestrator.h"
@@ -777,7 +778,7 @@ int main(int argc, char** argv) {
             upOrch->setHandler(
                 nawa::EMsgKind::NAWA_MSG_EVENT, "asr.final",
                 [&upState, &upOrch, &s64LastTurnEndMs, &u64UtteranceSeq, &stPerception,
-                 &stCfg](const nawa::OrchestratorMessage& stMsg) {
+                 &stCfg, &upDialog](const nawa::OrchestratorMessage& stMsg) {
                     nlohmann::json jPayload =
                         nlohmann::json::parse(stMsg.m_sPayload, nullptr, false);
                     std::string sText;
@@ -785,11 +786,12 @@ int main(int argc, char** argv) {
                     if (true == jPayload.is_discarded() || nullptr == upState.get()) {
                         return;
                     }
-                    // 半双工：播报中或刚播报完，丢弃识别结果，避免把自己的话当成用户输入。
-                    // ASR final 通常滞后于 TTS 结束（VAD 需等静音），所以要覆盖 播报中 + 结束后窗口。
+                    // 半双工下的自回声 vs 用户插话判别：
+                    // 播报中收到的识别文本，与正在播报的内容相似 -> 丢；不相似 -> 用户在打断。
                     {
                         bool bTtsActive = false;
                         int64_t s64TtsEndMs = 0;
+                        std::string sSpoken;
 
                         {
                             std::lock_guard<std::mutex> stLock(stPerception.m_mu);
@@ -797,15 +799,42 @@ int main(int argc, char** argv) {
                             bTtsActive = stPerception.m_bTtsActive;
                             s64TtsEndMs = stPerception.m_s64TtsEndMs;
                         }
-                        if (true == bTtsActive) {
-                            NAWA_LOGI("asr dropped (tts still speaking): %s",
-                                      jPayload.value("text", std::string()).c_str());
-                            return;
+                        if (true == bTtsActive && nullptr != upDialog.get()) {
+                            sSpoken = upDialog->currentSpeech();
                         }
-                        if (0 < s64TtsEndMs && nowMs() - s64TtsEndMs < kSelfEchoGuardMs) {
-                            NAWA_LOGI("asr dropped (self-echo guard, %lld ms after tts)",
-                                      static_cast<long long>(nowMs() - s64TtsEndMs));
-                            return;
+                        if (true == bTtsActive) {
+                            const std::string sRecText =
+                                jPayload.value("text", std::string());
+
+                            if (true == nawa::looksLikeSelfEcho(sRecText, sSpoken)) {
+                                NAWA_LOGI("asr dropped (self-echo, similar to speech): %s",
+                                          sRecText.c_str());
+                                return;
+                            }
+                            // 判定为用户插话：立刻停播报，继续走下面的提交逻辑。
+                            // 但太短的识别（"嗯"/"啊"）更可能是漏网回声，不打断播报
+                            if (sRecText.size() < 6) {
+                                NAWA_LOGI("asr dropped (too short to barge in): %s",
+                                          sRecText.c_str());
+                                return;
+                            }
+                            NAWA_LOGI("barge-in: user interrupted while speaking: %s",
+                                      sRecText.c_str());
+                            if (nullptr != upDialog.get()) {
+                                upDialog->interrupt();
+                            }
+                        } else if (0 < s64TtsEndMs &&
+                                   nowMs() - s64TtsEndMs < kSelfEchoGuardMs) {
+                            // 播报刚结束：仍可能是回声，用内容判别而不是无条件丢弃
+                            if (nullptr != upDialog.get()) {
+                                sSpoken = upDialog->currentSpeech();
+                            }
+                            if (true == nawa::looksLikeSelfEcho(
+                                          jPayload.value("text", std::string()), sSpoken)) {
+                                NAWA_LOGI("asr dropped (self-echo after tts, %lld ms)",
+                                          static_cast<long long>(nowMs() - s64TtsEndMs));
+                                return;
+                            }
                         }
                     }
                     if (nowMs() - s64LastTurnEndMs.load() < kSelfEchoGuardMs) {
@@ -937,10 +966,10 @@ int main(int argc, char** argv) {
                     } else {
                         stGate = upGate->evaluate(stObs);
                     }
-                    // 显式输入（打字/调试台）是明确意图，不受门控约束
+                    // 显式输入（打字/调试台）是明确意图，不受门控约束；
+                    // 只改决策不改分数，保持分项数据显示真实（便于排查 tts 否决）
                     if (true == jObs.value("explicit", false) && false == stObs.m_sUttText.empty()) {
                         stGate.m_enDecision = nawa::EGateDecision::NAWA_GATE_RESPOND;
-                        stGate.m_f32Score = 1.0F;
                     }
                     {
                         std::lock_guard<std::mutex> stLock(stPerception.m_mu);
@@ -975,11 +1004,7 @@ int main(int argc, char** argv) {
                         nullptr == upDialog.get()) {
                         return;
                     }
-                    if (true == upDialog->busy()) {
-                        NAWA_LOGI("gate=respond but dialog busy, dropped: %s",
-                                  stObs.m_sUttText.c_str());
-                        return;
-                    }
+                    // 忙碌时由 DialogEngine 排队（用户插话必须被处理，不能丢）
                     stSnap = upState->snapshot(stObs.m_s64NowMs, 0);
                     if (true == upDialog->submit(stSnap, stObs.m_s64NowMs, stObs.m_sUttText)) {
                         upState->publish("interaction.dialog_state",

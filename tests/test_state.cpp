@@ -13,6 +13,7 @@
 
 #include "nawa/dialog/attention_gate.h"
 #include "nawa/dialog/context_builder.h"
+#include "nawa/dialog/speech_echo.h"
 #include "nawa/dialog/intent_validator.h"
 #include "nawa/pipeline/orchestrator.h"
 #include "nawa/state/iperson_state_store.h"
@@ -682,6 +683,37 @@ void testGateAsrFinalWithoutWakeName() {
 }
 
 /**
+ * @fn testEchoDetection
+ * @brief 回声判别：与播报文本相似算回声，不同内容算插话
+ * @return 无
+ */
+void testEchoDetection() {
+    // 场景 1：ASR 完整识别出自己的话（含少量同音误识）
+    check(true == nawa::looksLikeSelfEcho("听得见很清楚，你说吧。", "听得见，很清楚，你说吧。"),
+          "exact echo detected");
+    check(true == nawa::looksLikeSelfEcho("我是nva住在你电脑里的伙伴，能看能听。",
+                                          "我是 nawa，住在你电脑里的伙伴，能看能听。"),
+          "echo with asr typo detected");
+    // 场景 2：只识别出播报文本的一小段
+    check(true == nawa::looksLikeSelfEcho("有什么事吗？", "在呢，我一直在。有什么事吗？"),
+          "partial echo detected");
+    // 场景 3：用户插话，内容与播报无关
+    check(false == nawa::looksLikeSelfEcho("等一下别说了", "听得见，很清楚，你说吧。"),
+          "unrelated barge-in not treated as echo");
+    check(false == nawa::looksLikeSelfEcho("帮我把音乐关掉", "好，我给你放首安静的歌。"),
+          "different request not treated as echo");
+    // 场景 4：空文本不应误判
+    check(false == nawa::looksLikeSelfEcho("", "随便说点什么"), "empty asr is not echo");
+    check(false == nawa::looksLikeSelfEcho("说点什么", ""), "empty speech is not echo");
+    // 场景 5：相似度函数自身
+    check(1.0F == nawa::textSimilarity("你好", "你好"), "identical text similarity is 1");
+    check(0.2F > nawa::textSimilarity("完全无关", "另一段内容"), "unrelated similarity is low");
+    // 场景 6：单字噪声不足以判定（交给门控）
+    check(0.01F > nawa::textSimilarity("嗯", "听得见很清楚你说吧"), "single char not judged echo");
+    return;
+}
+
+/**
  * @fn testGateConfigParse
  * @brief attention 配置块能被解析并序列化
  * @return 无
@@ -729,6 +761,7 @@ int main() {
     testGateHysteresisAndCooldown();
     testGateAsrFinalUsesUtteranceDuration();
     testGateAsrFinalWithoutWakeName();
+    testEchoDetection();
     testGateConfigParse();
     if (0 == g_s32Failed) {
         std::printf("all state tests passed\n");

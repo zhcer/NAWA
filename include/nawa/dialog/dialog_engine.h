@@ -106,6 +106,22 @@ public:
      * @return true 忙碌
      */
     virtual bool busy() const = 0;
+
+    /**
+     * @fn interrupt
+     * @brief 打断当前播报（用户插话）
+     * @return true 确实打断了正在进行的播报
+     * @details 只停 TTS，不影响正在进行的回合；可从任意线程调用
+     */
+    virtual bool interrupt() = 0;
+
+    /**
+     * @fn currentSpeech
+     * @brief 取当前/最近一次播报文本
+     * @return 文本；空表示还没播报过
+     * @details 用于区分「自回声」与「用户插话」：识别文本与之相似即回声
+     */
+    virtual std::string currentSpeech() const = 0;
 };
 
 /**

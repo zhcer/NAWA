@@ -133,11 +133,8 @@ public:
         do {
             {
                 std::lock_guard<std::mutex> stLock(m_muJob);
-                if (true == m_deqJobs.empty() && true == m_bBusy.load()) {
-                    // 一次只跑一个回合，避免历史与播报交叉
-                    bRet = false;
-                    break;
-                }
+                // 忙碌时排队而不是丢弃：用户插话（barge-in）被打断的回合刚结束，
+                // 这句话必须被处理，否则表现为「插话被吞」。队列有上限保护。
                 if (m_deqJobs.size() >= kMaxPendingJobs) {
                     bRet = false;
                     break;
@@ -152,7 +149,7 @@ public:
         } while (0);
 
         if (false == bRet) {
-            logMessage(LogLevel::NAWA_LOG_LEVEL_WARN, "[dialog] submit rejected (busy or queue full)");
+            logMessage(LogLevel::NAWA_LOG_LEVEL_WARN, "[dialog] submit rejected (queue full)");
         }
         return bRet;
     }
@@ -201,6 +198,33 @@ public:
      * @return true 忙碌
      */
     bool busy() const override { return m_bBusy.load(); }
+
+    /**
+     * @fn interrupt
+     * @brief 打断当前播报
+     * @return true 确实打断了
+     */
+    bool interrupt() override {
+        bool bRet = false;
+        std::lock_guard<std::mutex> stLock(m_muTts);
+
+        if (nullptr != m_upTts.get() && true == m_upTts->isSpeaking()) {
+            m_upTts->stop();
+            bRet = true;
+        }
+        return bRet;
+    }
+
+    /**
+     * @fn currentSpeech
+     * @brief 取当前/最近一次播报文本
+     * @return 文本
+     */
+    std::string currentSpeech() const override {
+        std::lock_guard<std::mutex> stLock(m_muTts);
+
+        return m_sLastSpeech;
+    }
 
 private:
     /**
@@ -301,6 +325,11 @@ private:
                        stRes.m_sReply.c_str());
             if (nullptr != m_upTts.get() && false == stRes.m_sReply.empty() &&
                 EIntentAct::NAWA_ACT_NOOP != stRes.m_stIntent.m_enAct) {
+                {
+                    std::lock_guard<std::mutex> stLock(m_muTts);
+
+                    m_sLastSpeech = stRes.m_sReply;
+                }
                 // 播报前通知：门控据此把 self_tts 置为否决，避免自己的声音触发新回合
                 notifyTtsState(true);
                 m_upTts->speak(stRes.m_sReply);
@@ -380,6 +409,8 @@ private:
     std::vector<ChatMessage> m_vecHistory;
     TurnHandler m_fnHandler;
     TtsStateHandler m_fnTtsState;
+    mutable std::mutex m_muTts;
+    std::string m_sLastSpeech;
     std::unique_ptr<std::thread> m_upWorker;
     std::atomic<bool> m_bStop{false};
     std::atomic<bool> m_bRunning{false};
