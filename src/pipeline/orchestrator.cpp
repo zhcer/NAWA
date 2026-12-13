@@ -292,6 +292,12 @@ public:
         stRet.m_szQueuedState = m_arrQueue[3].size();
         stRet.m_szQueuedObservation = m_arrQueue[4].size();
         stRet.m_szQueuedData = m_arrQueue[5].size();
+        stRet.m_szCapCommand = m_arrQueue[0].m_szCapacity;
+        stRet.m_szCapEvent = m_arrQueue[1].m_szCapacity;
+        stRet.m_szCapQuery = m_arrQueue[2].m_szCapacity;
+        stRet.m_szCapState = m_arrQueue[3].m_szCapacity;
+        stRet.m_szCapObservation = m_arrQueue[4].m_szCapacity;
+        stRet.m_szCapData = m_arrQueue[5].m_szCapacity;
         stRet.m_s32HeartbeatMs = static_cast<int32_t>(s64Heartbeat);
         stRet.m_u64Dispatched = m_u64Dispatched.load();
         stRet.m_u64NoHandler = m_u64NoHandler.load();

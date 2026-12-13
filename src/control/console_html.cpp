@@ -498,6 +498,9 @@ function applyLayout() {
 function saveLayout() {
   try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(savedLayout)); } catch (e) { /* 隐私模式忽略 */ }
 }
+// 架构图页的分栏是脚本后注入的，需要它能回填已保存的尺寸
+window.nawaApplyLayout = applyLayout;
+window.nawaSavedLayout = function () { return savedLayout; };
 function bindSplitterIn(paneId, id, axis, cssVar, refId, sign, minPx, minRest) {
   const el = $(id), ref = $(refId), pane = $(paneId);
   if (!el || !ref || !pane) return;

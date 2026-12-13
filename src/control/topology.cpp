@@ -142,8 +142,6 @@ bool buildTopology(const AppConfig& stCfg, bool bInteractionEnabled, bool bPrevi
                    TopoGraph& stGraph) {
     bool bRet = false;
     size_t szIdx = 0;
-    bool bHasStageReport = false;
-    bool bHasStagePreview = false;
 
     stGraph.m_vecLayers.clear();
     stGraph.m_vecLanes.clear();
@@ -202,12 +200,6 @@ bool buildTopology(const AppConfig& stCfg, bool bInteractionEnabled, bool bPrevi
             const StageConfig& stSpec = stCfg.m_stPipeline.m_vecStages[szIdx];
             std::string sNodeId = stageNodeId(stSpec.m_sId);
 
-            if (std::string::npos != stSpec.m_sType.find("report")) {
-                bHasStageReport = true;
-            }
-            if (std::string::npos != stSpec.m_sType.find("preview")) {
-                bHasStagePreview = true;
-            }
             addNode(stGraph, sNodeId, stageLabel(stSpec.m_sType) + " (" + stSpec.m_sId + ")",
                     stageLayer(stSpec.m_sType), "pool", stageKind(stSpec.m_sType),
                     (0 == szIdx) ? ("stage:" + stSpec.m_sId) : std::string());
@@ -297,8 +289,7 @@ bool buildTopology(const AppConfig& stCfg, bool bInteractionEnabled, bool bPrevi
                 addEdge(stGraph, sSelf, "preview", "snapshot", "");
             }
         }
-        (void)bHasStageReport;
-        (void)bHasStagePreview;
+        (void)bPreviewEnabled;
         bRet = true;
     } while (0);
 

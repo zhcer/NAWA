@@ -51,6 +51,13 @@ struct OrchestratorStats {
     size_t m_szQueuedState = 0;
     size_t m_szQueuedObservation = 0;
     size_t m_szQueuedData = 0;
+    // 容量：调试台用它算「队列深度占上限的几成」，否则光看数字不知道 8 算不算高
+    size_t m_szCapCommand = 0;
+    size_t m_szCapEvent = 0;
+    size_t m_szCapQuery = 0;
+    size_t m_szCapState = 0;
+    size_t m_szCapObservation = 0;
+    size_t m_szCapData = 0;
     uint64_t m_u64Dropped = 0;
     uint64_t m_u64Dispatched = 0;
     uint64_t m_u64NoHandler = 0;

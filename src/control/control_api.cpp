@@ -813,8 +813,22 @@ nlohmann::json makeGraphNodeMetrics(ControlContext& stCtx, const std::string& sN
             break;
         }
         if (0 == sNodeId.compare(0, 2, "q.")) {
+            size_t szCap = 0;
+
             jRet["queued"] = jOrch.value("queued", nlohmann::json::object()).value(sNodeId, 0);
             jRet["dropped"] = jOrch.value("dropped", 0ULL);
+            if ("q.cmd" == sNodeId) {
+                szCap = jOrch.value("cap_cmd", 0ULL);
+            } else if ("q.event" == sNodeId) {
+                szCap = jOrch.value("cap_event", 0ULL);
+            } else if ("q.state" == sNodeId) {
+                szCap = jOrch.value("cap_state", 0ULL);
+            } else if ("q.obs" == sNodeId) {
+                szCap = jOrch.value("cap_obs", 0ULL);
+            } else if ("q.data" == sNodeId) {
+                szCap = jOrch.value("cap_data", 0ULL);
+            }
+            jRet["cap"] = szCap;
             break;
         }
         if ("preview" == sNodeId) {
@@ -866,23 +880,21 @@ nlohmann::json makeGraphNodeMetrics(ControlContext& stCtx, const std::string& sN
 /**
  * @fn makeGraphNodeHealth
  * @brief 依据指标判定节点健康度
- * @param[in] stCtx 控制面上下文
  * @param[in] sNodeId 节点 id
  * @param[in] jMetrics 指标
- * @return ok | busy | warn | stale | error
+ * @return ok | warn | error
+ * @details 只判断「有明确异常证据」的情况；没有证据一律 ok，
+ *          避免用「看起来不动」这类猜测制造假告警。
  */
-std::string makeGraphNodeHealth(ControlContext& stCtx, const std::string& sNodeId,
-                                const nlohmann::json& jMetrics) {
+std::string makeGraphNodeHealth(const std::string& sNodeId, const nlohmann::json& jMetrics) {
     std::string sRet = "ok";
-    int64_t s64Now = nowMs();
-    int64_t s64Last = 0;
 
     do {
         if (jMetrics.contains("errors") && 0 < jMetrics.value("errors", 0ULL)) {
             sRet = "error";
             break;
         }
-        if ("src.camera" == sNodeId && jMetrics.value("state", std::string()) == "error") {
+        if ("src.camera" == sNodeId && "error" == jMetrics.value("state", std::string())) {
             sRet = "error";
             break;
         }
@@ -900,14 +912,15 @@ std::string makeGraphNodeHealth(ControlContext& stCtx, const std::string& sNodeI
                 break;
             }
         }
-        if (jMetrics.contains("last_ts_ms")) {
-            s64Last = jMetrics.value("last_ts_ms", static_cast<int64_t>(0));
-            // last_ts_ms 是墙钟毫秒，与 nowMs（单调）不可比，改用 runs 是否增长判断
-            if (0 == jMetrics.value("runs", 0ULL) && 0 != s64Last) {
+        // 队列逼近容量上限时提前告警，而不是等丢消息
+        if (jMetrics.contains("cap") && 0 < jMetrics.value("cap", 0ULL)) {
+            size_t szCap = jMetrics.value("cap", static_cast<size_t>(0));
+            size_t szQueued = jMetrics.value("queued", static_cast<size_t>(0));
+
+            if (szQueued * 4 >= szCap * 3) {
                 sRet = "warn";
             }
         }
-        (void)s64Now;
         break;
     } while (0);
 
@@ -960,6 +973,11 @@ std::string handleGraph(ControlContext& stCtx) {
                        {"q.state", stOrchStats.m_szQueuedState},
                        {"q.obs", stOrchStats.m_szQueuedObservation},
                        {"q.data", stOrchStats.m_szQueuedData}};
+    jOrch["cap_cmd"] = stOrchStats.m_szCapCommand;
+    jOrch["cap_event"] = stOrchStats.m_szCapEvent;
+    jOrch["cap_state"] = stOrchStats.m_szCapState;
+    jOrch["cap_obs"] = stOrchStats.m_szCapObservation;
+    jOrch["cap_data"] = stOrchStats.m_szCapData;
 
     // 交互层/预览层是否参与装配，决定图里有没有对应节点
     if (nullptr != stCtx.m_pCfg) {
@@ -986,7 +1004,7 @@ std::string handleGraph(ControlContext& stCtx) {
         jNode["kind"] = stNode.m_sKind;
         jNode["tunable"] = stNode.m_sTunable;
         jNode["metrics"] = jMetrics;
-        jNode["health"] = makeGraphNodeHealth(stCtx, stNode.m_sId, jMetrics);
+        jNode["health"] = makeGraphNodeHealth(stNode.m_sId, jMetrics);
         jNodes.push_back(std::move(jNode));
     }
     for (szIdx = 0; szIdx < stGraph.m_vecEdges.size(); ++szIdx) {
@@ -1002,6 +1020,27 @@ std::string handleGraph(ControlContext& stCtx) {
     jRoot["nodes"] = std::move(jNodes);
     jRoot["edges"] = std::move(jEdges);
     jRoot["now_ms"] = nowMs();
+    // 总览：架构图顶部显示的一行关键数字，避免逐个点开节点找
+    jRoot["summary"] = {
+        {"fps_capture", jStats.value("fps", nlohmann::json::object()).value("capture", 0.0)},
+        {"fps_submit", jStats.value("fps", nlohmann::json::object()).value("submit", 0.0)},
+        {"e2e_ms", jStats.value("latency_ms", nlohmann::json::object()).value("e2e", 0.0)},
+        {"inflight", jStats.value("inflight", 0)},
+        {"queue_depth", jStats.value("queue", nlohmann::json::object()).value("depth", 0)},
+        {"dropped_frames", jStats.value("frames", nlohmann::json::object()).value("dropped", 0ULL)},
+        {"orch_state", stOrchStats.m_sState},
+        {"uptime_s", jStats.value("uptime_s", static_cast<int64_t>(0))},
+        {"warn_nodes", 0},
+        {"error_nodes", 0}};
+    for (szIdx = 0; szIdx < jRoot["nodes"].size(); ++szIdx) {
+        std::string sHealth = jRoot["nodes"][szIdx].value("health", std::string("ok"));
+
+        if ("warn" == sHealth) {
+            jRoot["summary"]["warn_nodes"] = jRoot["summary"]["warn_nodes"].get<int32_t>() + 1;
+        } else if ("error" == sHealth) {
+            jRoot["summary"]["error_nodes"] = jRoot["summary"]["error_nodes"].get<int32_t>() + 1;
+        }
+    }
     return jRoot.dump();
 }
 
@@ -1018,6 +1057,7 @@ std::string handleGraphNode(ControlContext& stCtx, const std::string& sNodeId) {
     nlohmann::json jOut = nlohmann::json::object();
     nlohmann::json jStats;
     nlohmann::json jOrch;
+    nlohmann::json jOrchAll;
     PersonSnapshot stSnap;
     ContextBuildConfig stCbCfg;
     std::vector<StageNodeSnapshot> vecStages;
@@ -1050,6 +1090,21 @@ std::string handleGraphNode(ControlContext& stCtx, const std::string& sNodeId) {
         if (nullptr != stCtx.m_pInteractionCfg) {
             stCbCfg.m_s32BudgetTokens = stCtx.m_pInteractionCfg->m_stDialog.m_s32StateBudgetTokens;
         }
+        jOrchAll["state"] = stOrchStats.m_sState;
+        jOrchAll["heartbeat_ms"] = stOrchStats.m_s32HeartbeatMs;
+        jOrchAll["dropped"] = stOrchStats.m_u64Dropped;
+        jOrchAll["dispatched"] = stOrchStats.m_u64Dispatched;
+        jOrchAll["no_handler"] = stOrchStats.m_u64NoHandler;
+        jOrchAll["queued"] = {{"q.cmd", stOrchStats.m_szQueuedCommand},
+                              {"q.event", stOrchStats.m_szQueuedEvent},
+                              {"q.state", stOrchStats.m_szQueuedState},
+                              {"q.obs", stOrchStats.m_szQueuedObservation},
+                              {"q.data", stOrchStats.m_szQueuedData}};
+        jOrchAll["cap_cmd"] = stOrchStats.m_szCapCommand;
+        jOrchAll["cap_event"] = stOrchStats.m_szCapEvent;
+        jOrchAll["cap_state"] = stOrchStats.m_szCapState;
+        jOrchAll["cap_obs"] = stOrchStats.m_szCapObservation;
+        jOrchAll["cap_data"] = stOrchStats.m_szCapData;
 
         jRoot["id"] = sNodeId;
 
@@ -1257,6 +1312,8 @@ std::string handleGraphNode(ControlContext& stCtx, const std::string& sNodeId) {
     jRoot["in"] = std::move(jIn);
     jRoot["out"] = std::move(jOut);
     jRoot["now_ms"] = nowMs();
+    // 节点指标一并返回：抽屉里的「节点指标」区块也要跟着刷新，否则会停在打开时的旧值
+    jRoot["metrics"] = makeGraphNodeMetrics(stCtx, sNodeId, jStats, vecStages, jOrchAll, stPool);
     return jRoot.dump(2);
 }
 
