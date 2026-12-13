@@ -212,7 +212,7 @@ struct AttentionConfig {
     float m_f32EmotionJumpWeight = 0.05F;
     float m_f32ConversationWeight = 0.05F;
     float m_f32SelfTtsWeight = -1.50F;  ///< 必须比正权重和更负，保证播报期间分数必为负
-    std::vector<std::string> m_vecWakeNames;  ///< 唤醒词（小写匹配）
+    std::vector<std::string> m_vecWakeNames;  ///< 唤醒词（小写匹配，含 ASR 常见同音误识）
 };
 
 struct InteractionConfig {

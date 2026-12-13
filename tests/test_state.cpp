@@ -619,6 +619,58 @@ void testGateHysteresisAndCooldown() {
 }
 
 /**
+ * @fn testGateAsrFinalUsesUtteranceDuration
+ * @brief 回归：ASR final 时 vad 必须用句子时长，否则分数会塌掉
+ * @return 无
+ * @details 复现线上日志：说话期间 vad=0.74 进入 attend，final 到达时实时 speaking
+ *          已结束、vad 归零，分数从 0.59 塌到 0.15，永远进不了 RESPOND
+ */
+void testGateAsrFinalUsesUtteranceDuration() {
+    nawa::AttentionConfig stCfg;
+    std::unique_ptr<nawa::IAttentionGate> upGate = nawa::createAttentionGate(stCfg);
+    nawa::GateObservation stObs;
+    nawa::GateResult stRes;
+
+    stObs.m_s64NowMs = 50000;
+    stObs.m_bFaceVisible = true;
+    stObs.m_sGaze = "camera";
+    stObs.m_u64UttSeq = 1;
+    // 16000Hz 下 20192 samples ≈ 1262ms
+    stObs.m_f32VadMs = 1262.0F;
+    stObs.m_sUttText = "那瓦听得见我吗？";  // ASR 把 nawa 识别成"那瓦"
+    stRes = upGate->evaluate(stObs);
+    check(nawa::EGateDecision::NAWA_GATE_RESPOND == stRes.m_enDecision,
+          "asr final with utterance duration responds");
+    check(stRes.m_f32Vad > 0.9F, "vad uses utterance duration not live speaking");
+    check(stRes.m_f32Name > 0.9F, "homophone 那瓦 counts as wake name");
+    return;
+}
+
+/**
+ * @fn testGateAsrFinalWithoutWakeName
+ * @brief 句子够长时，即使没叫名字也该响应
+ * @return 无
+ */
+void testGateAsrFinalWithoutWakeName() {
+    nawa::AttentionConfig stCfg;
+    std::unique_ptr<nawa::IAttentionGate> upGate = nawa::createAttentionGate(stCfg);
+    nawa::GateObservation stObs;
+    nawa::GateResult stRes;
+
+    stObs.m_s64NowMs = 60000;
+    stObs.m_bFaceVisible = true;
+    stObs.m_sGaze = "screen";
+    stObs.m_u64UttSeq = 1;
+    stObs.m_f32VadMs = 1262.0F;
+    stObs.m_sUttText = "你能听得见我吗";
+    stRes = upGate->evaluate(stObs);
+    check(0.01F > stRes.m_f32Name, "no wake name in text");
+    check(nawa::EGateDecision::NAWA_GATE_RESPOND == stRes.m_enDecision,
+          "long utterance responds regardless of wake name");
+    return;
+}
+
+/**
  * @fn testGateConfigParse
  * @brief attention 配置块能被解析并序列化
  * @return 无
@@ -664,6 +716,8 @@ int main() {
     testGateWakeNameBonus();
     testGateSeqConsumedOnce();
     testGateHysteresisAndCooldown();
+    testGateAsrFinalUsesUtteranceDuration();
+    testGateAsrFinalWithoutWakeName();
     testGateConfigParse();
     if (0 == g_s32Failed) {
         std::printf("all state tests passed\n");

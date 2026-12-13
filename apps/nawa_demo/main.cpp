@@ -775,8 +775,8 @@ int main(int argc, char** argv) {
                                });
             upOrch->setHandler(
                 nawa::EMsgKind::NAWA_MSG_EVENT, "asr.final",
-                [&upState, &upOrch, &s64LastTurnEndMs, &u64UtteranceSeq, &stPerception](
-                    const nawa::OrchestratorMessage& stMsg) {
+                [&upState, &upOrch, &s64LastTurnEndMs, &u64UtteranceSeq, &stPerception,
+                 &stCfg](const nawa::OrchestratorMessage& stMsg) {
                     nlohmann::json jPayload =
                         nlohmann::json::parse(stMsg.m_sPayload, nullptr, false);
                     std::string sText;
@@ -827,6 +827,20 @@ int main(int argc, char** argv) {
                         jObs["text"] = sText;
                         jObs["seq"] = u64Seq;
                         jObs["explicit"] = jPayload.value("explicit", false);
+                        // 关键：vad 用「这句话说了多久」而不是「此刻是否在说」。
+                        // ASR final 到达时说话已结束，若用实时 speaking 计时会立刻归零，
+                        // 导致「有文本但分数塌掉」永远进不了 RESPOND。
+                        {
+                            int32_t s32Samples = jPayload.value("samples", 0);
+                            int32_t s32Rate =
+                                stCfg.m_stInteraction.m_stAudio.m_s32SampleRate;
+
+                            if (0 < s32Samples && 0 < s32Rate) {
+                                jObs["vad_ms"] =
+                                    static_cast<double>(s32Samples) * 1000.0 /
+                                    static_cast<double>(s32Rate);
+                            }
+                        }
                         stObsMsg.m_enKind = nawa::EMsgKind::NAWA_MSG_OBSERVATION;
                         stObsMsg.m_sTopic = "asr.final";
                         stObsMsg.m_sPayload = jObs.dump();
@@ -876,9 +890,15 @@ int main(int argc, char** argv) {
                     }
 
                     stObs.m_s64NowMs = (0 != stMsg.m_s64TsMs) ? stMsg.m_s64TsMs : nowMs();
-                    stObs.m_f32VadMs = (0 != s64SpeakingStart)
-                                           ? static_cast<float>(stObs.m_s64NowMs - s64SpeakingStart)
-                                           : 0.0F;
+                    // 带文本的观测（ASR final）用句子实际时长；纯视觉观测才用实时计时
+                    if (true == jObs.contains("vad_ms")) {
+                        stObs.m_f32VadMs = jObs.value("vad_ms", 0.0F);
+                    } else {
+                        stObs.m_f32VadMs =
+                            (0 != s64SpeakingStart)
+                                ? static_cast<float>(stObs.m_s64NowMs - s64SpeakingStart)
+                                : 0.0F;
+                    }
                     stObs.m_u64UttSeq = jObs.value("seq", static_cast<uint64_t>(0));
                     stObs.m_sUttText = jObs.value("text", std::string());
                     stObs.m_bFaceVisible = bFaceVisible;

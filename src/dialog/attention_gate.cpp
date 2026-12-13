@@ -15,8 +15,9 @@
 namespace nawa {
 namespace {
 
-/// 唤醒词默认值：小写匹配
-const char* const kWakeNames[] = {"nawa", "娜瓦", "纳瓦", "nava"};
+/// 唤醒词默认值：小写匹配；含 ASR 对 "nawa" 的常见同音误识
+const char* const kWakeNames[] = {"nawa", "nava", "娜瓦", "纳瓦", "那瓦",
+                                  "那娃", "娜娃", "哪瓦", "呐瓦"};
 
 /// 情绪跳变视为显著变化的标签集合
 const char* const kArousalLabels[] = {"surprise", "anger", "fear", "sadness", "happiness"};
