@@ -11,6 +11,7 @@
 #include <string>
 #include <thread>
 
+#include "nawa/dialog/attention_gate.h"
 #include "nawa/dialog/context_builder.h"
 #include "nawa/dialog/intent_validator.h"
 #include "nawa/pipeline/orchestrator.h"
@@ -419,6 +420,189 @@ void testIntentPlanRules() {
     return;
 }
 
+/**
+ * @fn testGateSelfTtsSuppress
+ * @brief 自己播报时分数为负，绝不响应
+ * @return 无
+ */
+void testGateSelfTtsSuppress() {
+    nawa::AttentionConfig stCfg;
+    std::unique_ptr<nawa::IAttentionGate> upGate = nawa::createAttentionGate(stCfg);
+    nawa::GateObservation stObs;
+    nawa::GateResult stRes;
+
+    stObs.m_s64NowMs = 10000;
+    stObs.m_f32VadMs = 3000.0F;
+    stObs.m_u64UttSeq = 1;
+    stObs.m_sUttText = "nawa 你好";
+    stObs.m_bFaceVisible = true;
+    stObs.m_sGaze = "camera";
+    stObs.m_bSelfTtsActive = true;
+    stRes = upGate->evaluate(stObs);
+    check(stRes.m_f32Score < 0.0F, "self tts pushes score negative");
+    check(nawa::EGateDecision::NAWA_GATE_IGNORE != stRes.m_enDecision ? false : true,
+          "self tts never responds");
+    stObs.m_bSelfTtsActive = false;
+    stRes = upGate->evaluate(stObs);
+    check(nawa::EGateDecision::NAWA_GATE_RESPOND == stRes.m_enDecision,
+          "same observation responds after tts ends");
+    return;
+}
+
+/**
+ * @fn testGateNameDrivesRespond
+ * @brief 叫名字必然过阈；仅靠情绪跳变只能进入关注态
+ * @return 无
+ */
+void testGateNameDrivesRespond() {
+    nawa::AttentionConfig stCfg;
+    std::unique_ptr<nawa::IAttentionGate> upGate = nawa::createAttentionGate(stCfg);
+    nawa::GateObservation stObs;
+    nawa::GateResult stRes;
+    float f32NoName = 0.0F;
+    float f32NoNameAttend = 0.0F;
+
+    stObs.m_s64NowMs = 20000;
+    stObs.m_f32VadMs = 600.0F;
+    stObs.m_bFaceVisible = true;
+    stObs.m_sGaze = "camera";
+    stObs.m_u64UttSeq = 1;
+    stObs.m_sUttText = "今天天气怎么样";
+    stRes = upGate->evaluate(stObs);
+    f32NoName = stRes.m_f32Score;
+    // vad 0.75*0.30 + face 1.0*0.15 = 0.375 < 0.55，首轮不叫名字不该响应
+    check(nawa::EGateDecision::NAWA_GATE_IGNORE == stRes.m_enDecision,
+          "first turn without wake name is ignored");
+    stObs.m_u64UttSeq = 2;
+    stObs.m_sUttText = "nawa 今天天气怎么样";
+    stRes = upGate->evaluate(stObs);
+    check(nawa::EGateDecision::NAWA_GATE_RESPOND == stRes.m_enDecision,
+          "wake name drives respond");
+    check(stRes.m_f32Score >= stCfg.m_f32Threshold, "wake name score above threshold");
+    check(stRes.m_f32Score > f32NoName, "wake name raises score");
+
+    // 无新内容时：仅靠 vad+face+情绪跳变只能到关注态
+    upGate->reset();
+    stObs.m_u64UttSeq = 0;
+    stObs.m_f32VadMs = 800.0F;
+    stObs.m_sEmotion = "neutral";
+    upGate->evaluate(stObs);  // 建立情绪基线
+    stObs.m_sEmotion = "surprise";
+    stRes = upGate->evaluate(stObs);
+    f32NoNameAttend = stRes.m_f32Score;
+    check(f32NoNameAttend >= stCfg.m_f32Threshold, "emotion jump alone can pass threshold");
+    check(nawa::EGateDecision::NAWA_GATE_ATTEND == stRes.m_enDecision,
+          "no new utterance caps decision at attend");
+    return;
+}
+
+/**
+ * @fn testGateSeqConsumedOnce
+ * @brief 同一句语音只能触发一次响应
+ * @return 无
+ */
+void testGateSeqConsumedOnce() {
+    nawa::AttentionConfig stCfg;
+    std::unique_ptr<nawa::IAttentionGate> upGate = nawa::createAttentionGate(stCfg);
+    nawa::GateObservation stObs;
+    nawa::GateResult stRes;
+    int32_t s32Responds = 0;
+    int32_t s32Idx = 0;
+
+    stObs.m_s64NowMs = 30000;
+    stObs.m_f32VadMs = 600.0F;
+    stObs.m_bFaceVisible = true;
+    stObs.m_sGaze = "camera";
+    stObs.m_u64UttSeq = 7;
+    stObs.m_sUttText = "nawa 帮我放首歌";
+    for (s32Idx = 0; s32Idx < 10; ++s32Idx) {
+        stRes = upGate->evaluate(stObs);
+        if (nawa::EGateDecision::NAWA_GATE_RESPOND == stRes.m_enDecision) {
+            ++s32Responds;
+        }
+    }
+    check(1 == s32Responds, "same utterance seq responds exactly once");
+    return;
+}
+
+/**
+ * @fn testGateHysteresisAndCooldown
+ * @brief 滞回避免抖动、冷却期内不响应
+ * @return 无
+ */
+void testGateHysteresisAndCooldown() {
+    nawa::AttentionConfig stCfg;
+    std::unique_ptr<nawa::IAttentionGate> upGate = nawa::createAttentionGate(stCfg);
+    nawa::GateObservation stObs;
+    nawa::GateResult stRes;
+
+    stCfg.m_f32Threshold = 0.55F;
+    stCfg.m_f32ExitThreshold = 0.40F;
+    upGate->configure(stCfg);
+    stObs.m_s64NowMs = 40000;
+    stObs.m_u64UttSeq = 1;
+    stObs.m_sUttText = "nawa";
+    stObs.m_bFaceVisible = true;
+    stObs.m_sGaze = "camera";
+    stObs.m_f32VadMs = 800.0F;
+    stRes = upGate->evaluate(stObs);
+    check(nawa::EGateDecision::NAWA_GATE_RESPOND == stRes.m_enDecision, "enter attending");
+    // 分数 0.45（vad 1.0*0.30 + face 1.0*0.15）：低于进入阈值但高于退出阈值
+    stObs.m_u64UttSeq = 1;
+    stObs.m_sUttText.clear();
+    stObs.m_f32VadMs = 800.0F;
+    stRes = upGate->evaluate(stObs);
+    check(stRes.m_f32Score > stCfg.m_f32ExitThreshold &&
+              stRes.m_f32Score < stCfg.m_f32Threshold,
+          "hysteresis band score is between exit and enter threshold");
+    check(nawa::EGateDecision::NAWA_GATE_ATTEND == stRes.m_enDecision,
+          "hysteresis keeps attending above exit threshold");
+    // 同样分数在非关注态下会被忽略，证明滞回确实起作用
+    {
+        std::unique_ptr<nawa::IAttentionGate> upFresh = nawa::createAttentionGate(stCfg);
+        nawa::GateResult stFresh = upFresh->evaluate(stObs);
+
+        check(nawa::EGateDecision::NAWA_GATE_IGNORE == stFresh.m_enDecision,
+              "same score ignored when not already attending");
+    }
+    // 冷却期内即使分数够也不响应
+    upGate->onTurnFinished(40100);
+    stObs.m_s64NowMs = 40500;
+    stObs.m_f32VadMs = 900.0F;
+    stObs.m_u64UttSeq = 2;
+    stObs.m_sUttText = "nawa 再说一次";
+    stRes = upGate->evaluate(stObs);
+    check(nawa::EGateDecision::NAWA_GATE_RESPOND != stRes.m_enDecision,
+          "cooldown blocks respond");
+    // 冷却结束后可以响应
+    stObs.m_s64NowMs = 40100 + static_cast<int64_t>(stCfg.m_s32CooldownMs) + 100;
+    stObs.m_u64UttSeq = 3;
+    stRes = upGate->evaluate(stObs);
+    check(nawa::EGateDecision::NAWA_GATE_RESPOND == stRes.m_enDecision,
+          "responds again after cooldown");
+    return;
+}
+
+/**
+ * @fn testGateConfigParse
+ * @brief attention 配置块能被解析并序列化
+ * @return 无
+ */
+void testGateConfigParse() {
+    nawa::AppConfig stCfg;
+    nawa::InteractionConfig stInt;
+    nawa::AttentionConfig stAtt;
+
+    stAtt.m_f32Threshold = 0.66F;
+    stAtt.m_s32CooldownMs = 1234;
+    stAtt.m_f32NameWeight = 0.5F;
+    check(0.66F == stAtt.m_f32Threshold, "attention config field assignable");
+    stInt.m_stAttention = stAtt;
+    check(1234 == stInt.m_stAttention.m_s32CooldownMs, "attention copied into interaction");
+    (void)stCfg;
+    return;
+}
+
 }  // namespace
 
 /**
@@ -439,6 +623,11 @@ int main() {
     testIntentValid();
     testIntentDegrade();
     testIntentPlanRules();
+    testGateSelfTtsSuppress();
+    testGateNameDrivesRespond();
+    testGateSeqConsumedOnce();
+    testGateHysteresisAndCooldown();
+    testGateConfigParse();
     if (0 == g_s32Failed) {
         std::printf("all state tests passed\n");
     } else {

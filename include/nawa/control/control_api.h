@@ -42,6 +42,29 @@ struct DialogStatus {
     uint64_t m_u64Turns = 0;
 };
 
+/**
+ * @struct PerceptionCache
+ * @brief 最近一次感知观测与门控结果的缓存（供控制面只读展示）
+ */
+struct PerceptionCache {
+    mutable std::mutex m_mu;
+    bool m_bFaceVisible = false;
+    std::string m_sGaze;
+    std::string m_sEmotion;
+    int64_t m_s64SpeakingStartMs = 0;
+    bool m_bTtsActive = false;
+    uint64_t m_u64UttSeq = 0;
+    // 门控诊断：解释「为什么理 / 不理你」
+    float m_f32GateScore = 0.0F;
+    std::string m_sGateDecision = "ignore";
+    float m_f32GateVad = 0.0F;
+    float m_f32GateName = 0.0F;
+    float m_f32GateFace = 0.0F;
+    float m_f32GateEmotionJump = 0.0F;
+    float m_f32GateConversation = 0.0F;
+    float m_f32GateSelfTts = 0.0F;
+};
+
 // 控制面依赖的运行期对象集合（均由 main 持有，保证生命周期长于 HTTP 服务器）
 struct ControlContext {
     RuntimeStats* m_pStats = nullptr;
@@ -55,6 +78,7 @@ struct ControlContext {
     IDialogEngine* m_pDialog = nullptr;
     DialogStatus* m_pDialogStatus = nullptr;
     const InteractionConfig* m_pInteractionCfg = nullptr;
+    PerceptionCache* m_pPerception = nullptr;
 };
 
 /**

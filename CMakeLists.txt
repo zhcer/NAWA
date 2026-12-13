@@ -47,6 +47,7 @@ set(NAWA_CORE_SOURCES
   src/dialog/prompt_builder.cpp
   src/dialog/llm_client.cpp
   src/dialog/tts_sapi.cpp
+  src/dialog/attention_gate.cpp
   src/dialog/dialog_engine.cpp
   src/audio/wasapi_capture.cpp
   src/audio/asr_sherpa.cpp
@@ -199,7 +200,9 @@ add_executable(nawa_state_tests
   src/pipeline/orchestrator.cpp
   src/dialog/context_builder.cpp
   src/dialog/intent.cpp
-  src/dialog/intent_validator.cpp)
+  src/dialog/intent_validator.cpp
+  src/dialog/attention_gate.cpp
+  src/config/config.cpp)
 target_include_directories(nawa_state_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/include
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party)

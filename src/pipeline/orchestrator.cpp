@@ -23,7 +23,7 @@ namespace nawa {
 namespace {
 
 /// 消息类别总数
-constexpr size_t kMsgKindCount = 5;
+constexpr size_t kMsgKindCount = 6;
 
 /**
  * @fn kindToIndex
@@ -140,7 +140,8 @@ public:
         m_arrQueue[1].m_szCapacity = static_cast<size_t>(std::max(1, stCfg.m_s32MailboxCapacity));
         m_arrQueue[2].m_szCapacity = static_cast<size_t>(std::max(1, stCfg.m_s32QueryCapacity));
         m_arrQueue[3].m_szCapacity = static_cast<size_t>(std::max(1, stCfg.m_s32StateQueueCapacity));
-        m_arrQueue[4].m_szCapacity = static_cast<size_t>(std::max(1, stCfg.m_s32MailboxCapacity));
+        m_arrQueue[4].m_szCapacity = static_cast<size_t>(std::max(1, stCfg.m_s32ObservationCapacity));
+        m_arrQueue[5].m_szCapacity = static_cast<size_t>(std::max(1, stCfg.m_s32MailboxCapacity));
         m_s32WatchdogMs = std::max(100, stCfg.m_s32WatchdogMs);
         m_s32BatchMax = std::max(1, stCfg.m_s32BatchMax);
         m_s64LastPumpMs = nowMs();
@@ -251,8 +252,8 @@ public:
         size_t szIdx = 0;
         OrchestratorMessage stMsg;
 
-        // 优先级：COMMAND > EVENT > QUERY > STATE_UPDATE > DATA_READY
-        const size_t arrOrder[kMsgKindCount] = {0, 1, 2, 3, 4};
+        // 优先级：COMMAND > EVENT > QUERY > STATE_UPDATE > OBSERVATION > DATA_READY
+        const size_t arrOrder[kMsgKindCount] = {0, 1, 2, 3, 4, 5};
         while (s32Left > 0) {
             bool bTook = false;
 
@@ -287,7 +288,8 @@ public:
         stRet.m_szQueuedEvent = m_arrQueue[1].size();
         stRet.m_szQueuedQuery = m_arrQueue[2].size();
         stRet.m_szQueuedState = m_arrQueue[3].size();
-        stRet.m_szQueuedData = m_arrQueue[4].size();
+        stRet.m_szQueuedObservation = m_arrQueue[4].size();
+        stRet.m_szQueuedData = m_arrQueue[5].size();
         stRet.m_s32HeartbeatMs = static_cast<int32_t>(s64Heartbeat);
         stRet.m_u64Dispatched = m_u64Dispatched.load();
         stRet.m_u64NoHandler = m_u64NoHandler.load();

@@ -250,6 +250,34 @@ void parseInteraction(const Json& jNode, InteractionConfig& stCfg) {
         readValue(jNode["dialog"], "min_confidence", stCfg.m_stDialog.m_f32MinConfidence);
         readValue(jNode["dialog"], "reply_max_chars", stCfg.m_stDialog.m_s32ReplyMaxChars);
     }
+    if (jNode.contains("attention")) {
+        const Json& jAtt = jNode["attention"];
+
+        readValue(jAtt, "enabled", stCfg.m_stAttention.m_bEnabled);
+        readValue(jAtt, "threshold", stCfg.m_stAttention.m_f32Threshold);
+        readValue(jAtt, "exit_threshold", stCfg.m_stAttention.m_f32ExitThreshold);
+        readValue(jAtt, "cooldown_ms", stCfg.m_stAttention.m_s32CooldownMs);
+        readValue(jAtt, "conversation_window_ms", stCfg.m_stAttention.m_s32ConversationWindowMs);
+        readValue(jAtt, "vad_ms_full", stCfg.m_stAttention.m_f32VadMsFull);
+        if (jAtt.contains("weights")) {
+            const Json& jW = jAtt["weights"];
+
+            readValue(jW, "vad", stCfg.m_stAttention.m_f32VadWeight);
+            readValue(jW, "name", stCfg.m_stAttention.m_f32NameWeight);
+            readValue(jW, "face", stCfg.m_stAttention.m_f32FaceWeight);
+            readValue(jW, "emotion_jump", stCfg.m_stAttention.m_f32EmotionJumpWeight);
+            readValue(jW, "conversation", stCfg.m_stAttention.m_f32ConversationWeight);
+            readValue(jW, "self_tts", stCfg.m_stAttention.m_f32SelfTtsWeight);
+        }
+        if (jAtt.contains("wake_names") && true == jAtt["wake_names"].is_array()) {
+            stCfg.m_stAttention.m_vecWakeNames.clear();
+            for (const auto& jName : jAtt["wake_names"]) {
+                if (true == jName.is_string()) {
+                    stCfg.m_stAttention.m_vecWakeNames.push_back(jName.get<std::string>());
+                }
+            }
+        }
+    }
     return;
 }
 
@@ -299,6 +327,20 @@ Json interactionToJson(const InteractionConfig& stCfg) {
     jRet["dialog"] = {{"state_budget_tokens", stCfg.m_stDialog.m_s32StateBudgetTokens},
                       {"max_plan_steps", stCfg.m_stDialog.m_s32MaxPlanSteps},
                       {"min_confidence", stCfg.m_stDialog.m_f32MinConfidence}};
+    jRet["attention"] = {
+        {"enabled", stCfg.m_stAttention.m_bEnabled},
+        {"threshold", stCfg.m_stAttention.m_f32Threshold},
+        {"exit_threshold", stCfg.m_stAttention.m_f32ExitThreshold},
+        {"cooldown_ms", stCfg.m_stAttention.m_s32CooldownMs},
+        {"conversation_window_ms", stCfg.m_stAttention.m_s32ConversationWindowMs},
+        {"weights",
+         {{"vad", stCfg.m_stAttention.m_f32VadWeight},
+          {"name", stCfg.m_stAttention.m_f32NameWeight},
+          {"face", stCfg.m_stAttention.m_f32FaceWeight},
+          {"emotion_jump", stCfg.m_stAttention.m_f32EmotionJumpWeight},
+          {"conversation", stCfg.m_stAttention.m_f32ConversationWeight},
+          {"self_tts", stCfg.m_stAttention.m_f32SelfTtsWeight}}},
+        {"wake_names", stCfg.m_stAttention.m_vecWakeNames}};
     return jRet;
 }
 

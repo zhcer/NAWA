@@ -34,6 +34,7 @@
 #include "nawa/control/control_api.h"
 #include "nawa/control/runtime_stats.h"
 #include "nawa/control/runtime_tunables.h"
+#include "nawa/dialog/attention_gate.h"
 #include "nawa/dialog/dialog_engine.h"
 #include "nawa/dialog/intent.h"
 #include "nawa/io/frame_source.h"
@@ -521,8 +522,11 @@ int main(int argc, char** argv) {
     std::unique_ptr<nawa::IOrchestrator> upOrch;
     std::unique_ptr<nawa::IDialogEngine> upDialog;
     std::unique_ptr<nawa::IAudioTrack> upAudio;
+    std::unique_ptr<nawa::IAttentionGate> upGate;
+    nawa::PerceptionCache stPerception;
     nawa::DialogStatus stDialogStatus;
     std::atomic<int64_t> s64LastTurnEndMs{0};
+    std::atomic<uint64_t> u64UtteranceSeq{0};
     size_t szLimit = 0;
     nawa::TimePoint tpStart;
     nawa::TimePoint tpLastStat;
@@ -721,6 +725,19 @@ int main(int argc, char** argv) {
                 stCfg.m_stInteraction.m_bEnabled = false;
             }
         }
+        if (true == stCfg.m_stInteraction.m_bEnabled &&
+            true == stCfg.m_stInteraction.m_stAttention.m_bEnabled) {
+            upGate = nawa::createAttentionGate(stCfg.m_stInteraction.m_stAttention);
+            if (nullptr == upGate.get()) {
+                NAWA_LOGW("attention gate unavailable; falling back to always-respond");
+            } else {
+                NAWA_LOGI("attention gate ready: threshold=%.2f exit=%.2f cooldown=%dms",
+                          static_cast<double>(stCfg.m_stInteraction.m_stAttention.m_f32Threshold),
+                          static_cast<double>(
+                              stCfg.m_stInteraction.m_stAttention.m_f32ExitThreshold),
+                          stCfg.m_stInteraction.m_stAttention.m_s32CooldownMs);
+            }
+        }
         if (true == stCfg.m_stInteraction.m_bEnabled) {
             // 状态写入统一经中枢：音频/对话线程只投递消息，泵线程是唯一写者
             upOrch->setHandler(nawa::EMsgKind::NAWA_MSG_STATE_UPDATE, "",
@@ -757,12 +774,11 @@ int main(int argc, char** argv) {
                                });
             upOrch->setHandler(
                 nawa::EMsgKind::NAWA_MSG_EVENT, "asr.final",
-                [&upState, &upDialog, &upOrch, &s64LastTurnEndMs](
+                [&upState, &upOrch, &s64LastTurnEndMs, &u64UtteranceSeq, &stPerception](
                     const nawa::OrchestratorMessage& stMsg) {
                     nlohmann::json jPayload =
                         nlohmann::json::parse(stMsg.m_sPayload, nullptr, false);
                     std::string sText;
-                    nawa::PersonSnapshot stSnap;
 
                     if (true == jPayload.is_discarded() || nullptr == upState.get()) {
                         return;
@@ -793,24 +809,135 @@ int main(int argc, char** argv) {
                         upState->publish("emotion.conf",
                                          nawa::makeStateFloat(0.8, 0.8F, "audio", stMsg.m_s64TsMs));
                     }
-                    if (nullptr == upDialog.get()) {
+
+                    // 带上文本再发一条观测：门控的「唤醒词」信号只在 final 时才有值
+                    {
+                        nawa::OrchestratorMessage stObsMsg;
+                        nlohmann::json jObs;
+                        uint64_t u64Seq = u64UtteranceSeq.fetch_add(1) + 1;
+
+                        {
+                            std::lock_guard<std::mutex> stLock(stPerception.m_mu);
+                            stPerception.m_u64UttSeq = u64Seq;
+                            jObs["face"] = stPerception.m_bFaceVisible;
+                            jObs["gaze"] = stPerception.m_sGaze;
+                            jObs["emotion"] = stPerception.m_sEmotion;
+                        }
+                        jObs["text"] = sText;
+                        jObs["seq"] = u64Seq;
+                        jObs["explicit"] = jPayload.value("explicit", false);
+                        stObsMsg.m_enKind = nawa::EMsgKind::NAWA_MSG_OBSERVATION;
+                        stObsMsg.m_sTopic = "asr.final";
+                        stObsMsg.m_sPayload = jObs.dump();
+                        stObsMsg.m_s64TsMs = stMsg.m_s64TsMs;
+                        upOrch->post(stObsMsg);
+                    }
+                });
+
+            // 门控：感知观测 → 打分 → 满足条件才提交 LLM 回合
+            upOrch->setHandler(
+                nawa::EMsgKind::NAWA_MSG_OBSERVATION, "",
+                [&upState, &upDialog, &upOrch, &upGate, &stPerception, &u64UtteranceSeq](
+                    const nawa::OrchestratorMessage& stMsg) {
+                    nlohmann::json jObs =
+                        nlohmann::json::parse(stMsg.m_sPayload, nullptr, false);
+                    nawa::GateObservation stObs;
+                    nawa::GateResult stGate;
+                    nawa::PersonSnapshot stSnap;
+                    bool bFaceVisible = false;
+                    std::string sGaze;
+                    std::string sEmotion;
+                    int64_t s64SpeakingStart = 0;
+                    bool bTtsActive = false;
+
+                    if (true == jObs.is_discarded() || nullptr == upState.get()) {
+                        return;
+                    }
+                    bFaceVisible = jObs.value("face", false);
+                    sGaze = jObs.value("gaze", std::string());
+                    sEmotion = jObs.value("emotion", std::string());
+                    {
+                        // 用最近一次视觉观测补齐缺省字段（音频 final 触发的那条没有 face 信息时）
+                        std::lock_guard<std::mutex> stLock(stPerception.m_mu);
+
+                        if (false == jObs.contains("face")) {
+                            bFaceVisible = stPerception.m_bFaceVisible;
+                            sGaze = stPerception.m_sGaze;
+                        }
+                        if (true == sEmotion.empty()) {
+                            sEmotion = stPerception.m_sEmotion;
+                        }
+                        stPerception.m_bFaceVisible = bFaceVisible;
+                        stPerception.m_sGaze = sGaze;
+                        stPerception.m_sEmotion = sEmotion;
+                        s64SpeakingStart = stPerception.m_s64SpeakingStartMs;
+                        bTtsActive = stPerception.m_bTtsActive;
+                    }
+
+                    stObs.m_s64NowMs = (0 != stMsg.m_s64TsMs) ? stMsg.m_s64TsMs : nowMs();
+                    stObs.m_f32VadMs = (0 != s64SpeakingStart)
+                                           ? static_cast<float>(stObs.m_s64NowMs - s64SpeakingStart)
+                                           : 0.0F;
+                    stObs.m_u64UttSeq = jObs.value("seq", static_cast<uint64_t>(0));
+                    stObs.m_sUttText = jObs.value("text", std::string());
+                    stObs.m_bFaceVisible = bFaceVisible;
+                    stObs.m_sGaze = sGaze;
+                    stObs.m_sEmotion = sEmotion;
+                    stObs.m_bSelfTtsActive = bTtsActive;
+
+                    if (nullptr == upGate.get()) {
+                        // 门控未启用时退化为「有文本就响应」
+                        stGate.m_enDecision = (false == stObs.m_sUttText.empty())
+                                                  ? nawa::EGateDecision::NAWA_GATE_RESPOND
+                                                  : nawa::EGateDecision::NAWA_GATE_IGNORE;
+                    } else {
+                        stGate = upGate->evaluate(stObs);
+                    }
+                    // 显式输入（打字/调试台）是明确意图，不受门控约束
+                    if (true == jObs.value("explicit", false) && false == stObs.m_sUttText.empty()) {
+                        stGate.m_enDecision = nawa::EGateDecision::NAWA_GATE_RESPOND;
+                        stGate.m_f32Score = 1.0F;
+                    }
+                    {
+                        std::lock_guard<std::mutex> stLock(stPerception.m_mu);
+
+                        stPerception.m_f32GateScore = stGate.m_f32Score;
+                        stPerception.m_sGateDecision = nawa::gateDecisionName(stGate.m_enDecision);
+                        stPerception.m_f32GateVad = stGate.m_f32Vad;
+                        stPerception.m_f32GateName = stGate.m_f32Name;
+                        stPerception.m_f32GateFace = stGate.m_f32Face;
+                        stPerception.m_f32GateEmotionJump = stGate.m_f32EmotionJump;
+                        stPerception.m_f32GateConversation = stGate.m_f32Conversation;
+                        stPerception.m_f32GateSelfTts = stGate.m_f32SelfTts;
+                    }
+                    if (nawa::EGateDecision::NAWA_GATE_RESPOND != stGate.m_enDecision ||
+                        nullptr == upDialog.get()) {
                         return;
                     }
                     if (true == upDialog->busy()) {
-                        NAWA_LOGI("turn skipped (previous turn still running): %s", sText.c_str());
+                        NAWA_LOGI("gate=respond but dialog busy, dropped: %s",
+                                  stObs.m_sUttText.c_str());
                         return;
                     }
-                    stSnap = upState->snapshot(stMsg.m_s64TsMs, 0);
-                    if (true == upDialog->submit(stSnap, stMsg.m_s64TsMs, sText)) {
+                    stSnap = upState->snapshot(stObs.m_s64NowMs, 0);
+                    if (true == upDialog->submit(stSnap, stObs.m_s64NowMs, stObs.m_sUttText)) {
                         upState->publish("interaction.dialog_state",
                                          nawa::makeStateString("THINKING", 1.0F, "dialog",
-                                                               stMsg.m_s64TsMs));
+                                                               stObs.m_s64NowMs));
+                        upState->publish(
+                            "interaction.attention_score",
+                            nawa::makeStateFloat(static_cast<double>(stGate.m_f32Score), 1.0F,
+                                                 "gate", stObs.m_s64NowMs));
+                        NAWA_LOGI("gate=respond score=%.2f text=%s",
+                                  static_cast<double>(stGate.m_f32Score),
+                                  stObs.m_sUttText.c_str());
                     }
                 });
             upOrch->start();
         }
         if (true == stCfg.m_stInteraction.m_bEnabled && nullptr != upDialog.get()) {
-            upDialog->setTurnHandler([&stDialogStatus, &upOrch, &upState, &s64LastTurnEndMs](
+            upDialog->setTurnHandler([&stDialogStatus, &upOrch, &upState, &s64LastTurnEndMs,
+                                      &upGate, &stPerception](
                                          const nawa::DialogTurnResult& stRes) {
                 {
                     std::lock_guard<std::mutex> stLock(stDialogStatus.m_mu);
@@ -826,6 +953,9 @@ int main(int argc, char** argv) {
                     nawa::OrchestratorMessage stMsg;
 
                     s64LastTurnEndMs = nowMs();
+                    if (nullptr != upGate.get()) {
+                        upGate->onTurnFinished(s64LastTurnEndMs.load());
+                    }
                     stMsg.m_enKind = nawa::EMsgKind::NAWA_MSG_STATE_UPDATE;
                     stMsg.m_sTopic = "interaction.dialog_state";
                     stMsg.m_sPayload = "{\"text\":\"IDLE\"}";
@@ -847,9 +977,14 @@ int main(int argc, char** argv) {
         if (true == stCfg.m_stInteraction.m_bEnabled && nullptr != upOrch.get()) {
             nawa::AudioTrackCallbacks stAudioCb;
 
-            stAudioCb.m_fnSpeaking = [&upOrch](bool bSpeaking) {
+            stAudioCb.m_fnSpeaking = [&upOrch, &stPerception](bool bSpeaking) {
                 nawa::OrchestratorMessage stMsg;
 
+                {
+                    std::lock_guard<std::mutex> stLock(stPerception.m_mu);
+
+                    stPerception.m_s64SpeakingStartMs = bSpeaking ? nowMs() : 0;
+                }
                 stMsg.m_enKind = nawa::EMsgKind::NAWA_MSG_STATE_UPDATE;
                 stMsg.m_sTopic = "speech.speaking";
                 stMsg.m_sPayload = bSpeaking ? "{\"bool\":true}" : "{\"bool\":false}";
@@ -891,6 +1026,7 @@ int main(int argc, char** argv) {
         stCtl.m_pDialog = upDialog.get();
         stCtl.m_pDialogStatus = &stDialogStatus;
         stCtl.m_pInteractionCfg = &stCfg.m_stInteraction;
+        stCtl.m_pPerception = &stPerception;
 
         // 模型后端：同一模型被多个阶段引用时共享
         for (auto& stModel : stCfg.m_vecModels) {

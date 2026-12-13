@@ -750,6 +750,26 @@ std::string handleDialogState(ControlContext& stCtx) {
                               {"ts_ms", stCtx.m_pDialogStatus->m_s64TsMs},
                               {"turns", stCtx.m_pDialogStatus->m_u64Turns}};
     }
+    if (nullptr != stCtx.m_pPerception) {
+        // 门控诊断：分项展示，便于回答「为什么理 / 不理你」
+        std::lock_guard<std::mutex> stLock(stCtx.m_pPerception->m_mu);
+
+        jRoot["attention"] = {
+            {"decision", stCtx.m_pPerception->m_sGateDecision},
+            {"score", stCtx.m_pPerception->m_f32GateScore},
+            {"parts",
+             {{"vad", stCtx.m_pPerception->m_f32GateVad},
+              {"name", stCtx.m_pPerception->m_f32GateName},
+              {"face", stCtx.m_pPerception->m_f32GateFace},
+              {"emotion_jump", stCtx.m_pPerception->m_f32GateEmotionJump},
+              {"conversation", stCtx.m_pPerception->m_f32GateConversation},
+              {"self_tts", stCtx.m_pPerception->m_f32GateSelfTts}}},
+            {"perception",
+             {{"face_visible", stCtx.m_pPerception->m_bFaceVisible},
+              {"gaze", stCtx.m_pPerception->m_sGaze},
+              {"emotion", stCtx.m_pPerception->m_sEmotion},
+              {"utt_seq", stCtx.m_pPerception->m_u64UttSeq}}}};
+    }
     if (nullptr != stCtx.m_pState) {
         stSnap = stCtx.m_pState->snapshot(nowMs(), 0);
         for (const auto& stPair : stSnap.m_mapFields) {
@@ -795,7 +815,9 @@ std::string handleDialogInput(ControlContext& stCtx, const std::string& sBody) {
         }
         stMsg.m_enKind = EMsgKind::NAWA_MSG_EVENT;
         stMsg.m_sTopic = "asr.final";
-        stMsg.m_sPayload = nlohmann::json({{"text", sText}, {"conf", 1.0}}).dump();
+        // explicit=true：打字输入是明确意图，门控应直接放行
+        stMsg.m_sPayload =
+            nlohmann::json({{"text", sText}, {"conf", 1.0}, {"explicit", true}}).dump();
         stMsg.m_s64TsMs = nowMs();
         jOut["accepted"] = stCtx.m_pOrch->post(stMsg);
     } while (0);

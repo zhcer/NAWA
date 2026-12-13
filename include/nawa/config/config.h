@@ -189,6 +189,27 @@ struct DialogConfig {
     int32_t m_s32ReplyMaxChars = 200;
 };
 
+/**
+ * @struct AttentionConfig
+ * @brief 注意力门控：决定何时把人物状态送进 LLM
+ * @details score = Σ(wᵢ·sᵢ)，正权重和 1.20；self_tts 为负权重用于一票否决
+ */
+struct AttentionConfig {
+    bool m_bEnabled = true;
+    float m_f32Threshold = 0.55f;       ///< 进入关注/响应的阈值
+    float m_f32ExitThreshold = 0.40f;   ///< 滞回退出阈值（低于它才离开关注态）
+    int32_t m_s32CooldownMs = 5000;     ///< 回合结束后的冷却时间
+    int32_t m_s32ConversationWindowMs = 30000;  ///< 会话延续窗口
+    float m_f32VadMsFull = 800.0F;      ///< 语音持续多久算满分
+    float m_f32VadWeight = 0.30F;
+    float m_f32NameWeight = 0.40F;
+    float m_f32FaceWeight = 0.15F;
+    float m_f32EmotionJumpWeight = 0.15F;
+    float m_f32ConversationWeight = 0.20F;
+    float m_f32SelfTtsWeight = -1.00F;
+    std::vector<std::string> m_vecWakeNames;  ///< 唤醒词（小写匹配）
+};
+
 struct InteractionConfig {
     bool m_bEnabled = true;
     bool m_bHalfDuplex = true;  // 播放时禁用 ASR（打断靠显式命令）
@@ -199,6 +220,7 @@ struct InteractionConfig {
     FaceConfig m_stFace;
     TtsConfig m_stTts;
     DialogConfig m_stDialog;
+    AttentionConfig m_stAttention;
 };
 
 struct AppConfig {

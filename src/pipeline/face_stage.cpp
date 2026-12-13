@@ -116,6 +116,8 @@ public:
             if (nullptr == m_pOrch) {
                 break;
             }
+            // 无论检测结果如何都要发一条观测：门控需要知道"当前有没有脸"
+            postObservation(stObs, s64Ts);
             // 检测抖动抑制：连续多帧没脸才认为人离开，避免 present 字段高频翻转
             if (true == stObs.m_bFaceVisible) {
                 m_s32MissCount = 0;
@@ -141,6 +143,28 @@ public:
     }
 
 private:
+    /**
+     * @fn postObservation
+     * @brief 投递一条感知观测（供门控使用，不含文本）
+     * @param[in] stObs 本帧观测
+     * @param[in] s64Ts 时间戳
+     * @return 无
+     */
+    void postObservation(const FaceObservation& stObs, int64_t s64Ts) {
+        OrchestratorMessage stMsg;
+        char achBuf[256] = {0};
+
+        std::snprintf(achBuf, sizeof(achBuf), "{\"face\":%s,\"gaze\":\"%s\",\"emotion\":\"%s\"}",
+                      (true == stObs.m_bFaceVisible) ? "true" : "false",
+                      stObs.m_sGaze.c_str(), stObs.m_sEmotion.c_str());
+        stMsg.m_enKind = EMsgKind::NAWA_MSG_OBSERVATION;
+        stMsg.m_sTopic = "perception";
+        stMsg.m_sPayload = achBuf;
+        stMsg.m_s64TsMs = s64Ts;
+        m_pOrch->post(stMsg);
+        return;
+    }
+
     /**
      * @fn updateHold
      * @brief 维护情绪持续时长

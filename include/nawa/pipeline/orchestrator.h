@@ -18,11 +18,12 @@ namespace nawa {
  * @brief 消息类别；每类一条独立有界队列
  */
 enum class EMsgKind : uint8_t {
-    NAWA_MSG_COMMAND = 0,    ///< 切源 / 启停 / 取消 / 热改
-    NAWA_MSG_EVENT,          ///< 语音起止 / ASR / TTS / 工具结果
-    NAWA_MSG_QUERY,          ///< 同步查询：快照 / 统计
-    NAWA_MSG_STATE_UPDATE,   ///< 字段级状态更新
-    NAWA_MSG_DATA_READY      ///< 数据面就绪（payload 携带句柄标识，不搬运数据）
+    NAWA_MSG_COMMAND = 0,   ///< 切源 / 启停 / 取消 / 热改
+    NAWA_MSG_EVENT,         ///< 语音起止 / ASR / TTS / 工具结果
+    NAWA_MSG_QUERY,         ///< 同步查询：快照 / 统计
+    NAWA_MSG_STATE_UPDATE,  ///< 字段级状态更新
+    NAWA_MSG_OBSERVATION,   ///< 感知观测（驱动门控，可丢弃）
+    NAWA_MSG_DATA_READY     ///< 数据面就绪（payload 携带句柄标识，不搬运数据）
 };
 
 /**
@@ -48,6 +49,7 @@ struct OrchestratorStats {
     size_t m_szQueuedEvent = 0;
     size_t m_szQueuedQuery = 0;
     size_t m_szQueuedState = 0;
+    size_t m_szQueuedObservation = 0;
     size_t m_szQueuedData = 0;
     uint64_t m_u64Dropped = 0;
     uint64_t m_u64Dispatched = 0;
@@ -61,6 +63,7 @@ struct OrchestratorStats {
 struct OrchestratorConfig {
     int32_t m_s32MailboxCapacity = 64;
     int32_t m_s32StateQueueCapacity = 256;
+    int32_t m_s32ObservationCapacity = 64;
     int32_t m_s32QueryCapacity = 32;
     int32_t m_s32WatchdogMs = 2000;
     int32_t m_s32BatchMax = 64;
