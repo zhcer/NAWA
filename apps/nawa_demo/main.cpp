@@ -127,7 +127,7 @@ int32_t resolveInteractionPaths(nawa::AppConfig& stCfg,
         }
         sResolved = resolveExisting(*pPath, vecRoots);
         if (sResolved != *pPath) {
-            NAWA_LOGI("interaction path resolved: %s -> %s", pPath->c_str(), sResolved.c_str());
+            NAWA_LOGD("interaction path resolved: %s -> %s", pPath->c_str(), sResolved.c_str());
             *pPath = sResolved;
         }
         if (false == std::filesystem::exists(std::filesystem::u8path(*pPath))) {
@@ -693,7 +693,8 @@ int main(int argc, char** argv) {
 
         // 上报层
         if ("stdout" == stCfg.m_stReport.m_sType) {
-            upReporter = nawa::createStdoutReporter();
+            upReporter = nawa::createStdoutReporter(stCfg.m_stReport.m_bStdoutVerbose,
+                                                   stCfg.m_stReport.m_s32StdoutEveryN);
         } else {
             upReporter = nawa::createHttpReporter(stCfg.m_stReport.m_stHttp);
         }
@@ -1234,7 +1235,9 @@ int main(int argc, char** argv) {
             ++u64Submitted;
             stStats.onFrameSubmitted();
 
-            if (nawa::now() - tpLastStat >= std::chrono::seconds(1)) {
+            if (0 < stCfg.m_stLogging.m_s32StatsIntervalMs &&
+                nawa::now() - tpLastStat >=
+                    std::chrono::milliseconds(stCfg.m_stLogging.m_s32StatsIntervalMs)) {
                 stPoolStats = upPool->getStats();
                 NAWA_LOGI("capture=%llu submit=%llu done=%llu inflight=%zu drop=%llu queue=%zu fps=%.1f",
                           static_cast<unsigned long long>(u64Captured),
@@ -1242,9 +1245,13 @@ int main(int argc, char** argv) {
                           static_cast<unsigned long long>(upRuntime->getCompletedFrames()),
                           upRuntime->getInflight(), static_cast<unsigned long long>(u64Dropped),
                           stPoolStats.m_szQueued,
-                          static_cast<double>(u64Submitted - u64LastSubmitted));
-                stStats.setFps(static_cast<double>(u64Captured - u64LastCaptured),
-                               static_cast<double>(u64Submitted - u64LastSubmitted));
+                          static_cast<double>(u64Submitted - u64LastSubmitted) * 1000.0 /
+                              static_cast<double>(stCfg.m_stLogging.m_s32StatsIntervalMs));
+                stStats.setFps(
+                    static_cast<double>(u64Captured - u64LastCaptured) * 1000.0 /
+                        static_cast<double>(stCfg.m_stLogging.m_s32StatsIntervalMs),
+                    static_cast<double>(u64Submitted - u64LastSubmitted) * 1000.0 /
+                        static_cast<double>(stCfg.m_stLogging.m_s32StatsIntervalMs));
                 stStats.setBacklog(upRuntime->getInflight(), stPoolStats.m_szQueued,
                                    upSource->getFreeSlots(), upSource->getSlotCount());
                 stStats.setCompleted(upRuntime->getCompletedFrames());

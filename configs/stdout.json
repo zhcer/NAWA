@@ -30,6 +30,6 @@
     "webrtc_enabled": false,
     "webrtc_port": 8082
   },
-  "report": { "type": "stdout" },
-  "logging": { "level": "info" }
+  "report": { "type": "stdout", "stdout_verbose": false, "stdout_every_n": 30 },
+  "logging": { "level": "info", "stats_interval_ms": 5000 }
 }

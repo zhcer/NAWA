@@ -434,6 +434,8 @@ bool loadConfig(const std::string& sPath, AppConfig& stOut, std::string& sErr) {
 
         if (jRoot.contains("report")) {
             readValue(jRoot["report"], "type", stOut.m_stReport.m_sType);
+            readValue(jRoot["report"], "stdout_verbose", stOut.m_stReport.m_bStdoutVerbose);
+            readValue(jRoot["report"], "stdout_every_n", stOut.m_stReport.m_s32StdoutEveryN);
             parseHttp(jRoot["report"].value("http", jEmpty), stOut.m_stReport.m_stHttp);
         }
         if (jRoot.contains("preview")) {
@@ -444,6 +446,7 @@ bool loadConfig(const std::string& sPath, AppConfig& stOut, std::string& sErr) {
             readValue(jRoot["logging"], "file_enabled", stOut.m_stLogging.m_bFileEnabled);
             readValue(jRoot["logging"], "file_dir", stOut.m_stLogging.m_sFileDir);
             readValue(jRoot["logging"], "buffer_lines", stOut.m_stLogging.m_s32BufferLines);
+            readValue(jRoot["logging"], "stats_interval_ms", stOut.m_stLogging.m_s32StatsIntervalMs);
         }
         if (jRoot.contains("interaction")) {
             parseInteraction(jRoot["interaction"], stOut.m_stInteraction);
@@ -555,6 +558,8 @@ std::string configToJson(const AppConfig& stCfg) {
     jRoot["pipeline"] = {{"stages", std::move(jStages)}};
     jRoot["report"] = {
         {"type", stCfg.m_stReport.m_sType},
+        {"stdout_verbose", stCfg.m_stReport.m_bStdoutVerbose},
+        {"stdout_every_n", stCfg.m_stReport.m_s32StdoutEveryN},
         {"http", {{"url", stCfg.m_stReport.m_stHttp.m_sUrl},
                   {"batch_max", stCfg.m_stReport.m_stHttp.m_s32BatchMax},
                   {"flush_interval_ms", stCfg.m_stReport.m_stHttp.m_s32FlushIntervalMs},
@@ -565,7 +570,8 @@ std::string configToJson(const AppConfig& stCfg) {
     jRoot["logging"] = {{"level", stCfg.m_stLogging.m_sLevel},
                         {"file_enabled", stCfg.m_stLogging.m_bFileEnabled},
                         {"file_dir", stCfg.m_stLogging.m_sFileDir},
-                        {"buffer_lines", stCfg.m_stLogging.m_s32BufferLines}};
+                        {"buffer_lines", stCfg.m_stLogging.m_s32BufferLines},
+                        {"stats_interval_ms", stCfg.m_stLogging.m_s32StatsIntervalMs}};
     jRoot["preview"] = {{"enabled", stCfg.m_stPreview.m_bEnabled},
                         {"width", stCfg.m_stPreview.m_s32Width},
                         {"height", stCfg.m_stPreview.m_s32Height},

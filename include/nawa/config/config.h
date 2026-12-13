@@ -88,6 +88,8 @@ struct HttpReportConfig {
 struct ReportConfig {
     std::string m_sType = "http";  // http | stdout
     HttpReportConfig m_stHttp;
+    bool m_bStdoutVerbose = false;  // true = 完整 JSONL（调试用）；false = 一行摘要
+    int32_t m_s32StdoutEveryN = 30;  // 每 N 帧输出一次；<=1 表示每帧
 };
 
 struct LoggingConfig {
@@ -95,6 +97,7 @@ struct LoggingConfig {
     bool m_bFileEnabled = true;        // 是否落盘
     std::string m_sFileDir = "../logs";  // 相对路径按配置文件所在目录展开
     int32_t m_s32BufferLines = 2000;   // 内存环形缓冲行数（供网页实时日志）
+    int32_t m_s32StatsIntervalMs = 5000;  // 运行统计日志间隔（0 表示关闭）
 };
 
 // 预览/推流层配置（旁路，不影响主流水线）

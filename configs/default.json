@@ -76,5 +76,10 @@
       "fallback_file": ""
     }
   },
-  "logging": { "level": "info", "file_enabled": true, "file_dir": "../logs" }
+  "logging": {
+    "level": "info",
+    "file_enabled": true,
+    "file_dir": "../logs",
+    "stats_interval_ms": 5000
+  }
 }

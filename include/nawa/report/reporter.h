@@ -50,9 +50,11 @@ public:
 /**
  * @fn createStdoutReporter
  * @brief 创建标准输出上报器（调试用）
+ * @param[in] bVerbose true = 完整 JSONL；false = 一行摘要（默认）
+ * @param[in] s32EveryN 每 N 帧输出一次；<=1 表示每帧
  * @return 上报器实例
  */
-std::unique_ptr<IReporter> createStdoutReporter();
+std::unique_ptr<IReporter> createStdoutReporter(bool bVerbose = false, int32_t s32EveryN = 30);
 
 /**
  * @fn createHttpReporter

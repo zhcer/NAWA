@@ -286,6 +286,8 @@ private:
             try {
                 stOptions.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
                 stOptions.SetIntraOpNumThreads(1);
+                // 只保留错误级：默认 W 级会刷出 EP 配置类告警
+                stOptions.SetLogSeverityLevel(ORT_LOGGING_LEVEL_ERROR);
                 m_upSession = std::make_unique<Ort::Session>(*m_upEnv,
                                                             widen(stOpt.m_sModelPath).c_str(),
                                                             stOptions);
@@ -331,7 +333,7 @@ private:
             }
 
             for (const auto& stDevice : vecDevices) {
-                NAWA_LOGI("onnx: ep device '%s' vendor='%s'",
+                NAWA_LOGD("onnx: ep device '%s' vendor='%s'",
                           (nullptr != stDevice.EpName()) ? stDevice.EpName() : "?",
                           (nullptr != stDevice.EpVendor()) ? stDevice.EpVendor() : "?");
                 // 插件注册后提供者名称为 "CUDAExecutionProvider"
@@ -348,6 +350,7 @@ private:
             try {
                 stOptions.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
                 stOptions.SetIntraOpNumThreads(1);
+                stOptions.SetLogSeverityLevel(ORT_LOGGING_LEVEL_ERROR);
                 mapOptions["device_id"] = std::to_string(stOpt.m_s32GpuId);
                 // 默认 EXHAUSTIVE 会对每个卷积做实测选优，小模型上开销极大
                 mapOptions["cudnn_conv_algo_search"] = "HEURISTIC";
