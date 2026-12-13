@@ -53,6 +53,7 @@ struct PerceptionCache {
     std::string m_sEmotion;
     int64_t m_s64SpeakingStartMs = 0;
     bool m_bTtsActive = false;
+    int64_t m_s64TtsEndMs = 0;  ///< 播报结束时刻，用于自回声保护窗口
     uint64_t m_u64UttSeq = 0;
     // 门控诊断：解释「为什么理 / 不理你」
     float m_f32GateScore = 0.0F;

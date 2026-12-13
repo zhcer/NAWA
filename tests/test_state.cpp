@@ -600,17 +600,28 @@ void testGateHysteresisAndCooldown() {
         check(nawa::EGateDecision::NAWA_GATE_IGNORE == stFresh.m_enDecision,
               "same score ignored when not already attending");
     }
-    // 冷却期内即使分数够也不响应
+    // 冷却期内：没有新语音时不响应
     upGate->onTurnFinished(40100);
     stObs.m_s64NowMs = 40500;
     stObs.m_f32VadMs = 900.0F;
+    stObs.m_u64UttSeq = 1;  // 已消费过的 seq
+    stObs.m_sUttText.clear();
+    stRes = upGate->evaluate(stObs);
+    check(nawa::EGateDecision::NAWA_GATE_RESPOND != stRes.m_enDecision,
+          "cooldown blocks respond without new utterance");
+    // 但用户明确说了新的一句话时，冷却不该拦（seq 机制已防重复）
     stObs.m_u64UttSeq = 2;
     stObs.m_sUttText = "nawa 再说一次";
     stRes = upGate->evaluate(stObs);
-    check(nawa::EGateDecision::NAWA_GATE_RESPOND != stRes.m_enDecision,
-          "cooldown blocks respond");
-    // 冷却结束后可以响应
+    check(nawa::EGateDecision::NAWA_GATE_RESPOND == stRes.m_enDecision,
+          "new utterance bypasses cooldown");
+    // 同一句在冷却期外也只消费一次
     stObs.m_s64NowMs = 40100 + static_cast<int64_t>(stCfg.m_s32CooldownMs) + 100;
+    stObs.m_u64UttSeq = 2;
+    stRes = upGate->evaluate(stObs);
+    check(nawa::EGateDecision::NAWA_GATE_RESPOND != stRes.m_enDecision,
+          "already consumed utterance does not respond again");
+    // 冷却结束后可以响应
     stObs.m_u64UttSeq = 3;
     stRes = upGate->evaluate(stObs);
     check(nawa::EGateDecision::NAWA_GATE_RESPOND == stRes.m_enDecision,

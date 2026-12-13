@@ -139,14 +139,23 @@ public:
             stRet.m_f32Score = std::min(stRet.m_f32Score, -1.0F);
         }
 
-        // 冷却期内绝不响应（但保留分数供调试台展示）
+        // 冷却期内默认不主动发起，但要区分两种情况：
+        //  - 没有新语音：只是感知持续刷新，保持/降到关注态即可
+        //  - 有新的整句语音且分数达标：这是用户的新意图，必须立即响应，
+        //    否则「它答完我马上接话」会被冷却吃掉（实测 6s 播报 + 5s 冷却 = 11s 无响应）
         bInCooldown = (s64SinceTurnEnd >= 0) &&
                       (s64SinceTurnEnd < static_cast<int64_t>(m_stCfg.m_s32CooldownMs));
         if (true == bInCooldown) {
-            stRet.m_enDecision = (stRet.m_f32Score >= m_stCfg.m_f32Threshold)
-                                     ? EGateDecision::NAWA_GATE_ATTEND
-                                     : EGateDecision::NAWA_GATE_IGNORE;
-            m_bAttending = (EGateDecision::NAWA_GATE_ATTEND == stRet.m_enDecision);
+            if (true == bHasNewUtt && stRet.m_f32Score >= m_stCfg.m_f32Threshold) {
+                stRet.m_enDecision = EGateDecision::NAWA_GATE_RESPOND;
+                m_u64ConsumedSeq = stObs.m_u64UttSeq;
+                m_bAttending = true;
+            } else {
+                stRet.m_enDecision = (stRet.m_f32Score >= m_stCfg.m_f32Threshold)
+                                         ? EGateDecision::NAWA_GATE_ATTEND
+                                         : EGateDecision::NAWA_GATE_IGNORE;
+                m_bAttending = (EGateDecision::NAWA_GATE_ATTEND == stRet.m_enDecision);
+            }
             m_stLast = stRet;
             rememberLabel(stObs.m_sEmotion);
             return stRet;

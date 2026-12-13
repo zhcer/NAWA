@@ -34,6 +34,9 @@ struct DialogTurnResult {
 /// 回合完成回调（在对话线程触发）
 using TurnHandler = std::function<void(const DialogTurnResult&)>;
 
+/// 播报状态回调：进入/离开 TTS 播报（在对话线程触发）
+using TtsStateHandler = std::function<void(bool bActive)>;
+
 /**
  * @class IDialogEngine
  * @brief 对话回合执行器
@@ -80,6 +83,15 @@ public:
      * @return 无
      */
     virtual void setTurnHandler(TurnHandler fnHandler) = 0;
+
+    /**
+     * @fn setTtsStateHandler
+     * @brief 注册播报状态回调
+     * @param[in] fnHandler 回调；true=开始播报，false=播报结束
+     * @return 无
+     * @details 门控用它实现 self_tts 否决：播报期间绝不能把自己的话当用户输入
+     */
+    virtual void setTtsStateHandler(TtsStateHandler fnHandler) = 0;
 
     /**
      * @fn reset

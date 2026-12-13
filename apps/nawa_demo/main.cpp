@@ -51,8 +51,9 @@ namespace {
 
 std::atomic<bool> g_bStop{false};
 
-/// 半双工自回声保护窗口：TTS 结束后这段时间内的识别结果直接丢弃
-constexpr int64_t kSelfEchoGuardMs = 1200;
+/// 自回声保护窗口：TTS 结束 / 回合结束后这段时间内的识别结果直接丢弃
+/// 需要覆盖 VAD 的 min_silence_ms(500) + 余量，否则会把自己刚说的话当成用户输入
+constexpr int64_t kSelfEchoGuardMs = 1500;
 /**
  * @fn getExeDirPath
  * @brief 获取可执行文件所在目录
@@ -784,7 +785,29 @@ int main(int argc, char** argv) {
                     if (true == jPayload.is_discarded() || nullptr == upState.get()) {
                         return;
                     }
-                    // 半双工：刚播报完的一小段时间内丢弃识别结果，避免把自己的话当成用户输入
+                    // 半双工：播报中或刚播报完，丢弃识别结果，避免把自己的话当成用户输入。
+                    // ASR final 通常滞后于 TTS 结束（VAD 需等静音），所以要覆盖 播报中 + 结束后窗口。
+                    {
+                        bool bTtsActive = false;
+                        int64_t s64TtsEndMs = 0;
+
+                        {
+                            std::lock_guard<std::mutex> stLock(stPerception.m_mu);
+
+                            bTtsActive = stPerception.m_bTtsActive;
+                            s64TtsEndMs = stPerception.m_s64TtsEndMs;
+                        }
+                        if (true == bTtsActive) {
+                            NAWA_LOGI("asr dropped (tts still speaking): %s",
+                                      jPayload.value("text", std::string()).c_str());
+                            return;
+                        }
+                        if (0 < s64TtsEndMs && nowMs() - s64TtsEndMs < kSelfEchoGuardMs) {
+                            NAWA_LOGI("asr dropped (self-echo guard, %lld ms after tts)",
+                                      static_cast<long long>(nowMs() - s64TtsEndMs));
+                            return;
+                        }
+                    }
                     if (nowMs() - s64LastTurnEndMs.load() < kSelfEchoGuardMs) {
                         NAWA_LOGI("asr dropped (self-echo guard)");
                         return;
@@ -999,6 +1022,17 @@ int main(int argc, char** argv) {
                     stMsg.m_sPayload = "{\"text\":\"IDLE\"}";
                     stMsg.m_s64TsMs = stRes.m_s64TsMs;
                     upOrch->post(stMsg);
+                }
+            });
+            // 播报状态 → 门控 self_tts 否决；同时作为 ASR 丢弃窗口的起点
+            upDialog->setTtsStateHandler([&stPerception](bool bActive) {
+                std::lock_guard<std::mutex> stLock(stPerception.m_mu);
+
+                stPerception.m_bTtsActive = bActive;
+                if (true == bActive) {
+                    NAWA_LOGI("tts: speaking started (gate self_tts active)");
+                } else {
+                    stPerception.m_s64TtsEndMs = nowMs();
                 }
             });
             std::string sDialogErr;

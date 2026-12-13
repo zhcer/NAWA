@@ -171,6 +171,19 @@ public:
     }
 
     /**
+     * @fn setTtsStateHandler
+     * @brief 注册播报状态回调
+     * @param[in] fnHandler 回调
+     * @return 无
+     */
+    void setTtsStateHandler(TtsStateHandler fnHandler) override {
+        std::lock_guard<std::mutex> stLock(m_muHandler);
+
+        m_fnTtsState = std::move(fnHandler);
+        return;
+    }
+
+    /**
      * @fn reset
      * @brief 清空历史
      * @return 无
@@ -288,7 +301,10 @@ private:
                        stRes.m_sReply.c_str());
             if (nullptr != m_upTts.get() && false == stRes.m_sReply.empty() &&
                 EIntentAct::NAWA_ACT_NOOP != stRes.m_stIntent.m_enAct) {
+                // 播报前通知：门控据此把 self_tts 置为否决，避免自己的声音触发新回合
+                notifyTtsState(true);
                 m_upTts->speak(stRes.m_sReply);
+                notifyTtsState(false);
             }
         }
         {
@@ -297,6 +313,25 @@ private:
         }
         if (true == static_cast<bool>(fnHandler)) {
             fnHandler(stRes);
+        }
+        return;
+    }
+
+    /**
+     * @fn notifyTtsState
+     * @brief 通知播报状态变化
+     * @param[in] bActive true=开始播报
+     * @return 无
+     */
+    void notifyTtsState(bool bActive) {
+        TtsStateHandler fnHandler;
+
+        {
+            std::lock_guard<std::mutex> stLock(m_muHandler);
+            fnHandler = m_fnTtsState;
+        }
+        if (true == static_cast<bool>(fnHandler)) {
+            fnHandler(bActive);
         }
         return;
     }
@@ -344,6 +379,7 @@ private:
     std::deque<TurnJob> m_deqJobs;
     std::vector<ChatMessage> m_vecHistory;
     TurnHandler m_fnHandler;
+    TtsStateHandler m_fnTtsState;
     std::unique_ptr<std::thread> m_upWorker;
     std::atomic<bool> m_bStop{false};
     std::atomic<bool> m_bRunning{false};
