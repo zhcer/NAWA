@@ -23,11 +23,15 @@
 #include "nawa/control/command_queue.h"
 #include "nawa/control/runtime_stats.h"
 #include "nawa/control/runtime_tunables.h"
+#include "nawa/control/topology.h"
+#include "nawa/dialog/context_builder.h"
 #include "nawa/dialog/dialog_engine.h"
 #include "nawa/io/video_devices.h"
 #include "nawa/pipeline/orchestrator.h"
+#include "nawa/pipeline/runtime.h"
 #include "nawa/preview/mjpeg_sink.h"
 #include "nawa/preview/preview_hub.h"
+#include "nawa/sched/thread_pool.h"
 #include "nawa/state/iperson_state_store.h"
 
 namespace nawa {
@@ -720,6 +724,543 @@ nlohmann::json stateValueToJson(const StateValue& stValue) {
 }
 
 /**
+ * @fn findStageSnapshot
+ * @brief 从运行时的节点快照里按阶段 id 查找
+ * @param[in] vecNodes 节点快照列表
+ * @param[in] sStageId 阶段 id
+ * @return 找到返回副本，否则返回空快照
+ */
+StageNodeSnapshot findStageSnapshot(const std::vector<StageNodeSnapshot>& vecNodes,
+                                    const std::string& sStageId) {
+    StageNodeSnapshot stRet;
+    size_t szIdx = 0;
+
+    for (szIdx = 0; szIdx < vecNodes.size(); ++szIdx) {
+        if (sStageId == vecNodes[szIdx].m_sId) {
+            stRet = vecNodes[szIdx];
+            break;
+        }
+    }
+    return stRet;
+}
+
+/**
+ * @fn makeGraphNodeMetrics
+ * @brief 组装单个节点的运行指标
+ * @param[in] stCtx 控制面上下文
+ * @param[in] sNodeId 节点 id
+ * @param[in] jStats /api/stats 已解析结果（避免重复序列化）
+ * @param[in] vecStages 帧图节点快照
+ * @param[in] jOrch 中枢统计
+ * @param[in] stPool 线程池统计
+ * @return 指标 JSON
+ */
+nlohmann::json makeGraphNodeMetrics(ControlContext& stCtx, const std::string& sNodeId,
+                                   const nlohmann::json& jStats,
+                                   const std::vector<StageNodeSnapshot>& vecStages,
+                                   const nlohmann::json& jOrch, const ThreadPoolStats& stPool) {
+    nlohmann::json jRet = nlohmann::json::object();
+    StageNodeSnapshot stStage;
+    std::string sStageId;
+
+    do {
+        if (0 == sNodeId.compare(0, 6, "stage:")) {
+            sStageId = sNodeId.substr(6);
+            stStage = findStageSnapshot(vecStages, sStageId);
+            jRet["runs"] = stStage.m_u64Runs;
+            jRet["errors"] = stStage.m_u64Errors;
+            jRet["ms_last"] = stStage.m_s64LastMs;
+            jRet["ms_avg"] = stStage.m_s64AvgMs;
+            jRet["last_ts_ms"] = stStage.m_s64LastTsMs;
+            break;
+        }
+        if ("src.camera" == sNodeId) {
+            jRet["fps_capture"] = jStats.value("fps", nlohmann::json::object())
+                                      .value("capture", 0.0);
+            jRet["state"] = jStats.value("source", nlohmann::json::object())
+                                .value("state", std::string());
+            break;
+        }
+        if ("pre.nv12" == sNodeId) {
+            jRet["fps_submit"] = jStats.value("fps", nlohmann::json::object()).value("submit", 0.0);
+            break;
+        }
+        if ("sched.pool" == sNodeId) {
+            jRet["submitted"] = stPool.m_u64Submitted;
+            jRet["executed"] = stPool.m_u64Executed;
+            jRet["rejected"] = stPool.m_u64Rejected;
+            jRet["queued"] = stPool.m_szQueued;
+            break;
+        }
+        if ("sched.dag" == sNodeId) {
+            jRet["inflight"] = (nullptr != stCtx.m_pRuntime) ? stCtx.m_pRuntime->getInflight() : 0;
+            jRet["completed"] =
+                (nullptr != stCtx.m_pRuntime) ? stCtx.m_pRuntime->getCompletedFrames() : 0;
+            break;
+        }
+        if ("orch.pump" == sNodeId) {
+            jRet = jOrch;
+            break;
+        }
+        if ("gate" == sNodeId) {
+            if (nullptr != stCtx.m_pPerception) {
+                std::lock_guard<std::mutex> stLock(stCtx.m_pPerception->m_mu);
+
+                jRet["decision"] = stCtx.m_pPerception->m_sGateDecision;
+                jRet["score"] = stCtx.m_pPerception->m_f32GateScore;
+                jRet["utt_seq"] = stCtx.m_pPerception->m_u64UttSeq;
+            }
+            break;
+        }
+        if (0 == sNodeId.compare(0, 2, "q.")) {
+            jRet["queued"] = jOrch.value("queued", nlohmann::json::object()).value(sNodeId, 0);
+            jRet["dropped"] = jOrch.value("dropped", 0ULL);
+            break;
+        }
+        if ("preview" == sNodeId) {
+            jRet = jStats.value("preview", nlohmann::json::object());
+            break;
+        }
+        if ("http.report" == sNodeId) {
+            jRet["type"] = jStats.value("report", nlohmann::json::object())
+                               .value("type", std::string());
+            break;
+        }
+        if ("src.audio" == sNodeId || "asr" == sNodeId || "tts" == sNodeId) {
+            if (nullptr != stCtx.m_pPerception) {
+                std::lock_guard<std::mutex> stLock(stCtx.m_pPerception->m_mu);
+
+                jRet["speaking"] = (0 != stCtx.m_pPerception->m_s64SpeakingStartMs);
+                jRet["tts_active"] = stCtx.m_pPerception->m_bTtsActive;
+            }
+            break;
+        }
+        if ("llm" == sNodeId || "dialog.turn" == sNodeId) {
+            if (nullptr != stCtx.m_pDialogStatus) {
+                std::lock_guard<std::mutex> stLock(stCtx.m_pDialogStatus->m_mu);
+
+                jRet["turns"] = stCtx.m_pDialogStatus->m_u64Turns;
+                jRet["latency_ms"] = stCtx.m_pDialogStatus->m_s32LatencyMs;
+                jRet["ok"] = stCtx.m_pDialogStatus->m_bOk;
+            }
+            if (nullptr != stCtx.m_pDialog) {
+                jRet["busy"] = stCtx.m_pDialog->busy();
+            }
+            break;
+        }
+        if ("state.store" == sNodeId || "state.snapshot" == sNodeId) {
+            if (nullptr != stCtx.m_pState) {
+                PersonSnapshot stSnap = stCtx.m_pState->snapshot(nowMs(), 0);
+
+                jRet["valid_fields"] = stSnap.m_mapFields.size();
+                jRet["missing_fields"] = stSnap.m_vecMissing.size();
+            }
+            break;
+        }
+        break;
+    } while (0);
+
+    return jRet;
+}
+
+/**
+ * @fn makeGraphNodeHealth
+ * @brief 依据指标判定节点健康度
+ * @param[in] stCtx 控制面上下文
+ * @param[in] sNodeId 节点 id
+ * @param[in] jMetrics 指标
+ * @return ok | busy | warn | stale | error
+ */
+std::string makeGraphNodeHealth(ControlContext& stCtx, const std::string& sNodeId,
+                                const nlohmann::json& jMetrics) {
+    std::string sRet = "ok";
+    int64_t s64Now = nowMs();
+    int64_t s64Last = 0;
+
+    do {
+        if (jMetrics.contains("errors") && 0 < jMetrics.value("errors", 0ULL)) {
+            sRet = "error";
+            break;
+        }
+        if ("src.camera" == sNodeId && jMetrics.value("state", std::string()) == "error") {
+            sRet = "error";
+            break;
+        }
+        if (jMetrics.contains("rejected") && 0 < jMetrics.value("rejected", 0ULL)) {
+            sRet = "warn";
+            break;
+        }
+        if ("orch.pump" == sNodeId) {
+            if ("stalled" == jMetrics.value("state", std::string())) {
+                sRet = "error";
+                break;
+            }
+            if (0 < jMetrics.value("dropped", 0ULL)) {
+                sRet = "warn";
+                break;
+            }
+        }
+        if (jMetrics.contains("last_ts_ms")) {
+            s64Last = jMetrics.value("last_ts_ms", static_cast<int64_t>(0));
+            // last_ts_ms 是墙钟毫秒，与 nowMs（单调）不可比，改用 runs 是否增长判断
+            if (0 == jMetrics.value("runs", 0ULL) && 0 != s64Last) {
+                sRet = "warn";
+            }
+        }
+        (void)s64Now;
+        break;
+    } while (0);
+
+    return sRet;
+}
+
+/**
+ * @fn handleGraph
+ * @brief GET /api/graph：架构图（节点指标 + 边），只返回数字不回传 payload
+ * @param[in] stCtx 控制面上下文
+ * @return JSON 文本
+ */
+std::string handleGraph(ControlContext& stCtx) {
+    nlohmann::json jRoot;
+    nlohmann::json jLayers = nlohmann::json::array();
+    nlohmann::json jLanes = nlohmann::json::array();
+    nlohmann::json jNodes = nlohmann::json::array();
+    nlohmann::json jEdges = nlohmann::json::array();
+    nlohmann::json jStats;
+    nlohmann::json jOrch;
+    TopoGraph stGraph;
+    std::vector<StageNodeSnapshot> vecStages;
+    ThreadPoolStats stPool;
+    OrchestratorStats stOrchStats;
+    size_t szIdx = 0;
+    bool bPreviewEnabled = false;
+
+    jStats = (nullptr != stCtx.m_pStats)
+                 ? nlohmann::json::parse(stCtx.m_pStats->toJson(), nullptr, false)
+                 : nlohmann::json::object();
+    if (true == jStats.is_discarded()) {
+        jStats = nlohmann::json::object();
+    }
+    if (nullptr != stCtx.m_pOrch) {
+        stOrchStats = stCtx.m_pOrch->getStats();
+    }
+    if (nullptr != stCtx.m_pPool) {
+        stPool = stCtx.m_pPool->getStats();
+    }
+    if (nullptr != stCtx.m_pRuntime) {
+        vecStages = stCtx.m_pRuntime->getNodeSnapshots();
+    }
+    jOrch["state"] = stOrchStats.m_sState;
+    jOrch["heartbeat_ms"] = stOrchStats.m_s32HeartbeatMs;
+    jOrch["dropped"] = stOrchStats.m_u64Dropped;
+    jOrch["dispatched"] = stOrchStats.m_u64Dispatched;
+    jOrch["no_handler"] = stOrchStats.m_u64NoHandler;
+    jOrch["queued"] = {{"q.cmd", stOrchStats.m_szQueuedCommand},
+                       {"q.event", stOrchStats.m_szQueuedEvent},
+                       {"q.state", stOrchStats.m_szQueuedState},
+                       {"q.obs", stOrchStats.m_szQueuedObservation},
+                       {"q.data", stOrchStats.m_szQueuedData}};
+
+    // 交互层/预览层是否参与装配，决定图里有没有对应节点
+    if (nullptr != stCtx.m_pCfg) {
+        bPreviewEnabled = stCtx.m_pCfg->m_stPreview.m_bEnabled;
+        buildTopology(*stCtx.m_pCfg, (nullptr != stCtx.m_pDialog), bPreviewEnabled, stGraph);
+    }
+    for (szIdx = 0; szIdx < stGraph.m_vecLayers.size(); ++szIdx) {
+        jLayers.push_back({{"id", stGraph.m_vecLayers[szIdx].first},
+                           {"title", stGraph.m_vecLayers[szIdx].second}});
+    }
+    for (szIdx = 0; szIdx < stGraph.m_vecLanes.size(); ++szIdx) {
+        jLanes.push_back(stGraph.m_vecLanes[szIdx]);
+    }
+    for (szIdx = 0; szIdx < stGraph.m_vecNodes.size(); ++szIdx) {
+        const TopoNode& stNode = stGraph.m_vecNodes[szIdx];
+        nlohmann::json jNode;
+        nlohmann::json jMetrics =
+            makeGraphNodeMetrics(stCtx, stNode.m_sId, jStats, vecStages, jOrch, stPool);
+
+        jNode["id"] = stNode.m_sId;
+        jNode["label"] = stNode.m_sLabel;
+        jNode["layer"] = stNode.m_sLayer;
+        jNode["lane"] = stNode.m_sLane;
+        jNode["kind"] = stNode.m_sKind;
+        jNode["tunable"] = stNode.m_sTunable;
+        jNode["metrics"] = jMetrics;
+        jNode["health"] = makeGraphNodeHealth(stCtx, stNode.m_sId, jMetrics);
+        jNodes.push_back(std::move(jNode));
+    }
+    for (szIdx = 0; szIdx < stGraph.m_vecEdges.size(); ++szIdx) {
+        const TopoEdge& stEdge = stGraph.m_vecEdges[szIdx];
+
+        jEdges.push_back({{"from", stEdge.m_sFrom},
+                          {"to", stEdge.m_sTo},
+                          {"topic", stEdge.m_sTopic},
+                          {"queue", stEdge.m_sQueue}});
+    }
+    jRoot["layers"] = std::move(jLayers);
+    jRoot["lanes"] = std::move(jLanes);
+    jRoot["nodes"] = std::move(jNodes);
+    jRoot["edges"] = std::move(jEdges);
+    jRoot["now_ms"] = nowMs();
+    return jRoot.dump();
+}
+
+/**
+ * @fn handleGraphNode
+ * @brief GET /api/graph/node?id=xxx：单个节点的输入/输出快照
+ * @param[in] stCtx 控制面上下文
+ * @param[in] sNodeId 节点 id
+ * @return JSON 文本
+ */
+std::string handleGraphNode(ControlContext& stCtx, const std::string& sNodeId) {
+    nlohmann::json jRoot;
+    nlohmann::json jIn = nlohmann::json::object();
+    nlohmann::json jOut = nlohmann::json::object();
+    nlohmann::json jStats;
+    nlohmann::json jOrch;
+    PersonSnapshot stSnap;
+    ContextBuildConfig stCbCfg;
+    std::vector<StageNodeSnapshot> vecStages;
+    ThreadPoolStats stPool;
+    OrchestratorStats stOrchStats;
+    static const char* const kPersonFields[] = {
+        "person.present",   "person.face_visible", "person.distance_band", "face.gaze",
+        "face.head_pose",   "emotion.label",       "emotion.conf",         "speech.last_text",
+        "speech.language",  "speech.last_end_ms",  "speech.speaking",      "interaction.dialog_state"};
+
+    do {
+        if (nullptr != stCtx.m_pState) {
+            stSnap = stCtx.m_pState->snapshot(nowMs(), 0);
+        }
+        if (nullptr != stCtx.m_pStats) {
+            jStats = nlohmann::json::parse(stCtx.m_pStats->toJson(), nullptr, false);
+            if (true == jStats.is_discarded()) {
+                jStats = nlohmann::json::object();
+            }
+        }
+        if (nullptr != stCtx.m_pOrch) {
+            stOrchStats = stCtx.m_pOrch->getStats();
+        }
+        if (nullptr != stCtx.m_pPool) {
+            stPool = stCtx.m_pPool->getStats();
+        }
+        if (nullptr != stCtx.m_pRuntime) {
+            vecStages = stCtx.m_pRuntime->getNodeSnapshots();
+        }
+        if (nullptr != stCtx.m_pInteractionCfg) {
+            stCbCfg.m_s32BudgetTokens = stCtx.m_pInteractionCfg->m_stDialog.m_s32StateBudgetTokens;
+        }
+
+        jRoot["id"] = sNodeId;
+
+        // ---- 结果封装层：输入是各算法写入的状态字段，输出是渲染后的人物状态表 ----
+        if ("state.snapshot" == sNodeId || "state.store" == sNodeId) {
+            nlohmann::json jFields = nlohmann::json::object();
+            size_t szIdx = 0;
+
+            for (szIdx = 0; szIdx < sizeof(kPersonFields) / sizeof(kPersonFields[0]); ++szIdx) {
+                const StateValue* pVal = findStateValue(stSnap, kPersonFields[szIdx]);
+
+                if (nullptr != pVal && true == pVal->m_bValid) {
+                    jFields[kPersonFields[szIdx]] = stateValueToJson(*pVal);
+                }
+            }
+            jIn = jFields;
+            if ("state.snapshot" == sNodeId) {
+                jOut["state_block"] = renderPersonStateBlock(stSnap, nowMs(), stCbCfg);
+                jOut["valid_fields"] = stSnap.m_mapFields.size();
+                jOut["missing"] = stSnap.m_vecMissing;
+            } else {
+                jOut["valid_fields"] = stSnap.m_mapFields.size();
+                jOut["missing_count"] = stSnap.m_vecMissing.size();
+            }
+            break;
+        }
+        // ---- 门控：输入是观测，输出是三态决策与分项 ----
+        if ("gate" == sNodeId) {
+            if (nullptr != stCtx.m_pPerception) {
+                std::lock_guard<std::mutex> stLock(stCtx.m_pPerception->m_mu);
+
+                jIn["face_visible"] = stCtx.m_pPerception->m_bFaceVisible;
+                jIn["gaze"] = stCtx.m_pPerception->m_sGaze;
+                jIn["emotion"] = stCtx.m_pPerception->m_sEmotion;
+                jIn["speaking"] = (0 != stCtx.m_pPerception->m_s64SpeakingStartMs);
+                jIn["self_tts"] = stCtx.m_pPerception->m_bTtsActive;
+                jOut["decision"] = stCtx.m_pPerception->m_sGateDecision;
+                jOut["score"] = stCtx.m_pPerception->m_f32GateScore;
+                jOut["parts"] = {{"vad", stCtx.m_pPerception->m_f32GateVad},
+                                 {"name", stCtx.m_pPerception->m_f32GateName},
+                                 {"face", stCtx.m_pPerception->m_f32GateFace},
+                                 {"emotion_jump", stCtx.m_pPerception->m_f32GateEmotionJump},
+                                 {"conversation", stCtx.m_pPerception->m_f32GateConversation},
+                                 {"self_tts", stCtx.m_pPerception->m_f32GateSelfTts}};
+            }
+            break;
+        }
+        // ---- LLM：输入是状态块 + 用户话，输出是意图与回复 ----
+        if ("llm" == sNodeId || "dialog.turn" == sNodeId) {
+            if (nullptr != stCtx.m_pDialogStatus) {
+                std::lock_guard<std::mutex> stLock(stCtx.m_pDialogStatus->m_mu);
+
+                jOut["act"] = stCtx.m_pDialogStatus->m_sAct;
+                jOut["reply"] = stCtx.m_pDialogStatus->m_sReply;
+                jOut["error"] = stCtx.m_pDialogStatus->m_sError;
+                jOut["latency_ms"] = stCtx.m_pDialogStatus->m_s32LatencyMs;
+                jOut["turns"] = stCtx.m_pDialogStatus->m_u64Turns;
+            }
+            jIn["state_block"] = renderPersonStateBlock(stSnap, nowMs(), stCbCfg);
+            if (nullptr != stCtx.m_pState) {
+                const StateValue* pText = findStateValue(stSnap, "speech.last_text");
+
+                if (nullptr != pText && true == pText->m_bValid) {
+                    jIn["user_text"] = pText->m_sText;
+                }
+            }
+            if (nullptr != stCtx.m_pDialog) {
+                jOut["current_speech"] = stCtx.m_pDialog->currentSpeech();
+                jOut["busy"] = stCtx.m_pDialog->busy();
+            }
+            break;
+        }
+        // ---- 语音识别：输入音频，输出识别文本 ----
+        if ("asr" == sNodeId) {
+            const StateValue* pText = findStateValue(stSnap, "speech.last_text");
+            const StateValue* pLang = findStateValue(stSnap, "speech.language");
+            const StateValue* pEnd = findStateValue(stSnap, "speech.last_end_ms");
+            int32_t s32Rate = 16000;
+
+            if (nullptr != stCtx.m_pInteractionCfg) {
+                s32Rate = stCtx.m_pInteractionCfg->m_stAudio.m_s32SampleRate;
+            }
+            jIn["sample_rate"] = s32Rate;
+            jIn["vad_model"] = (nullptr != stCtx.m_pInteractionCfg)
+                                   ? stCtx.m_pInteractionCfg->m_stVad.m_sModel
+                                   : std::string();
+            if (nullptr != pText && true == pText->m_bValid) {
+                jOut["text"] = pText->m_sText;
+            }
+            if (nullptr != pLang && true == pLang->m_bValid) {
+                jOut["lang"] = pLang->m_sText;
+            }
+            if (nullptr != pEnd && true == pEnd->m_bValid) {
+                jOut["last_end_ms"] = pEnd->m_s64Int;
+            }
+            break;
+        }
+        // ---- 音频采集 ----
+        if ("src.audio" == sNodeId) {
+            if (nullptr != stCtx.m_pInteractionCfg) {
+                jIn["sample_rate"] = stCtx.m_pInteractionCfg->m_stAudio.m_s32SampleRate;
+                jIn["channels"] = stCtx.m_pInteractionCfg->m_stAudio.m_s32Channels;
+                jIn["device_index"] = stCtx.m_pInteractionCfg->m_stAudio.m_s32DeviceIndex;
+            }
+            if (nullptr != stCtx.m_pPerception) {
+                std::lock_guard<std::mutex> stLock(stCtx.m_pPerception->m_mu);
+
+                jOut["speaking"] = (0 != stCtx.m_pPerception->m_s64SpeakingStartMs);
+                jOut["speaking_start_ms"] = stCtx.m_pPerception->m_s64SpeakingStartMs;
+            }
+            break;
+        }
+        // ---- 语音合成 ----
+        if ("tts" == sNodeId) {
+            if (nullptr != stCtx.m_pDialog) {
+                jIn["text"] = stCtx.m_pDialog->currentSpeech();
+            }
+            if (nullptr != stCtx.m_pPerception) {
+                std::lock_guard<std::mutex> stLock(stCtx.m_pPerception->m_mu);
+
+                jOut["speaking"] = stCtx.m_pPerception->m_bTtsActive;
+                jOut["last_end_ms"] = stCtx.m_pPerception->m_s64TtsEndMs;
+            }
+            break;
+        }
+        // ---- 相机采集 ----
+        if ("src.camera" == sNodeId) {
+            jIn = jStats.value("source", nlohmann::json::object());
+            jOut["fps"] = jStats.value("fps", nlohmann::json::object());
+            jOut["frames"] = jStats.value("frames", nlohmann::json::object());
+            break;
+        }
+        // ---- 线程池 / 帧图 / 中枢 ----
+        if ("sched.pool" == sNodeId) {
+            jOut["submitted"] = stPool.m_u64Submitted;
+            jOut["executed"] = stPool.m_u64Executed;
+            jOut["rejected"] = stPool.m_u64Rejected;
+            jOut["queued"] = stPool.m_szQueued;
+            break;
+        }
+        if ("sched.dag" == sNodeId) {
+            jOut["inflight"] = (nullptr != stCtx.m_pRuntime) ? stCtx.m_pRuntime->getInflight() : 0;
+            jOut["completed"] =
+                (nullptr != stCtx.m_pRuntime) ? stCtx.m_pRuntime->getCompletedFrames() : 0;
+            jOut["nodes"] = nlohmann::json::array();
+            for (size_t szIdx = 0; szIdx < vecStages.size(); ++szIdx) {
+                jOut["nodes"].push_back({{"id", vecStages[szIdx].m_sId},
+                                         {"runs", vecStages[szIdx].m_u64Runs},
+                                         {"ms_avg", vecStages[szIdx].m_s64AvgMs}});
+            }
+            break;
+        }
+        if ("orch.pump" == sNodeId || 0 == sNodeId.compare(0, 2, "q.")) {
+            jIn["posted"] = stOrchStats.m_u64Dispatched;
+            jOut["state"] = stOrchStats.m_sState;
+            jOut["heartbeat_ms"] = stOrchStats.m_s32HeartbeatMs;
+            jOut["dispatched"] = stOrchStats.m_u64Dispatched;
+            jOut["dropped"] = stOrchStats.m_u64Dropped;
+            jOut["no_handler"] = stOrchStats.m_u64NoHandler;
+            jOut["queued"] = {{"q.cmd", stOrchStats.m_szQueuedCommand},
+                              {"q.event", stOrchStats.m_szQueuedEvent},
+                              {"q.state", stOrchStats.m_szQueuedState},
+                              {"q.obs", stOrchStats.m_szQueuedObservation},
+                              {"q.data", stOrchStats.m_szQueuedData}};
+            break;
+        }
+        // ---- 帧图阶段 ----
+        if (0 == sNodeId.compare(0, 6, "stage:")) {
+            std::string sStageId = sNodeId.substr(6);
+            StageNodeSnapshot stStage = findStageSnapshot(vecStages, sStageId);
+
+            jIn["frame"] = jStats.value("source", nlohmann::json::object());
+            jOut["runs"] = stStage.m_u64Runs;
+            jOut["errors"] = stStage.m_u64Errors;
+            jOut["ms_last"] = stStage.m_s64LastMs;
+            jOut["ms_avg"] = stStage.m_s64AvgMs;
+            if ("yolo_detect" == stStage.m_sType) {
+                jOut["detections"] = jStats.value("det", nlohmann::json::object());
+                jOut["latency_ms"] = jStats.value("latency_ms", nlohmann::json::object());
+            } else if ("face_emotion" == stStage.m_sType) {
+                if (nullptr != stCtx.m_pPerception) {
+                    std::lock_guard<std::mutex> stLock(stCtx.m_pPerception->m_mu);
+
+                    jOut["face_visible"] = stCtx.m_pPerception->m_bFaceVisible;
+                    jOut["gaze"] = stCtx.m_pPerception->m_sGaze;
+                    jOut["emotion"] = stCtx.m_pPerception->m_sEmotion;
+                }
+            } else if ("preview" == stStage.m_sType) {
+                jOut["preview"] = jStats.value("preview", nlohmann::json::object());
+            }
+            break;
+        }
+        if ("preview" == sNodeId) {
+            jOut = jStats.value("preview", nlohmann::json::object());
+            break;
+        }
+        if ("http.report" == sNodeId) {
+            jOut["type"] = jStats.value("report", nlohmann::json::object())
+                               .value("type", std::string());
+            break;
+        }
+        break;
+    } while (0);
+
+    jRoot["in"] = std::move(jIn);
+    jRoot["out"] = std::move(jOut);
+    jRoot["now_ms"] = nowMs();
+    return jRoot.dump(2);
+}
+
+/**
  * @fn handleDialogState
  * @brief GET /api/dialog/state：对话状态与人物状态只读视图
  * @param[in] stCtx 控制面上下文
@@ -887,6 +1428,32 @@ void registerControlRoutes(httplib::Server& stServer, ControlContext& stCtx) {
     stServer.Get("/api/dialog/state", [&stCtx](const httplib::Request&, httplib::Response& stRes) {
         stRes.set_content(handleDialogState(stCtx), getContentType());
     });
+    stServer.Get("/api/graph", [&stCtx](const httplib::Request&, httplib::Response& stRes) {
+        try {
+            stRes.set_content(handleGraph(stCtx), getContentType());
+        } catch (const std::exception& stEx) {
+            stRes.status = 500;
+            stRes.set_content(nlohmann::json({{"error", stEx.what()}}).dump(), getContentType());
+        }
+    });
+    stServer.Get("/api/graph/node",
+                 [&stCtx](const httplib::Request& stReq, httplib::Response& stRes) {
+                     std::string sId = stReq.has_param("id") ? stReq.get_param_value("id")
+                                                             : std::string();
+
+                     if (true == sId.empty()) {
+                         stRes.status = 400;
+                         stRes.set_content("{\"error\":\"missing id\"}", getContentType());
+                     } else {
+                         try {
+                             stRes.set_content(handleGraphNode(stCtx, sId), getContentType());
+                         } catch (const std::exception& stEx) {
+                             stRes.status = 500;
+                             stRes.set_content(nlohmann::json({{"error", stEx.what()}}).dump(),
+                                               getContentType());
+                         }
+                     }
+                 });
     stServer.Post("/api/dialog/input",
                   [&stCtx](const httplib::Request& stReq, httplib::Response& stRes) {
                       stRes.set_content(handleDialogInput(stCtx, stReq.body), getContentType());

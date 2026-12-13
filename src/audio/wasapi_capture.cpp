@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "nawa/common/log.h"
+#include "nawa/common/thread_name.h"
 
 namespace nawa {
 namespace {
@@ -233,6 +234,7 @@ private:
         size_t szIdx = 0;
         int64_t s64PtsMs = 0;
 
+        setCurrentThreadName("nawa-audio");
         while (false == m_bStop.load()) {
             u32Packet = 0;
             hRes = m_pCapture->GetNextPacketSize(&u32Packet);

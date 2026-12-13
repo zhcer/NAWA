@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "nawa/common/log.h"
+#include "nawa/common/thread_name.h"
 #include "nawa/config/config.h"
 #include "nawa/report/http_client.h"
 #include "nawa/report/reporter.h"
@@ -174,6 +175,7 @@ private:
         std::unique_lock<std::mutex> stLock(m_mu);
         std::vector<ResultEnvelope> vecBatch;
 
+        setCurrentThreadName("nawa-report");
         while (false == m_bStop) {
             if (true == m_dqQueue.empty()) {
                 m_cvQueue.wait(stLock, [this] { return m_bStop || (false == m_dqQueue.empty()); });

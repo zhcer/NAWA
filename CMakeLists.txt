@@ -21,12 +21,15 @@ option(NAWA_WITH_PREVIEW "Enable the preview/streaming layer (MJPEG over HTTP)" 
 set(NAWA_CORE_SOURCES
   src/common/types.cpp
   src/common/log.cpp
+  src/common/thread_name.cpp
   src/config/config.cpp
   src/control/runtime_stats.cpp
   src/control/runtime_tunables.cpp
   src/control/command_queue.cpp
   src/control/control_api.cpp
   src/control/console_html.cpp
+  src/control/console_graph_html.cpp
+  src/control/topology.cpp
   src/io/frame_pool.cpp
   src/io/mf_source.cpp
   src/io/video_devices.cpp
@@ -177,6 +180,7 @@ add_test(NAME nawa_tests COMMAND nawa_tests)
 add_executable(nawa_pool_tests
   tests/test_thread_pool.cpp
   src/sched/thread_pool.cpp
+  src/common/thread_name.cpp
   src/common/log.cpp)
 target_include_directories(nawa_pool_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -199,6 +203,7 @@ add_executable(nawa_state_tests
   tests/test_state.cpp
   src/state/state_store.cpp
   src/pipeline/orchestrator.cpp
+  src/common/thread_name.cpp
   src/dialog/context_builder.cpp
   src/dialog/intent.cpp
   src/dialog/intent_validator.cpp

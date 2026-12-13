@@ -8,6 +8,9 @@
 // [AI-BEGIN]
 #include "nawa/control/control_api.h"
 
+#include <cstring>
+#include <string>
+
 namespace nawa {
 namespace {
 
@@ -41,7 +44,8 @@ main.active{display:grid}
   grid-template-columns:minmax(220px,var(--c1)) 5px minmax(190px,var(--c2)) 5px minmax(190px,1fr);
   grid-template-rows:minmax(90px,var(--r1)) 5px minmax(90px,var(--r2)) 5px minmax(120px,var(--r3));
   gap:0}
-#pane-logs{grid-template-columns:minmax(240px,340px) minmax(0,1fr);gap:8px}
+#pane-logs{--lgw:340px;grid-template-columns:minmax(200px,var(--lgw)) 5px minmax(0,1fr);gap:8px}
+#split-logs{grid-column:2;grid-row:1}
 .split{background:transparent;position:relative;touch-action:none}
 .split::after{content:"";position:absolute;inset:0;margin:auto;background:var(--line);border-radius:2px}
 .split:hover::after,.split.dragging::after{background:var(--acc)}
@@ -105,11 +109,11 @@ button.mini{padding:1px 7px;font-size:11px}
   <button class="mini" id="btnResetLayout" title="恢复默认布局">重置布局</button>
 </header>
 <nav>
-  <div class="tab active" data-tab="monitor" onclick="switchTab('monitor')">实时监控</div>
+  <div class="tab" data-tab="monitor" onclick="switchTab('monitor')">采集与调参</div>
   <div class="tab" data-tab="logs" onclick="switchTab('logs')">日志文件</div>
 </nav>
 
-<main id="pane-monitor" class="active">
+<main id="pane-monitor">
   <div class="split v" id="split-v1"></div>
   <div class="split v" id="split-v2"></div>
   <div class="split h" id="split-h1"></div>
@@ -203,12 +207,13 @@ button.mini{padding:1px 7px;font-size:11px}
 </main>
 
 <main id="pane-logs">
-  <section class="card">
+  <section class="card" id="card-logleft">
     <h2>日志文件</h2>
     <div class="kv" id="logDir" style="margin-bottom:4px"></div>
     <div class="row"><button class="mini" id="btnLogRefresh">刷新</button><span class="kv" id="logCount"></span></div>
     <div id="logList"></div>
   </section>
+  <div class="split v" id="split-logs"></div>
   <section class="card">
     <h2>内容预览
       <span class="kv" id="logViewName"></span>
@@ -483,15 +488,18 @@ const LAYOUT_KEY = 'nawa.layout.v2';
 let savedLayout = {};
 try { savedLayout = JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}'); } catch (e) { savedLayout = {}; }
 function applyLayout() {
-  const pane = $('pane-monitor');
-  if (!pane) return;
-  Object.keys(savedLayout).forEach((k) => pane.style.setProperty(k, savedLayout[k]));
+  // 变量名带 --g/--l 前缀的只在对应页生效，统一设置到两页上也无害
+  ['pane-monitor', 'pane-logs', 'pane-graph'].forEach((id) => {
+    const pane = $(id);
+    if (!pane) return;
+    Object.keys(savedLayout).forEach((k) => pane.style.setProperty(k, savedLayout[k]));
+  });
 }
 function saveLayout() {
   try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(savedLayout)); } catch (e) { /* 隐私模式忽略 */ }
 }
-function bindSplitter(id, axis, cssVar, refId, sign, minPx) {
-  const el = $(id), ref = $(refId), pane = $('pane-monitor');
+function bindSplitterIn(paneId, id, axis, cssVar, refId, sign, minPx, minRest) {
+  const el = $(id), ref = $(refId), pane = $(paneId);
   if (!el || !ref || !pane) return;
   // 监听挂在 window 上：拖动过程中分隔条自身会移动，挂在元素上会丢失后续事件
   el.addEventListener('pointerdown', (ev) => {
@@ -500,7 +508,7 @@ function bindSplitter(id, axis, cssVar, refId, sign, minPx) {
     const startPos = (axis === 'x') ? ev.clientX : ev.clientY;
     const baseSize = (axis === 'x') ? refRect.width : refRect.height;
     const total = (axis === 'x') ? paneRect.width : paneRect.height;
-    const maxSize = Math.max(minPx, total - ((axis === 'x') ? 420 : 210));
+    const maxSize = Math.max(minPx, total - minRest);
     const onMove = (mev) => {
       const delta = ((axis === 'x') ? mev.clientX : mev.clientY) - startPos;
       const next = Math.min(Math.max(minPx, baseSize + sign * delta), maxSize);
@@ -521,12 +529,17 @@ function bindSplitter(id, axis, cssVar, refId, sign, minPx) {
     window.addEventListener('pointercancel', onUp);
   });
 }
+function bindSplitter(id, axis, cssVar, refId, sign, minPx) {
+  bindSplitterIn('pane-monitor', id, axis, cssVar, refId, sign, minPx,
+                 (axis === 'x') ? 420 : 210);
+}
 function initLayout() {
   applyLayout();
   bindSplitter('split-v1', 'x', '--c1', 'card-video', 1, 220);
   bindSplitter('split-v2', 'x', '--c2', 'card-stats', 1, 190);
   bindSplitter('split-h1', 'y', '--r1', 'card-stats', 1, 90);
   bindSplitter('split-h2', 'y', '--r3', 'card-log', -1, 120);
+  bindSplitterIn('pane-logs', 'split-logs', 'x', '--lgw', 'card-logleft', 1, 200, 260);
 }
 
 /* ---------- 初始化：轮询优先，绑定随后 ---------- */
@@ -542,8 +555,11 @@ $('btnLogView').onclick = () => { if (curLogName) viewLogFile(curLogName); };
 $('logTail').onchange = () => { if (curLogName) viewLogFile(curLogName); };
 $('btnResetLayout').onclick = () => {
   savedLayout = {};
-  const pane = $('pane-monitor');
-  if (pane) ['--c1', '--c2', '--r1', '--r3'].forEach((k) => pane.style.removeProperty(k));
+  ['pane-monitor', 'pane-logs', 'pane-graph'].forEach((id) => {
+    const pane = $(id);
+    if (!pane) return;
+    ['--c1', '--c2', '--r1', '--r3', '--lgw', '--gdw'].forEach((k) => pane.style.removeProperty(k));
+  });
   saveLayout();
 };
 
@@ -557,18 +573,42 @@ loadDevices();
  ['p_quality','quality'],['p_pfps','pfps']].forEach(([id, key]) => bindRange(id, key));
 loadConfig();
 </script>
+<!--GRAPH-INJECT-->
 </body>
 </html>
 )HTML";
 
 }  // namespace
 
+std::string buildConsoleHtml() {
+    static std::string sHtml;
+    const char* pTag = nullptr;
+    const char* pAt = nullptr;
+    std::string sSrc = kConsoleHtml;
+
+    sHtml.reserve(sSrc.size() + 24000);
+    pTag = "<!--GRAPH-INJECT-->";
+    pAt = std::strstr(sSrc.c_str(), pTag);
+    if (nullptr != pAt) {
+        sHtml.append(sSrc.c_str(), static_cast<size_t>(pAt - sSrc.c_str()));
+        sHtml += getGraphScript();
+        sHtml += (pAt + std::strlen(pTag));
+    } else {
+        sHtml = sSrc;
+    }
+    return sHtml;
+}
+
 /**
  * @fn getConsoleHtml
- * @brief 获取调试台页面 HTML
- * @return HTML 字符串（静态常量）
+ * @brief 获取调试台页面 HTML（含架构图引用）
+ * @return HTML 字符串
  */
-const char* getConsoleHtml() { return kConsoleHtml; }
+const char* getConsoleHtml() {
+    static const std::string sHtml = buildConsoleHtml();
+
+    return sHtml.c_str();
+}
 
 }  // namespace nawa
 // [AI-END]

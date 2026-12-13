@@ -7,6 +7,7 @@
 #include "nawa/pipeline/runtime.h"
 
 #include <algorithm>
+#include <chrono>
 #include <deque>
 #include <exception>
 #include <unordered_map>
@@ -14,6 +15,21 @@
 #include "nawa/common/log.h"
 
 namespace nawa {
+namespace {
+
+/**
+ * @fn nowSteadyMs
+ * @brief 单调时钟毫秒，与中枢/状态的时间戳同域，便于换算「多久以前」
+ * @return 毫秒时间戳
+ */
+int64_t nowSteadyMs() {
+    return static_cast<int64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+}
+
+}  // namespace
 
 /**
  * @fn ~PipelineRuntime
@@ -60,6 +76,9 @@ bool PipelineRuntime::build(const PipelineConfig& stCfg, StageServices& stSvc,
             mapIndex[stSpec.m_sId] = static_cast<int32_t>(m_vecNodes.size());
             Node stNode;
             stNode.m_sId = stSpec.m_sId;
+            stNode.m_sType = stSpec.m_sType;
+            stNode.m_vecInputs = stSpec.m_vecInputs;
+            stNode.m_upMetrics = std::make_unique<NodeMetrics>();
             m_vecNodes.push_back(std::move(stNode));
         }
         if (false == sErr.empty()) {
@@ -169,16 +188,30 @@ void PipelineRuntime::runNode(const std::shared_ptr<FrameExec>& spExec, int32_t 
     std::function<void()> fnTask;
 
     fnTask = [this, spExec, s32NodeIndex]() {
+        Node& stNode = m_vecNodes[static_cast<size_t>(s32NodeIndex)];
+        std::chrono::steady_clock::time_point tpBegin = std::chrono::steady_clock::now();
+        int64_t s64CostMs = 0;
+
         try {
-            m_vecNodes[static_cast<size_t>(s32NodeIndex)].m_upStage->run(*spExec->m_spCtx);
+            stNode.m_upStage->run(*spExec->m_spCtx);
         } catch (const std::exception& stEx) {
-            spExec->m_spCtx->setError("stage '" +
-                                      m_vecNodes[static_cast<size_t>(s32NodeIndex)].m_sId +
-                                      "' threw: " + stEx.what());
+            spExec->m_spCtx->setError("stage '" + stNode.m_sId + "' threw: " + stEx.what());
         } catch (...) {
-            spExec->m_spCtx->setError("stage '" +
-                                      m_vecNodes[static_cast<size_t>(s32NodeIndex)].m_sId +
-                                      "' threw unknown exception");
+            spExec->m_spCtx->setError("stage '" + stNode.m_sId + "' threw unknown exception");
+        }
+        s64CostMs = static_cast<int64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - tpBegin)
+                .count() /
+            1000);
+        if (nullptr != stNode.m_upMetrics.get()) {
+            stNode.m_upMetrics->m_u64Runs.fetch_add(1);
+            stNode.m_upMetrics->m_s64LastMs.store(s64CostMs);
+            stNode.m_upMetrics->m_s64LastTsMs.store(nowSteadyMs());
+            stNode.m_upMetrics->m_s64SumMs.fetch_add(s64CostMs);
+            if (Status::NAWA_STATUS_ERROR == spExec->m_spCtx->m_enStatus) {
+                stNode.m_upMetrics->m_u64Errors.fetch_add(1);
+            }
         }
         finishNode(spExec, s32NodeIndex);
     };
@@ -250,6 +283,41 @@ size_t PipelineRuntime::getInflight() const { return m_szInflight.load(); }
  * @return 已完成帧数
  */
 uint64_t PipelineRuntime::getCompletedFrames() const { return m_u64Completed.load(); }
+
+/**
+ * @fn getNodeSnapshots
+ * @brief 取全部节点的运行指标快照
+ * @return 节点快照列表
+ */
+std::vector<StageNodeSnapshot> PipelineRuntime::getNodeSnapshots() const {
+    std::vector<StageNodeSnapshot> vecRet;
+    size_t szIdx = 0;
+    const Node* pNode = nullptr;
+    StageNodeSnapshot stSnap;
+    uint64_t u64Runs = 0;
+
+    vecRet.reserve(m_vecNodes.size());
+    for (szIdx = 0; szIdx < m_vecNodes.size(); ++szIdx) {
+        pNode = &m_vecNodes[szIdx];
+        stSnap = StageNodeSnapshot();
+        stSnap.m_sId = pNode->m_sId;
+        stSnap.m_sType = pNode->m_sType;
+        stSnap.m_vecInputs = pNode->m_vecInputs;
+        if (nullptr != pNode->m_upMetrics.get()) {
+            u64Runs = pNode->m_upMetrics->m_u64Runs.load();
+            stSnap.m_u64Runs = u64Runs;
+            stSnap.m_u64Errors = pNode->m_upMetrics->m_u64Errors.load();
+            stSnap.m_s64LastMs = pNode->m_upMetrics->m_s64LastMs.load();
+            stSnap.m_s64LastTsMs = pNode->m_upMetrics->m_s64LastTsMs.load();
+            if (0 < u64Runs) {
+                stSnap.m_s64AvgMs = pNode->m_upMetrics->m_s64SumMs.load() /
+                                    static_cast<int64_t>(u64Runs);
+            }
+        }
+        vecRet.push_back(std::move(stSnap));
+    }
+    return vecRet;
+}
 
 }  // namespace nawa
 // [AI-END]

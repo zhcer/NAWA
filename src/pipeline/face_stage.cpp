@@ -223,7 +223,8 @@ private:
 
         stMsg.m_enKind = EMsgKind::NAWA_MSG_STATE_UPDATE;
         stMsg.m_sTopic = sField;
-        stMsg.m_sPayload = bValue ? "{\"bool\":true}" : "{\"bool\":false}";
+        stMsg.m_sPayload = bValue ? "{\"bool\":true,\"source\":\"vision\"}"
+                                  : "{\"bool\":false,\"source\":\"vision\"}";
         stMsg.m_s64TsMs = s64Ts;
         m_pOrch->post(stMsg);
         return;
@@ -266,8 +267,8 @@ private:
             }
             sEscaped += chCur;
         }
-        std::snprintf(achBuf, sizeof(achBuf), "{\"text\":\"%s\",\"conf\":%.2f}", sEscaped.c_str(),
-                      static_cast<double>(f32Conf));
+        std::snprintf(achBuf, sizeof(achBuf), "{\"text\":\"%s\",\"conf\":%.2f,\"source\":\"vision\"}",
+                      sEscaped.c_str(), static_cast<double>(f32Conf));
         stMsg.m_enKind = EMsgKind::NAWA_MSG_STATE_UPDATE;
         stMsg.m_sTopic = sField;
         stMsg.m_sPayload = achBuf;
@@ -288,7 +289,7 @@ private:
         OrchestratorMessage stMsg;
         char achBuf[96] = {0};
 
-        std::snprintf(achBuf, sizeof(achBuf), "{\"number\":%.3f,\"conf\":0.90}",
+        std::snprintf(achBuf, sizeof(achBuf), "{\"number\":%.3f,\"conf\":0.90,\"source\":\"vision\"}",
                       static_cast<double>(d64Value));
         stMsg.m_enKind = EMsgKind::NAWA_MSG_STATE_UPDATE;
         stMsg.m_sTopic = sField;

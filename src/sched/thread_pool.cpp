@@ -7,9 +7,11 @@
 // [AI-BEGIN]
 #include "nawa/sched/thread_pool.h"
 
+#include <string>
 #include <utility>
 
 #include "nawa/common/log.h"
+#include "nawa/common/thread_name.h"
 
 namespace nawa {
 
@@ -31,7 +33,10 @@ ThreadPool::ThreadPool(int32_t s32Threads, size_t szCapacity, bool bBlockWhenFul
     }
     m_vecWorkers.reserve(static_cast<size_t>(s32Count));
     for (s32Idx = 0; s32Idx < s32Count; ++s32Idx) {
-        m_vecWorkers.emplace_back([this] { workerLoop(); });
+        m_vecWorkers.emplace_back([this, s32Idx] {
+            setCurrentThreadName("nawa-pool-" + std::to_string(s32Idx));
+            workerLoop();
+        });
     }
     return;
 }

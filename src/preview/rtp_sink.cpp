@@ -16,6 +16,7 @@
 #include <string>
 
 #include "nawa/common/log.h"
+#include "nawa/common/thread_name.h"
 
 namespace nawa {
 namespace {
@@ -193,6 +194,7 @@ void RtpSink::loop() {
     std::string sErr;
     bool bSizeWarned = false;
 
+    setCurrentThreadName("nawa-rtp");
     while (false == m_bStop.load()) {
         spSnap = m_spHub->waitSnapshot(u64Seq, 200);
         if (nullptr == spSnap.get()) {

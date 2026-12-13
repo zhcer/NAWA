@@ -16,6 +16,7 @@
 
 #include "httplib.h"
 #include "nawa/common/log.h"
+#include "nawa/common/thread_name.h"
 #include "nawa/preview/jpeg_encoder.h"
 
 namespace nawa {
@@ -290,6 +291,7 @@ void MjpegSink::encodeLoop() {
     std::vector<uint8_t> vecJpeg;
     std::string sErr;
 
+    setCurrentThreadName("nawa-mjpeg");
     while (false == m_bStop.load()) {
         if (false == m_spHub->hasSubscribers()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));

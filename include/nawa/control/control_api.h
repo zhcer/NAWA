@@ -24,6 +24,8 @@ class RuntimeTunables;
 class IOrchestrator;
 class IPersonStateStore;
 class IDialogEngine;
+class PipelineRuntime;
+class ThreadPool;
 struct AppConfig;
 struct InteractionConfig;
 
@@ -55,6 +57,12 @@ struct PerceptionCache {
     bool m_bTtsActive = false;
     int64_t m_s64TtsEndMs = 0;  ///< 播报结束时刻，用于自回声保护窗口
     uint64_t m_u64UttSeq = 0;
+    // 打断防误判：碎片过滤之外的冷却、去重与熔断
+    int64_t m_s64LastBargeInMs = 0;        ///< 上次成功打断时刻
+    std::string m_sLastBargeText;          ///< 上次打断提交的文本（去重用）
+    int32_t m_s32BargeBurst = 0;           ///< 当前窗口内的打断次数
+    int64_t m_s64BurstWindowStartMs = 0;   ///< 打断计数窗口起点
+    int64_t m_s64ListenOnlyUntilMs = 0;    ///< 熔断后的静默倾听截止时刻
     // 门控诊断：解释「为什么理 / 不理你」
     float m_f32GateScore = 0.0F;
     std::string m_sGateDecision = "ignore";
@@ -81,6 +89,8 @@ struct ControlContext {
     DialogStatus* m_pDialogStatus = nullptr;
     const InteractionConfig* m_pInteractionCfg = nullptr;
     PerceptionCache* m_pPerception = nullptr;
+    PipelineRuntime* m_pRuntime = nullptr;      ///< 帧图运行时（节点指标来源）
+    const ThreadPool* m_pPool = nullptr;       ///< 调度层线程池（池指标来源）
 };
 
 /**
@@ -98,5 +108,14 @@ void registerControlRoutes(httplib::Server& stServer, ControlContext& stCtx);
  * @return HTML 字符串（静态常量）
  */
 const char* getConsoleHtml();
+
+/**
+ * @fn getGraphScript
+ * @brief 获取架构图前端脚本（样式 + 页面 + 逻辑，自注入 DOM）
+ * @return HTML 片段字符串
+ * @details 单独成文件是为了不让 console_html.cpp 继续膨胀；
+ *          运行时由 getConsoleHtml 注入到占位注释处。
+ */
+const char* getGraphScript();
 
 }  // namespace nawa

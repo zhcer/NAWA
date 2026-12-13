@@ -21,6 +21,22 @@
 
 namespace nawa {
 
+/**
+ * @struct StageNodeSnapshot
+ * @brief 单个帧图节点的运行指标快照（供调试台架构图展示）
+ * @details 写方在 worker 线程，读方在 HTTP 线程；结构体内原子量保证无撕裂读
+ */
+struct StageNodeSnapshot {
+    std::string m_sId;
+    std::string m_sType;
+    std::vector<std::string> m_vecInputs;
+    uint64_t m_u64Runs = 0;
+    uint64_t m_u64Errors = 0;
+    int64_t m_s64LastMs = 0;
+    int64_t m_s64LastTsMs = 0;
+    int64_t m_s64AvgMs = 0;
+};
+
 // 编排层：从配置构建阶段 DAG，并把就绪阶段派发到调度层。
 // fan-out / fan-in 由图的形状自然表达。
 class PipelineRuntime {
@@ -79,10 +95,29 @@ public:
      */
     uint64_t getCompletedFrames() const;
 
+    /**
+     * @fn getNodeSnapshots
+     * @brief 取全部节点的运行指标快照
+     * @return 节点快照列表（顺序与配置中的 stages 一致）
+     */
+    std::vector<StageNodeSnapshot> getNodeSnapshots() const;
+
 private:
+    /// 节点运行指标：仅原子计数，不做锁，避免拖慢每帧路径
+    struct NodeMetrics {
+        std::atomic<uint64_t> m_u64Runs{0};
+        std::atomic<uint64_t> m_u64Errors{0};
+        std::atomic<int64_t> m_s64LastMs{0};
+        std::atomic<int64_t> m_s64LastTsMs{0};
+        std::atomic<int64_t> m_s64SumMs{0};
+    };
+
     struct Node {
         std::string m_sId;
+        std::string m_sType;
+        std::vector<std::string> m_vecInputs;
         std::unique_ptr<IStage> m_upStage;
+        std::unique_ptr<NodeMetrics> m_upMetrics;
         std::vector<int32_t> m_vecChildren;
         int32_t m_s32Indegree = 0;
     };

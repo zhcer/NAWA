@@ -19,6 +19,8 @@
 #include <utility>
 #include <vector>
 
+#include "nawa/common/thread_name.h"
+
 namespace nawa {
 namespace {
 
@@ -359,6 +361,7 @@ private:
      * @return 无
      */
     void pumpLoop() {
+        setCurrentThreadName("nawa-orch");
         while (false == m_bStop.load()) {
             {
                 std::unique_lock<std::mutex> stLock(m_arrQueue[0].m_mu);
