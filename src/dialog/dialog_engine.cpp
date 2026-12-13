@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "nawa/common/log.h"
+#include "nawa/common/thread_name.h"
 #include "nawa/dialog/context_builder.h"
 #include "nawa/dialog/illm_client.h"
 #include "nawa/dialog/intent_validator.h"
@@ -238,6 +239,7 @@ private:
         bool bHasInit = false;
         bool bHasJob = false;
 
+        setCurrentThreadName("nawa-dialog");
         while (false == m_bStop.load()) {
             bHasJob = false;
             {

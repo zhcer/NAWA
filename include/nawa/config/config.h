@@ -153,7 +153,7 @@ struct VadConfig {
     float m_f32Threshold = 0.5f;
     int32_t m_s32MinSilenceMs = 500;
     int32_t m_s32MinSpeechMs = 250;
-    int32_t m_s32MaxSegmentMs = 15000;
+    int32_t m_s32MaxSegmentMs = 8000;
     int32_t m_s32PrerollMs = 300;
 };
 

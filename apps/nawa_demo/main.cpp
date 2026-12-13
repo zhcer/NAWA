@@ -52,9 +52,22 @@ namespace {
 
 std::atomic<bool> g_bStop{false};
 
-/// 自回声保护窗口：TTS 结束 / 回合结束后这段时间内的识别结果直接丢弃
-/// 需要覆盖 VAD 的 min_silence_ms(500) + 余量，否则会把自己刚说的话当成用户输入
+/// 自回声保护窗口：TTS 结束后这段时间内用内容判别区分回声与插话
+/// 需要覆盖 VAD 的 min_silence_ms(500) + 余量
 constexpr int64_t kSelfEchoGuardMs = 1500;
+/// 剥掉自己的声音后，至少要有这么多「实义字」才算用户真的在说话。
+/// ASR 对扬声器播放会幻觉出通顺短句，剥完常只剩 2~4 个字（"问我"/"懂想"），
+/// 这类碎片提交给 LLM 只会得到更短的回复、进而被再次误判，形成自言自语死循环
+constexpr size_t kMinBargeChars = 5;
+/// 两次打断之间的最小间隔：防连打
+constexpr int64_t kBargeCooldownMs = 1500;
+/// 同一句话在窗口内重复出现，视为回声残留
+constexpr int64_t kBargeDupWindowMs = 5000;
+/// 熔断：窗口内打断次数达到该值，判定为误判死循环
+constexpr int32_t kBargeBurstLimit = 3;
+constexpr int64_t kBargeBurstWindowMs = 10000;
+/// 熔断后的静默倾听时长：这段时间内播报中收到的识别一律丢弃
+constexpr int64_t kListenOnlyMs = 8000;
 /**
  * @fn getExeDirPath
  * @brief 获取可执行文件所在目录
@@ -423,6 +436,52 @@ nawa::LogLevel toLogLevel(const std::string& sLevel) {
 }
 
 /**
+ * @fn ansiToUtf8
+ * @brief 把 ANSI(当前代码页，如 GBK) 字节串转成 UTF-8
+ * @param[in] sText ANSI 字节串
+ * @return UTF-8 字节串；转换失败时返回原文
+ * @details Windows 的 main(char**) 拿到的是当前 ANSI 代码页的字节（简体中文系统
+ *          即 GBK）。直接当 UTF-8 用会让 nlohmann::json::dump() 抛
+ *          type_error.316，在对话线程内无人捕获，最终 std::terminate 使进程 abort。
+ */
+std::string ansiToUtf8(const std::string& sText) {
+    std::string sRet = sText;
+    std::wstring swWide;
+    std::string sUtf8;
+    int32_t s32Wide = 0;
+    int32_t s32Utf8 = 0;
+
+    do {
+        if (true == sText.empty()) {
+            break;
+        }
+        s32Wide = MultiByteToWideChar(CP_ACP, 0, sText.c_str(),
+                                      static_cast<int>(sText.size()), nullptr, 0);
+        if (0 >= s32Wide) {
+            break;
+        }
+        swWide.resize(static_cast<size_t>(s32Wide));
+        if (0 == MultiByteToWideChar(CP_ACP, 0, sText.c_str(),
+                                     static_cast<int>(sText.size()), &swWide[0], s32Wide)) {
+            break;
+        }
+        s32Utf8 = WideCharToMultiByte(CP_UTF8, 0, swWide.c_str(), s32Wide, nullptr, 0, nullptr,
+                                      nullptr);
+        if (0 >= s32Utf8) {
+            break;
+        }
+        sUtf8.resize(static_cast<size_t>(s32Utf8));
+        if (0 == WideCharToMultiByte(CP_UTF8, 0, swWide.c_str(), s32Wide, &sUtf8[0], s32Utf8,
+                                     nullptr, nullptr)) {
+            break;
+        }
+        sRet = sUtf8;
+    } while (0);
+
+    return sRet;
+}
+
+/**
  * @fn parseArgs
  * @brief 解析命令行参数
  * @param[in] argc 参数个数
@@ -541,9 +600,20 @@ int main(int argc, char** argv) {
     uint64_t u64LastSubmitted = 0;
     uint64_t u64LastCaptured = 0;
     int64_t s64ElapsedSec = 0;
+    std::vector<std::string> vecUtf8Args;
+    std::vector<char*> vecArgv;
+    int32_t s32ArgIdx = 0;
 
     do {
-        if (false == parseArgs(argc, argv, stArgs, sErr)) {
+        // 命令行先统一成 UTF-8，避免中文参数在 GBK 控制台下把进程 abort
+        vecUtf8Args.reserve(static_cast<size_t>(argc));
+        for (s32ArgIdx = 0; s32ArgIdx < argc; ++s32ArgIdx) {
+            vecUtf8Args.push_back(ansiToUtf8(argv[s32ArgIdx]));
+        }
+        for (std::string& sItem : vecUtf8Args) {
+            vecArgv.push_back(sItem.data());
+        }
+        if (false == parseArgs(argc, vecArgv.data(), stArgs, sErr)) {
             std::fprintf(stderr, "%s\n", sErr.c_str());
             s32Ret = 2;
             break;
@@ -601,6 +671,8 @@ int main(int argc, char** argv) {
         if (true == stCfg.m_stInteraction.m_bEnabled) {
             resolveInteractionPaths(stCfg, vecRoots);
         }
+        // 日志级别必须在 --say/--asr 这些诊断模式之前生效，否则这些模式永远只有 INFO
+        nawa::setLogLevel(toLogLevel(stCfg.m_stLogging.m_sLevel));
 
         // 单轮对话模式：验证 LLM 链路与提示词装配，不启动采集
         if (false == stArgs.m_sSay.empty()) {
@@ -633,7 +705,6 @@ int main(int argc, char** argv) {
                 stStage.m_sDevice = stArgs.m_sBackend;
             }
         }
-        nawa::setLogLevel(toLogLevel(stCfg.m_stLogging.m_sLevel));
 
         // 日志落盘：相对目录按配置文件所在目录展开，便于随仓库查看 logs/
         if (true == stCfg.m_stLogging.m_bFileEnabled) {
@@ -748,36 +819,39 @@ int main(int argc, char** argv) {
                                    std::string sField = stMsg.m_sTopic;
                                    nlohmann::json jPayload =
                                        nlohmann::json::parse(stMsg.m_sPayload, nullptr, false);
+                                   std::string sSrc;
 
                                    if (nullptr == upState.get() ||
                                        true == jPayload.is_discarded()) {
                                        return;
                                    }
+                                   // 来源由生产者声明，缺省 state；否则调试台会把视觉字段误标成音频
+                                   sSrc = jPayload.value("source", std::string("state"));
                                    if (true == jPayload.contains("bool") &&
                                        true == jPayload["bool"].is_boolean()) {
                                        upState->publish(
                                            sField,
                                            nawa::makeStateBool(jPayload["bool"].get<bool>(), 0.9F,
-                                                               "audio", stMsg.m_s64TsMs));
+                                                               sSrc, stMsg.m_s64TsMs));
                                    } else if (true == jPayload.contains("text") &&
                                               true == jPayload["text"].is_string()) {
                                        upState->publish(sField,
                                                         nawa::makeStateString(
                                                             jPayload["text"].get<std::string>(),
-                                                            jPayload.value("conf", 0.9F), "audio",
+                                                            jPayload.value("conf", 0.9F), sSrc,
                                                             stMsg.m_s64TsMs));
                                    } else if (true == jPayload.contains("number") &&
                                               true == jPayload["number"].is_number()) {
                                        upState->publish(sField,
                                                         nawa::makeStateFloat(
                                                             jPayload["number"].get<double>(),
-                                                            jPayload.value("conf", 0.9F), "audio",
+                                                            jPayload.value("conf", 0.9F), sSrc,
                                                             stMsg.m_s64TsMs));
                                    }
                                });
             upOrch->setHandler(
                 nawa::EMsgKind::NAWA_MSG_EVENT, "asr.final",
-                [&upState, &upOrch, &s64LastTurnEndMs, &u64UtteranceSeq, &stPerception,
+                [&upState, &upOrch, &u64UtteranceSeq, &stPerception,
                  &stCfg, &upDialog](const nawa::OrchestratorMessage& stMsg) {
                     nlohmann::json jPayload =
                         nlohmann::json::parse(stMsg.m_sPayload, nullptr, false);
@@ -791,55 +865,109 @@ int main(int argc, char** argv) {
                     {
                         bool bTtsActive = false;
                         int64_t s64TtsEndMs = 0;
+                        int64_t s64Now = nowMs();
+                        int64_t s64LastBargeMs = 0;
+                        int64_t s64ListenOnlyUntil = 0;
                         std::string sSpoken;
+                        std::string sLastBargeText;
 
                         {
                             std::lock_guard<std::mutex> stLock(stPerception.m_mu);
 
                             bTtsActive = stPerception.m_bTtsActive;
                             s64TtsEndMs = stPerception.m_s64TtsEndMs;
+                            s64LastBargeMs = stPerception.m_s64LastBargeInMs;
+                            s64ListenOnlyUntil = stPerception.m_s64ListenOnlyUntilMs;
+                            sLastBargeText = stPerception.m_sLastBargeText;
                         }
-                        if (true == bTtsActive && nullptr != upDialog.get()) {
+                        if ((true == bTtsActive || (0 < s64TtsEndMs &&
+                                                    s64Now - s64TtsEndMs < kSelfEchoGuardMs)) &&
+                            nullptr != upDialog.get()) {
                             sSpoken = upDialog->currentSpeech();
                         }
-                        if (true == bTtsActive) {
-                            const std::string sRecText =
-                                jPayload.value("text", std::string());
+                        // 播报中 / 播报刚结束：都要先证明「这段真的是用户在说话」。
+                        // ASR 对自己的播放会幻觉出通顺短句（实测"你想问我什么？"），
+                        // 与播报文本相似度不高，所以不能只靠相似度，还要看剥完剩多少实义字。
+                        if (true == bTtsActive || (0 < s64TtsEndMs &&
+                                                   s64Now - s64TtsEndMs < kSelfEchoGuardMs)) {
+                            std::string sRecText = jPayload.value("text", std::string());
+                            std::string sNovel;
+                            size_t szContent = 0;
+                            bool bCommand = false;
 
-                            if (true == nawa::looksLikeSelfEcho(sRecText, sSpoken)) {
-                                NAWA_LOGI("asr dropped (self-echo, similar to speech): %s",
-                                          sRecText.c_str());
+                            if (true == nawa::looksLikePureSelfEcho(sRecText, sSpoken)) {
+                                NAWA_LOGI("asr dropped (pure echo): %s", sRecText.c_str());
                                 return;
                             }
-                            // 判定为用户插话：立刻停播报，继续走下面的提交逻辑。
-                            // 但太短的识别（"嗯"/"啊"）更可能是漏网回声，不打断播报
-                            if (sRecText.size() < 6) {
-                                NAWA_LOGI("asr dropped (too short to barge in): %s",
-                                          sRecText.c_str());
+                            sNovel = nawa::extractNovelContent(sRecText, sSpoken);
+                            if (true == sNovel.empty()) {
+                                NAWA_LOGI("asr dropped (echo only after strip)");
                                 return;
                             }
-                            NAWA_LOGI("barge-in: user interrupted while speaking: %s",
-                                      sRecText.c_str());
-                            if (nullptr != upDialog.get()) {
-                                upDialog->interrupt();
-                            }
-                        } else if (0 < s64TtsEndMs &&
-                                   nowMs() - s64TtsEndMs < kSelfEchoGuardMs) {
-                            // 播报刚结束：仍可能是回声，用内容判别而不是无条件丢弃
-                            if (nullptr != upDialog.get()) {
-                                sSpoken = upDialog->currentSpeech();
-                            }
-                            if (true == nawa::looksLikeSelfEcho(
-                                          jPayload.value("text", std::string()), sSpoken)) {
-                                NAWA_LOGI("asr dropped (self-echo after tts, %lld ms)",
-                                          static_cast<long long>(nowMs() - s64TtsEndMs));
+                            szContent = nawa::countContentCodepoints(sNovel);
+                            bCommand = nawa::isBargeCommand(sNovel);
+                            // 剥掉自己的声音后只剩 2~4 个字的碎片，多半是幻觉回声，
+                            // 提交给 LLM 只会得到更离谱的回复，进而再次被误打断
+                            if (false == bCommand && szContent < kMinBargeChars) {
+                                NAWA_LOGI("asr dropped (fragment after strip, %zu chars): %s",
+                                          szContent, sNovel.c_str());
                                 return;
                             }
+                            if (true == bTtsActive && s64Now < s64ListenOnlyUntil) {
+                                NAWA_LOGI("asr dropped (listen-only mode, %lld ms left): %s",
+                                          static_cast<long long>(s64ListenOnlyUntil - s64Now),
+                                          sNovel.c_str());
+                                return;
+                            }
+                            if (0 < s64LastBargeMs && s64Now - s64LastBargeMs < kBargeCooldownMs) {
+                                NAWA_LOGI("asr dropped (barge-in cooldown, %lld ms): %s",
+                                          static_cast<long long>(s64Now - s64LastBargeMs),
+                                          sNovel.c_str());
+                                return;
+                            }
+                            if (sNovel == sLastBargeText &&
+                                s64Now - s64LastBargeMs < kBargeDupWindowMs) {
+                                NAWA_LOGI("asr dropped (duplicate of last barge-in): %s",
+                                          sNovel.c_str());
+                                return;
+                            }
+                            if (true == bTtsActive) {
+                                NAWA_LOGI("barge-in: user interrupted while speaking: %s",
+                                          sNovel.c_str());
+                                if (nullptr != upDialog.get()) {
+                                    upDialog->interrupt();
+                                }
+                                // 立刻清掉 self_tts 否决位：interrupt() 的 stop() 是异步的，
+                                // 若等 dialog 线程回调 notifyTtsState(false) 才更新，
+                                // 紧接着这条 OBSERVATION 会在门控里被 tts 硬否决，整句被吞
+                                {
+                                    std::lock_guard<std::mutex> stLock(stPerception.m_mu);
+
+                                    stPerception.m_bTtsActive = false;
+                                    // 熔断：窗口内打断次数超限，说明已经进入误判死循环，
+                                    // 先静默倾听一段时间，避免越滚越糟
+                                    if (0 == stPerception.m_s64BurstWindowStartMs ||
+                                        s64Now - stPerception.m_s64BurstWindowStartMs >
+                                            kBargeBurstWindowMs) {
+                                        stPerception.m_s64BurstWindowStartMs = s64Now;
+                                        stPerception.m_s32BargeBurst = 0;
+                                    }
+                                    stPerception.m_s32BargeBurst += 1;
+                                    if (stPerception.m_s32BargeBurst >= kBargeBurstLimit) {
+                                        stPerception.m_s64ListenOnlyUntilMs =
+                                            s64Now + kListenOnlyMs;
+                                        stPerception.m_s32BargeBurst = 0;
+                                        stPerception.m_s64BurstWindowStartMs = 0;
+                                        NAWA_LOGW(
+                                            "barge-in burst detected, listen-only for %lld ms",
+                                            static_cast<long long>(kListenOnlyMs));
+                                    }
+                                    stPerception.m_s64LastBargeInMs = s64Now;
+                                    stPerception.m_sLastBargeText = sNovel;
+                                }
+                            }
+                            jPayload["text"] = sNovel;
                         }
-                    }
-                    if (nowMs() - s64LastTurnEndMs.load() < kSelfEchoGuardMs) {
-                        NAWA_LOGI("asr dropped (self-echo guard)");
-                        return;
                     }
                     sText = jPayload.value("text", std::string());
                     if (true == sText.empty()) {
@@ -1226,6 +1354,9 @@ int main(int argc, char** argv) {
             s32Ret = 1;
             break;
         }
+        // 必须等池与帧图真实存在后再交给控制面，否则架构图上的节点指标永远是 0
+        stCtl.m_pPool = upPool.get();
+        stCtl.m_pRuntime = upRuntime.get();
 
         // 图像输入层
         upSource = nawa::createMediaFoundationSource();

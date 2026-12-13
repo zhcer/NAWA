@@ -49,7 +49,9 @@ std::string buildRequestBody(const ChatRequest& stReq) {
     if ("json_object" == stReq.m_sResponseFormat) {
         jRoot["response_format"] = {{"type", "json_object"}};
     }
-    return jRoot.dump();
+    // 兜底用 replace：strict 模式下遇到非法 UTF-8 字节会抛 type_error.316，
+    // 而本函数在对话线程里被调用，异常无人捕获会直接 abort 整个进程
+    return jRoot.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
 /**

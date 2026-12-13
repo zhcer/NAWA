@@ -714,6 +714,67 @@ void testEchoDetection() {
 }
 
 /**
+ * @fn testNovelContentRatio
+ * @brief 混合段判别：相似但含用户新增内容时不能当纯回声丢掉
+ * @return 无
+ * @details 用例取自真机日志。半双工下用户插话与 TTS 输出落在同一个 VAD 段，
+ *          ASR 把两者拼成一句，只看整体相似度会把用户的话一起误杀。
+ */
+void testNovelContentRatio() {
+    // 场景 1：播报"听得见，很清楚。"，用户插话"你在哪？"被拼成一段
+    check(0.25F < nawa::novelContentRatio("听得见很清楚，你在哪？", "听得见，很清楚。"),
+          "barge-in content counted as novel");
+    check(false == nawa::looksLikePureSelfEcho("听得见很清楚，你在哪？", "听得见，很清楚。"),
+          "barge-in in same segment not dropped as echo");
+    // 场景 2：同样含用户新问题的混合段
+    check(false == nawa::looksLikePureSelfEcho("在的正看着你你在听我说话吗？", "在的，正看着你呢。"),
+          "question appended to echo not dropped");
+    // 场景 3：纯回声（无新增内容）仍然要拦
+    const std::string sLongSpeech =
+        "好的，我正在说一段比较长的话，你可能会在中间听到自己的名字。";
+    check(true == nawa::looksLikePureSelfEcho(sLongSpeech, sLongSpeech),
+          "pure echo still dropped");
+    check(0.01F > nawa::novelContentRatio(sLongSpeech, sLongSpeech),
+          "pure echo has no novel content");
+    // 场景 4：完全没有重叠 -> 新增占比 100%
+    check(1.0F == nawa::novelContentRatio("帮我把音乐关掉", "在的，正看着你呢。"),
+          "unrelated text is fully novel");
+    // 场景 5：空文本兜底
+    check(0.0F == nawa::novelContentRatio("", "随便说点什么"), "empty asr novel ratio is 0");
+    check(1.0F == nawa::novelContentRatio("说点什么", ""), "empty speech novel ratio is 1");
+    // 场景 6：把用户新增的话从混合段里剥出来
+    check("你在哪" == nawa::extractNovelContent("听得见很清楚，你在哪？", "听得见，很清楚。"),
+          "novel part stripped from mixed segment");
+    check("你在听我说话吗" == nawa::extractNovelContent("在的正看着你你在听我说话吗？",
+                                                        "在的，正看着你呢。"),
+          "question stripped from mixed segment");
+    // 无任何重叠 -> 原样返回（整段都是用户说的）
+    check("帮我把音乐关掉" == nawa::extractNovelContent("帮我把音乐关掉", "在的，正看着你呢。"),
+          "unrelated text returned as is");
+    // 全是回声 -> 剥完为空
+    check(true == nawa::extractNovelContent("听得见，很清楚。", "听得见，很清楚。").empty(),
+          "pure echo stripped to empty");
+    // 缺一边时原样返回，不做破坏性处理
+    check("你在哪" == nawa::extractNovelContent("你在哪", ""),
+          "empty speech keeps asr text");
+    // 场景 7：ASR 幻觉碎片的识别（真机日志）
+    // 播报「那是我听岔了，抱歉。你想说什么，我重新听。」时 ASR 编出「你想问我什么？」
+    check("问我" == nawa::extractNovelContent("你想问我什么？",
+                                              "那是我听岔了，抱歉。你想说什么，我重新听。"),
+          "hallucinated fragment stripped to 2 chars");
+    check(2 == nawa::countContentCodepoints("问我"), "fragment counts 2 content chars");
+    check(false == nawa::isBargeCommand("问我"), "fragment is not a barge command");
+    // 场景 8：实义字统计忽略标点与空白
+    check(7 == nawa::countContentCodepoints("停止先别说话，喂。"), "punctuation not counted");
+    // 场景 9：打断指令白名单（1~3 个字也必须能打断）
+    check(true == nawa::isBargeCommand("停"), "single char stop is a command");
+    check(true == nawa::isBargeCommand("停止先别说话"), "command embedded in sentence");
+    check(true == nawa::isBargeCommand("别说了！"), "command with punctuation");
+    check(false == nawa::isBargeCommand("今天天气不错"), "ordinary speech is not a command");
+    return;
+}
+
+/**
  * @fn testGateConfigParse
  * @brief attention 配置块能被解析并序列化
  * @return 无
@@ -762,6 +823,7 @@ int main() {
     testGateAsrFinalUsesUtteranceDuration();
     testGateAsrFinalWithoutWakeName();
     testEchoDetection();
+    testNovelContentRatio();
     testGateConfigParse();
     if (0 == g_s32Failed) {
         std::printf("all state tests passed\n");

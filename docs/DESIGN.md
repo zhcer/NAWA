@@ -1895,7 +1895,7 @@ M0 把交互相关参数全部收敛进 `configs/*.json` 的 `interaction` 段�
   "audio":  { "enabled": true, "device_index": -1, "sample_rate": 16000, "channels": 1, "ring_frames": 64 },
   "vad":    { "model": "models/silero_vad.onnx", "threshold": 0.5,
               "min_silence_ms": 500, "min_speech_ms": 250,
-              "max_segment_ms": 15000, "preroll_ms": 300 },
+              "max_segment_ms": 8000, "preroll_ms": 300 },
   "asr":    { "enabled": true,
               "model": "models/sensevoice.int8.onnx",
               "tokens": "models/sensevoice.tokens.txt",
@@ -1913,7 +1913,42 @@ M0 把交互相关参数全部收敛进 `configs/*.json` 的 `interaction` 段�
 此时 `interaction.enabled` 自动降级为 `false` 并给出警告，进程仍可只跑视觉/推理链路。
 
 **与理想结构的差异（M0 待补）**：`attention`（门控）、`tools`（工具白名单）、`state`（快照时效单独配置）、
-`audio.aec`、`asr.partial_*`、`tts.sentence_split` 尚未落地，分别在 M2/M3 随对应模块引入。
+`audio.aec`、`asr.partial_*` 尚未落地，分别在 M2/M3 随对应模块引入。
+`tts.sentence_split` 已按内置规则实现（见 §10.15.3），但尚未做成可配置项。
+
+#### 10.15.3 对话与打断落地（M0 已实现）
+
+| 环节 | 实现 | 关键文件 |
+|---|---|---|
+| 唤醒门控 | 三态 `IGNORE/ATTEND/RESPOND`；权重 `vad 0.60 / name 0.40 / face 0.15 / emotion_jump 0.05 / conversation 0.05 / self_tts -1.00`（`self_tts` 另有硬否决） | [attention_gate.cpp](../../src/dialog/attention_gate.cpp) |
+| 自回声判别 | `looksLikePureSelfEcho()`：相似度 ≥ 0.55 **且** 新增字符占比 ≤ 0.25 才算纯回声；「回声 + 插话」混合段用 `extractNovelContent()`（码点级 LCS）剥离出用户真正说的话 | [speech_echo.cpp](../../src/dialog/speech_echo.cpp) |
+| 打断（barge-in） | `asr.final` 命中插话 → `interrupt()` 停播报，并在同一线程**立即清 `m_bTtsActive`** | [main.cpp](../../apps/nawa_demo/main.cpp) |
+| 打断防误判 | ①剥掉自己的声音后实义字 **< 5** 判为碎片丢弃（打断指令白名单豁免，`停`/`别说了` 等）；②两次打断最小间隔 **1.5s**；③同一文本 5s 内重复判为回声残留；④**熔断**：10s 内打断 3 次 → 静默倾听 8s | 同上 |
+| TTS 播报 | 按标点分句：句末标点必断；超 16 码点在逗号处断；无标点最长 32 码点。逐句 `Speak(SPF_ASYNC)` + 20ms 轮询 `GetStatus`，句间检查打断位 | [tts_sapi.cpp](../../src/dialog/tts_sapi.cpp) |
+| ASR 段长 | `vad.max_segment_ms = 8000`（原 15000），缩短「强制切段」到出 final 的等待 | [config.h](../../include/nawa/config/config.h) |
+
+**已知限制（无 AEC 的必然结果）**：播报期间麦克风同时收到扬声器输出与用户语音，Silero VAD 持续判为「有语音」，
+段内不会出现 500ms 静音，`asr.final` 必然晚于播报结束、或晚于 `max_segment_ms` 的强制切段。
+因此当前打断的**最坏延迟约等于 `max_segment_ms`**，典型值取决于句间停顿。
+要压到 1 秒内必须补「播放期间」的实时信号：① WASAPI 通信模式 AEC；② 采集 PCM 能量双讲检测。
+`speech.speaking` 不能用——播报期间被扬声器占满，恒为 `true`，没有 `false→true` 边沿。
+
+**踩坑记录**：
+
+1. `interrupt()` 的 `stop()` 只是置位，`notifyTtsState(false)` 要等对话线程 20ms 轮询退出后才回调；
+   若不在 `asr.final` 处理时立刻清 `m_bTtsActive`，紧接着那条 `OBSERVATION` 会在门控里被 `self_tts` 硬否决，
+   整句被丢弃（表现为「插话被吞」）。
+2. `main(int, char**)` 拿到的是 **ANSI（代码页 936 = GBK）** 字节。直接当 UTF-8 用会让
+   `nlohmann::json::dump()` 抛 `type_error.316`，在对话线程内无人捕获 → `std::terminate` → `abort`（退出码 3，且无任何日志）。
+   入口已统一 `ansiToUtf8()`；`buildRequestBody()` 另用 `error_handler_t::replace` 兜底。
+3. `--say` / `--asr` 诊断模式曾**跳过** `setLogLevel`（调用点在早退分支之后），导致这两个模式永远只有 INFO、也不落日志文件。
+4. 半双工下用户插话与 TTS 输出会落在**同一个 VAD 段**，ASR 拼成一句（如「听得见很清楚，你在哪？」），
+   只看整体相似度会连用户的话一起误杀——必须用新增内容占比判别。
+5. **ASR 对扬声器播放会幻觉出通顺短句**（实测播报「那是我听岔了，抱歉。你想说什么，我重新听。」
+   被识别成「你想问我什么？」）。这类幻觉与播报文本相似度不高、判不出回声，剥离后往往只剩
+   2~4 个字（"问我"/"懂想"/"得很清楚"/"一直"）。**若把这些碎片当用户输入提交，LLM 只能瞎猜，
+   回复更短 → 更容易被再次误判 → 形成持续性自言自语**。
+   因此打断必须先过「实义字 ≥ 5 或命中指令白名单」这道坎，并叠加冷却、去重与熔断。
 
 #### 10.15.2 视觉链路落地（M0 已实现）
 
@@ -1967,6 +2002,8 @@ M0 把交互相关参数全部收敛进 `configs/*.json` 的 `interaction` 段�
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
+| `GET` | `/api/graph` | **架构图**：6 层 × 线程泳道拓扑 + 每节点实时指标 + 边（队列交接带 `queue` 标记）。只返回数字，不回传 payload |
+| `GET` | `/api/graph/node?id=` | **单节点输入/输出**：按节点 id 返回 `in` / `out` 两段 JSON（如 `state.snapshot` 的输入是各状态字段、输出是渲染后的人物状态表） |
 | `GET` | `/api/person_state` | 原始状态 + 渲染后的模板文本 + `missing` 列表 |
 | `GET` | `/api/dialog` | 状态机状态、当前回合、最近 N 轮问答、**最近一次意图（act/slots/confidence/plan）**、门控分数分解 |
 | `POST` | `/api/dialog/input` | `{"text":"..."}` 打字输入，跳过 ASR（M0 起可用） |
@@ -2008,13 +2045,34 @@ M0 把交互相关参数全部收敛进 `configs/*.json` 的 `interaction` 段�
 
 #### 10.16.2 页面
 
+调试台为单页三标签，**架构图即实时监控主页面**（默认打开）：
+
 | 面板 | 内容 |
 |---|---|
-| 人物状态 | 实时 `PersonState` JSON、各字段来源与新鲜度、`missing`、门控分数分解 |
-| 对话 | 状态机状态灯、ASR partial/final、LLM 流式输出、**意图结果（act / slots / confidence / plan）**、开始/打断按钮、打字输入框 |
-| 预览叠加 | 复用 `drawTextBgr`，左上角显示 `LISTENING… / THINKING… / SPEAKING…` |
+| 实时监控（架构图） | 6 层（列）× 线程泳道（行）拓扑；节点卡片显示实时指标与健康色，虚线边表示经队列异步交接；点节点弹出详情面板看 `in`/`out`/指标；`src.camera`、`stage:pv`、`preview` 三个节点的详情内嵌 MJPEG 实时画面 |
+| 采集与调参 | 原单屏三列布局（实时画面、指标、输入源、检测参数、预览与日志设置、实时日志），只承担采集/调参，不再当观测主面 |
+| 日志文件 | 日志列表 + 内容预览/下载 |
 
-这几个面板是**唯一的观测面**——3D 形象接入前，靠它们判断系统是否正常工作。
+节点详情面板用**标签 + 只读输入框**呈现，而不是裸 JSON：
+
+- 左列是中文标签 + 小字原始键名（如 `表情置信度` / `emotion.conf`），右列是按类型渲染的控件：
+  布尔 → `是/否` 药丸；数值/短字符串 → 单行只读输入框；JSON/长文本 → 多行文本域。
+- 状态字段额外挂三个小徽标：**来源**（`vision` / `asr` / `dialog` / `state`）、`conf`、**新鲜度**（`26ms 前`，由接口返回的 `now_ms` 与字段 `ts_ms` 相减得出）。
+- 每段右侧有「原始 JSON」按钮，一键切回可复制的原文。
+
+交互：
+
+- 画布**按住拖动平移**、`Ctrl+滚轮`缩放、标题栏 `− / + / 1:1` 缩放按钮；小屏（≤1100px）详情自动变成右侧浮层，带 `×` 关闭。
+- 所有页面都支持拖拽调整分栏：监控页 4 条分隔条、采集与调参页 1 条（日志列表宽度）、架构图页 1 条（画布/详情宽度）；尺寸存 `localStorage`，标题栏「重置布局」可恢复。
+
+实现要点：
+
+- 拓扑由 [topology.cpp](../../src/control/topology.cpp) 按配置构建：静态骨架（6 层 / 泳道 / 队列）+ **从 `pipeline.stages` 动态注入**帧图节点，改配置图就跟着变。
+- 泳道以**线程**为单位，依赖每个线程入口调用 `setCurrentThreadName("nawa-<lane>")`（[thread_name.h](../../include/nawa/common/thread_name.h)），否则图只能靠约定、容易画错。
+- 节点指标：帧图节点由 `PipelineRuntime` 累加（`runs / errors / ms_last / ms_avg`，全原子量，时间戳用单调时钟与状态同域），其余节点复用 `/api/stats`、`OrchestratorStats`、`ThreadPoolStats`、`PerceptionCache`。
+- 前端零依赖：拓扑 DOM 由 [console_graph_html.cpp](../../src/control/console_graph_html.cpp) 自注入（IIFE 隔离作用域），`console_html.cpp` 只留一个 `<!--GRAPH-INJECT-->` 占位。
+
+那几个面板是**唯一的观测面**——3D 形象接入前，靠它们判断系统是否正常工作。
 
 #### 10.16.3 上报报文扩展
 
