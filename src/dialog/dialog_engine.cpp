@@ -190,6 +190,7 @@ public:
         std::lock_guard<std::mutex> stLock(m_muHist);
 
         m_vecHistory.clear();
+        m_vecLastRequest.clear();
         return;
     }
 
@@ -225,6 +226,54 @@ public:
         std::lock_guard<std::mutex> stLock(m_muTts);
 
         return m_sLastSpeech;
+    }
+
+    /**
+     * @fn previewPrompt
+     * @brief 按当前配置与历史装配一份「若此刻提交这条输入」会发出的消息序列
+     * @param[in] stSnap 状态快照
+     * @param[in] s64NowMs 当前时刻
+     * @param[in] sUserText 假设的用户输入
+     * @return 消息序列
+     */
+    std::vector<ChatMessage> previewPrompt(const PersonSnapshot& stSnap, int64_t s64NowMs,
+                                          const std::string& sUserText) const override {
+        PromptInput stPrompt;
+        std::vector<ChatMessage> vecHistory;
+
+        {
+            std::lock_guard<std::mutex> stLock(m_muHist);
+            vecHistory = m_vecHistory;
+        }
+        stPrompt.m_sPersona = m_stCfg.m_stDialog.m_sPersona;
+        stPrompt.m_sPersonaAppend = m_stCfg.m_stDialog.m_sPersonaAppend;
+        stPrompt.m_sContract = m_stCfg.m_stDialog.m_sIntentContract;
+        stPrompt.m_sStateBlock = renderPersonStateBlock(stSnap, s64NowMs, m_stTurnCfg);
+        stPrompt.m_vecHistory = std::move(vecHistory);
+        stPrompt.m_sUserText = sUserText;
+        return buildChatMessages(stPrompt);
+    }
+
+    /**
+     * @fn lastRequest
+     * @brief 取最近一次真正发给 LLM 的消息序列
+     * @return 消息序列
+     */
+    std::vector<ChatMessage> lastRequest() const override {
+        std::lock_guard<std::mutex> stLock(m_muHist);
+
+        return m_vecLastRequest;
+    }
+
+    /**
+     * @fn history
+     * @brief 取当前保留的对话历史
+     * @return 历史消息
+     */
+    std::vector<ChatMessage> history() const override {
+        std::lock_guard<std::mutex> stLock(m_muHist);
+
+        return m_vecHistory;
     }
 
 private:
@@ -297,11 +346,19 @@ private:
             vecHistory = m_vecHistory;
         }
         stPrompt.m_sPersona = m_stCfg.m_stDialog.m_sPersona;
+        stPrompt.m_sPersonaAppend = m_stCfg.m_stDialog.m_sPersonaAppend;
+        stPrompt.m_sContract = m_stCfg.m_stDialog.m_sIntentContract;
         stPrompt.m_sStateBlock = stRes.m_sStateBlock;
         stPrompt.m_vecHistory = std::move(vecHistory);
         stPrompt.m_sUserText = stJob.m_sUserText;
 
         stReq.m_vecMessages = buildChatMessages(stPrompt);
+        {
+            // 记录真正发出去的那一份，供 /api/dialog/prompt 对照「预览 vs 实际」
+            std::lock_guard<std::mutex> stLock(m_muHist);
+
+            m_vecLastRequest = stReq.m_vecMessages;
+        }
         stResp = m_upLlm->chat(stReq);
         if (false == stResp.m_bOk) {
             stRes.m_sError = stResp.m_sError;
@@ -409,6 +466,7 @@ private:
     std::condition_variable m_cvJob;
     std::deque<TurnJob> m_deqJobs;
     std::vector<ChatMessage> m_vecHistory;
+    std::vector<ChatMessage> m_vecLastRequest;  ///< 最近一次真正发给 LLM 的消息（调试用）
     TurnHandler m_fnHandler;
     TtsStateHandler m_fnTtsState;
     mutable std::mutex m_muTts;

@@ -19,10 +19,12 @@ namespace nawa {
  */
 struct PromptInput {
     std::string m_sPersona;                 ///< 人设；空则用内置
+    std::string m_sPersonaAppend;           ///< 追加在人设之后，用于小范围微调
     std::string m_sStateBlock;              ///< 【人物状态 v1】文本
     std::vector<ChatMessage> m_vecHistory;  ///< 历史（不含本轮）
     std::string m_sUserText;                ///< 本轮用户输入
     std::string m_sToolsHint;               ///< 可用工具清单，空表示无动作能力
+    std::string m_sContract;                ///< 输出契约；空则用内置
 };
 
 /**

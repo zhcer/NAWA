@@ -1382,6 +1382,74 @@ std::string handleDialogState(ControlContext& stCtx) {
 }
 
 /**
+ * @fn handleDialogPrompt
+ * @brief GET /api/dialog/prompt：查看当前会发给 LLM 的完整提示词
+ * @param[in] stCtx 控制面上下文
+ * @param[in] sUserText 假设的用户输入（空则用占位文本）
+ * @return JSON 文本
+ * @details 返回三样东西：preview（按当前配置与历史装配）／last_request（事实记录）
+ *          ／effective（人设与契约的实际来源），用于排查「为什么模型这么答」
+ */
+std::string handleDialogPrompt(ControlContext& stCtx, const std::string& sUserText) {
+    nlohmann::json jRoot;
+    nlohmann::json jPreview = nlohmann::json::array();
+    nlohmann::json jLast = nlohmann::json::array();
+    PersonSnapshot stSnap;
+    std::vector<ChatMessage> vecPreview;
+    std::vector<ChatMessage> vecLast;
+    std::string sText = sUserText;
+
+    do {
+        if (nullptr == stCtx.m_pDialog) {
+            jRoot["error"] = "interaction disabled";
+            break;
+        }
+        if (nullptr != stCtx.m_pState) {
+            stSnap = stCtx.m_pState->snapshot(nowMs(), 0);
+        }
+        if (true == sText.empty()) {
+            sText = "（预览占位：本次未提供用户输入）";
+        }
+        vecPreview = stCtx.m_pDialog->previewPrompt(stSnap, nowMs(), sText);
+        vecLast = stCtx.m_pDialog->lastRequest();
+        for (const ChatMessage& stMsg : vecPreview) {
+            jPreview.push_back({{"role", stMsg.m_sRole}, {"chars", stMsg.m_sContent.size()},
+                                {"content", stMsg.m_sContent}});
+        }
+        for (const ChatMessage& stMsg : vecLast) {
+            jLast.push_back({{"role", stMsg.m_sRole}, {"chars", stMsg.m_sContent.size()},
+                             {"content", stMsg.m_sContent}});
+        }
+        jRoot["user_text"] = sText;
+        jRoot["preview"] = std::move(jPreview);
+        jRoot["last_request"] = std::move(jLast);
+        jRoot["history_turns"] =
+            static_cast<int32_t>(stCtx.m_pDialog->history().size() / 2);
+        if (false == vecPreview.empty()) {
+            // system 正文单独拎出来：排查提示词时最常看的就是它
+            jRoot["system_prompt"] = vecPreview.front().m_sContent;
+        }
+        if (nullptr != stCtx.m_pInteractionCfg) {
+            const DialogConfig& stDlg = stCtx.m_pInteractionCfg->m_stDialog;
+
+            jRoot["effective"] = {
+                {"persona_source", stDlg.m_sPersona.empty() ? "builtin" : "config"},
+                {"persona_chars", static_cast<int32_t>(stDlg.m_sPersona.size())},
+                {"persona_append_chars", static_cast<int32_t>(stDlg.m_sPersonaAppend.size())},
+                {"contract_source", stDlg.m_sIntentContract.empty() ? "builtin" : "config"}};
+            if (false == stDlg.m_sIntentContract.empty()) {
+                jRoot["warnings"] = nlohmann::json::array(
+                    {"intent_contract 已被配置覆盖：字段约束必须与 IntentValidator 保持一致，"
+                     "否则校验会丢弃模型输出"});
+            }
+        }
+        jRoot["ok"] = true;
+    } while (0);
+
+    return jRoot.dump(2);
+}
+
+/**
  * @fn handleDialogInput
  * @brief POST /api/dialog/input：把文本当作一次用户输入投递到中枢
  * @param[in] stCtx 控制面上下文
@@ -1485,6 +1553,20 @@ void registerControlRoutes(httplib::Server& stServer, ControlContext& stCtx) {
     stServer.Get("/api/dialog/state", [&stCtx](const httplib::Request&, httplib::Response& stRes) {
         stRes.set_content(handleDialogState(stCtx), getContentType());
     });
+    stServer.Get("/api/dialog/prompt",
+                 [&stCtx](const httplib::Request& stReq, httplib::Response& stRes) {
+                     std::string sText = stReq.has_param("text")
+                                             ? stReq.get_param_value("text")
+                                             : std::string();
+
+                     try {
+                         stRes.set_content(handleDialogPrompt(stCtx, sText), getContentType());
+                     } catch (const std::exception& stEx) {
+                         stRes.status = 500;
+                         stRes.set_content(nlohmann::json({{"error", stEx.what()}}).dump(),
+                                           getContentType());
+                     }
+                 });
     stServer.Get("/api/graph", [&stCtx](const httplib::Request&, httplib::Response& stRes) {
         try {
             stRes.set_content(handleGraph(stCtx), getContentType());

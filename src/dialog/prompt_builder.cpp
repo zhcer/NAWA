@@ -53,8 +53,16 @@ const char* intentContractText() { return kIntentContract; }
  */
 std::string buildSystemPrompt(const PromptInput& stIn) {
     std::string sRet;
-    const std::string& sPersona = stIn.m_sPersona.empty() ? std::string(kDefaultPersona)
-                                                           : stIn.m_sPersona;
+    std::string sPersona;
+    const std::string& sContract =
+        stIn.m_sContract.empty() ? std::string(kIntentContract) : stIn.m_sContract;
+
+    // 人设：配置优先于内置；persona_append 再追加一段，避免为改一句话抄整段人设
+    sPersona = stIn.m_sPersona.empty() ? std::string(kDefaultPersona) : stIn.m_sPersona;
+    if (false == stIn.m_sPersonaAppend.empty()) {
+        sPersona += "\n";
+        sPersona += stIn.m_sPersonaAppend;
+    }
 
     sRet += sPersona;
     sRet += "\n\n";
@@ -69,7 +77,7 @@ std::string buildSystemPrompt(const PromptInput& stIn) {
         sRet += "\n\n";
     }
     sRet += "输出要求：\n";
-    sRet += kIntentContract;
+    sRet += sContract;
     return sRet;
 }
 

@@ -10,8 +10,10 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "nawa/config/config.h"
+#include "nawa/dialog/illm_client.h"
 #include "nawa/dialog/intent.h"
 #include "nawa/state/person_snapshot.h"
 
@@ -122,6 +124,33 @@ public:
      * @details 用于区分「自回声」与「用户插话」：识别文本与之相似即回声
      */
     virtual std::string currentSpeech() const = 0;
+
+    /**
+     * @fn previewPrompt
+     * @brief 按当前配置与历史装配一份「若此刻提交这条输入」会发出的消息序列
+     * @param[in] stSnap 状态快照
+     * @param[in] s64NowMs 当前时刻
+     * @param[in] sUserText 假设的用户输入
+     * @return 消息序列（system → history → user）
+     * @details 只用于调试观测，不改变历史、不发请求；供 /api/dialog/prompt 使用
+     */
+    virtual std::vector<ChatMessage> previewPrompt(const PersonSnapshot& stSnap, int64_t s64NowMs,
+                                                  const std::string& sUserText) const = 0;
+
+    /**
+     * @fn lastRequest
+     * @brief 取最近一次真正发给 LLM 的消息序列
+     * @return 消息序列；空表示还没发过
+     * @details 与 previewPrompt 的区别：这是事实记录，含当时真实使用的历史与状态块
+     */
+    virtual std::vector<ChatMessage> lastRequest() const = 0;
+
+    /**
+     * @fn history
+     * @brief 取当前保留的对话历史
+     * @return 历史消息
+     */
+    virtual std::vector<ChatMessage> history() const = 0;
 };
 
 /**

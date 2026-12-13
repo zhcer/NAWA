@@ -106,6 +106,7 @@ button.mini{padding:1px 7px;font-size:11px}
   <a href="/stream.sdp" target="_blank">SDP</a>
   <a href="/snapshot.jpg" target="_blank">快照</a>
   <a href="/api/stats" target="_blank">原始指标</a>
+  <a href="/api/dialog/prompt" target="_blank">提示词</a>
   <button class="mini" id="btnResetLayout" title="恢复默认布局">重置布局</button>
 </header>
 <nav>

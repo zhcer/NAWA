@@ -245,6 +245,8 @@ void parseInteraction(const Json& jNode, InteractionConfig& stCfg) {
     }
     if (jNode.contains("dialog")) {
         readValue(jNode["dialog"], "persona", stCfg.m_stDialog.m_sPersona);
+        readValue(jNode["dialog"], "persona_append", stCfg.m_stDialog.m_sPersonaAppend);
+        readValue(jNode["dialog"], "intent_contract", stCfg.m_stDialog.m_sIntentContract);
         readValue(jNode["dialog"], "state_budget_tokens", stCfg.m_stDialog.m_s32StateBudgetTokens);
         readValue(jNode["dialog"], "max_plan_steps", stCfg.m_stDialog.m_s32MaxPlanSteps);
         readValue(jNode["dialog"], "min_confidence", stCfg.m_stDialog.m_f32MinConfidence);
@@ -325,8 +327,12 @@ Json interactionToJson(const InteractionConfig& stCfg) {
                    {"rate", stCfg.m_stTts.m_s32Rate},
                    {"volume", stCfg.m_stTts.m_s32Volume}};
     jRet["dialog"] = {{"state_budget_tokens", stCfg.m_stDialog.m_s32StateBudgetTokens},
-                      {"max_plan_steps", stCfg.m_stDialog.m_s32MaxPlanSteps},
-                      {"min_confidence", stCfg.m_stDialog.m_f32MinConfidence}};
+                                        {"max_plan_steps", stCfg.m_stDialog.m_s32MaxPlanSteps},
+                                        {"min_confidence", stCfg.m_stDialog.m_f32MinConfidence},
+                                        {"persona_chars", static_cast<int32_t>(stCfg.m_stDialog.m_sPersona.size())},
+                                        {"persona_append_chars",
+                                         static_cast<int32_t>(stCfg.m_stDialog.m_sPersonaAppend.size())},
+                                        {"intent_contract_custom", false == stCfg.m_stDialog.m_sIntentContract.empty()}};
     jRet["attention"] = {
         {"enabled", stCfg.m_stAttention.m_bEnabled},
         {"threshold", stCfg.m_stAttention.m_f32Threshold},

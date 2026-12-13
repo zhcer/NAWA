@@ -186,6 +186,8 @@ struct TtsConfig {
 
 struct DialogConfig {
     std::string m_sPersona;          // 空表示使用内置人设
+    std::string m_sPersonaAppend;    // 追加在内置/自定义人设之后，用于小范围微调
+    std::string m_sIntentContract;   // 空表示使用内置输出契约；改这里必须与 IntentValidator 对齐
     int32_t m_s32StateBudgetTokens = 250;
     int32_t m_s32MaxPlanSteps = 4;
     float m_f32MinConfidence = 0.55f;

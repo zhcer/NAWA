@@ -1904,10 +1904,19 @@ M0 把交互相关参数全部收敛进 `configs/*.json` 的 `interaction` 段�
               "nms_threshold": 0.3, "top_k": 50,
               "emotion_model": "models/emotion-ferplus-8.onnx", "every_n_frames": 3 },
   "tts":    { "engine": "sapi", "voice": "", "rate": 0, "volume": 100 },
-  "dialog": { "persona": "", "state_budget_tokens": 250, "max_plan_steps": 4,
+  "dialog": { "persona": "", "persona_append": "", "intent_contract": "",
+              "state_budget_tokens": 250, "max_plan_steps": 4,
               "min_confidence": 0.55, "reply_max_chars": 200 }
 }
 ```
+
+**提示词的三处可配置点**（装配实现在 [prompt_builder.cpp](../../src/dialog/prompt_builder.cpp)）：
+
+| 键 | 空值行为 | 说明 |
+|---|---|---|
+| `dialog.persona` | 用内置人设 | 整体替换，适合完全换角色 |
+| `dialog.persona_append` | 不追加 | **追加**在内置/自定义人设之后，适合只微调一两句，不必抄整段 |
+| `dialog.intent_contract` | 用内置契约 | 覆盖输出契约；**字段约束必须与 `IntentValidator` 对齐**，否则模型输出会被校验丢弃，`/api/dialog/prompt` 会给出告警 |
 
 **密钥不入库**：`configs/local.json` 被 `.gitignore` 忽略；`configs/default.json` 的 `api_key` 留空，
 此时 `interaction.enabled` 自动降级为 `false` 并给出警告，进程仍可只跑视觉/推理链路。
@@ -2006,6 +2015,7 @@ M0 把交互相关参数全部收敛进 `configs/*.json` 的 `interaction` 段�
 | `GET` | `/api/graph/node?id=` | **单节点输入/输出**：按节点 id 返回 `in` / `out` 两段 JSON（如 `state.snapshot` 的输入是各状态字段、输出是渲染后的人物状态表） |
 | `GET` | `/api/person_state` | 原始状态 + 渲染后的模板文本 + `missing` 列表 |
 | `GET` | `/api/dialog` | 状态机状态、当前回合、最近 N 轮问答、**最近一次意图（act/slots/confidence/plan）**、门控分数分解 |
+| `GET` | `/api/dialog/prompt?text=` | **查看当前提示词**：`preview`（按当前配置与历史装配，`text` 为假设输入）、`last_request`（最近一次真正发给 LLM 的消息，事实记录）、`system_prompt`（单独拎出的 system 正文）、`effective`（人设/契约实际来源）、`warnings` |
 | `POST` | `/api/dialog/input` | `{"text":"..."}` 打字输入，跳过 ASR（M0 起可用） |
 | `POST` | `/api/dialog/interrupt` | 取消当前回合 |
 | `POST` | `/api/dialog/reset` | 清空会话历史与状态（不重启进程） |
