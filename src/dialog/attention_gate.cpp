@@ -133,6 +133,11 @@ public:
                            stRet.m_f32Conversation * m_stCfg.m_f32ConversationWeight +
                            stRet.m_f32SelfTts * m_stCfg.m_f32SelfTtsWeight;
 
+        // 自播报期间强制否决：即便权重被调小，也不允许自己的声音触发回合
+        if (true == stObs.m_bSelfTtsActive) {
+            stRet.m_f32Score = std::min(stRet.m_f32Score, -1.0F);
+        }
+
         // 冷却期内绝不响应（但保留分数供调试台展示）
         bInCooldown = (s64SinceTurnEnd >= 0) &&
                       (s64SinceTurnEnd < static_cast<int64_t>(m_stCfg.m_s32CooldownMs));

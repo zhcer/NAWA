@@ -57,6 +57,7 @@ struct PerceptionCache {
     // 门控诊断：解释「为什么理 / 不理你」
     float m_f32GateScore = 0.0F;
     std::string m_sGateDecision = "ignore";
+    std::string m_sLastGateDecision = "ignore";  ///< 用于只在决策变化时打日志
     float m_f32GateVad = 0.0F;
     float m_f32GateName = 0.0F;
     float m_f32GateFace = 0.0F;

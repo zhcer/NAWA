@@ -195,7 +195,9 @@ struct DialogConfig {
 /**
  * @struct AttentionConfig
  * @brief 注意力门控：决定何时把人物状态送进 LLM
- * @details score = Σ(wᵢ·sᵢ)，正权重和 1.20；self_tts 为负权重用于一票否决
+ * @details score = Σ(wᵢ·sᵢ)。默认让「说话」成为主导信号：
+ *          说满 vad_ms_full 时 vad 分量即可单独过阈，face/name/conversation 作为加分项。
+ *          self_tts 为负权重用于一票否决。
  */
 struct AttentionConfig {
     bool m_bEnabled = true;
@@ -203,13 +205,13 @@ struct AttentionConfig {
     float m_f32ExitThreshold = 0.40f;   ///< 滞回退出阈值（低于它才离开关注态）
     int32_t m_s32CooldownMs = 5000;     ///< 回合结束后的冷却时间
     int32_t m_s32ConversationWindowMs = 30000;  ///< 会话延续窗口
-    float m_f32VadMsFull = 800.0F;      ///< 语音持续多久算满分
-    float m_f32VadWeight = 0.30F;
+    float m_f32VadMsFull = 500.0F;      ///< 语音持续多久算满分（0.5s 约等于"你好"这类短句）
+    float m_f32VadWeight = 0.60F;       ///< 说话本身即强意图：说满即单独过阈
     float m_f32NameWeight = 0.40F;
     float m_f32FaceWeight = 0.15F;
-    float m_f32EmotionJumpWeight = 0.15F;
-    float m_f32ConversationWeight = 0.20F;
-    float m_f32SelfTtsWeight = -1.00F;
+    float m_f32EmotionJumpWeight = 0.05F;
+    float m_f32ConversationWeight = 0.05F;
+    float m_f32SelfTtsWeight = -1.50F;  ///< 必须比正权重和更负，保证播报期间分数必为负
     std::vector<std::string> m_vecWakeNames;  ///< 唤醒词（小写匹配）
 };
 

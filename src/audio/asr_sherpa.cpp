@@ -255,10 +255,14 @@ private:
             pSeg = nullptr;
             SherpaOnnxVoiceActivityDetectorPop(m_pVad);
             ++s32Ret;
-            if (false == stUtt.m_sText.empty() && true == static_cast<bool>(m_fnHandler)) {
-                fnHandler = m_fnHandler;
-                fnHandler(stUtt);
-            } else if (true == stUtt.m_sText.empty()) {
+            if (false == stUtt.m_sText.empty()) {
+                logMessage(LogLevel::NAWA_LOG_LEVEL_INFO, "[asr] \"%s\" (%d samples, %d ms)",
+                           stUtt.m_sText.c_str(), stUtt.m_s32Samples, stUtt.m_s32LatencyMs);
+                if (true == static_cast<bool>(m_fnHandler)) {
+                    fnHandler = m_fnHandler;
+                    fnHandler(stUtt);
+                }
+            } else {
                 logMessage(LogLevel::NAWA_LOG_LEVEL_DEBUG, "[asr] empty text for %d samples",
                            stUtt.m_s32Samples);
             }

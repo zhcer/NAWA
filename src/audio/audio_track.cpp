@@ -39,6 +39,7 @@ public:
                 break;
             }
             m_stCb = std::move(stCb);
+            m_s32SampleRate = stCfg.m_stAudio.m_s32SampleRate;
             m_upRecognizer = createSpeechRecognizer();
             if (nullptr == m_upRecognizer.get()) {
                 sErr = "speech recognizer unavailable";
@@ -118,10 +119,18 @@ private:
         if (nullptr == m_upRecognizer.get()) {
             return;
         }
+        // 首帧上线时打一次，用于确认麦克风真的在送数据（否则后续日志全是黑的）
+        if (false == m_bFirstPcm.exchange(true)) {
+            logMessage(LogLevel::NAWA_LOG_LEVEL_INFO,
+                       "[audio] first pcm received: %d samples @%d Hz", s32Count,
+                       m_s32SampleRate);
+        }
         m_upRecognizer->acceptPcm(pSamples, s32Count, s64TsMs);
         bSpeaking = m_upRecognizer->isSpeaking();
         if (bSpeaking != m_bSpeaking.load()) {
             m_bSpeaking = bSpeaking;
+            logMessage(LogLevel::NAWA_LOG_LEVEL_DEBUG, "[audio] speaking=%d",
+                       static_cast<int32_t>(bSpeaking));
             if (true == static_cast<bool>(m_stCb.m_fnSpeaking)) {
                 m_stCb.m_fnSpeaking(bSpeaking);
             }
@@ -133,6 +142,8 @@ private:
     std::unique_ptr<ISpeechRecognizer> m_upRecognizer;
     std::unique_ptr<IAudioCapture> m_upCapture;
     std::atomic<bool> m_bSpeaking{false};
+    std::atomic<bool> m_bFirstPcm{false};
+    int32_t m_s32SampleRate = 16000;
 };
 
 }  // namespace

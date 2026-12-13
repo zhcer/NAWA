@@ -440,7 +440,7 @@ void testGateSelfTtsSuppress() {
     stObs.m_bSelfTtsActive = true;
     stRes = upGate->evaluate(stObs);
     check(stRes.m_f32Score < 0.0F, "self tts pushes score negative");
-    check(nawa::EGateDecision::NAWA_GATE_IGNORE != stRes.m_enDecision ? false : true,
+    check(nawa::EGateDecision::NAWA_GATE_IGNORE == stRes.m_enDecision,
           "self tts never responds");
     stObs.m_bSelfTtsActive = false;
     stRes = upGate->evaluate(stObs);
@@ -450,49 +450,83 @@ void testGateSelfTtsSuppress() {
 }
 
 /**
- * @fn testGateNameDrivesRespond
- * @brief 叫名字必然过阈；仅靠情绪跳变只能进入关注态
+ * @fn testGateSpeechAloneResponds
+ * @brief 说满时长即可响应，不需要先叫名字（默认参数的下限行为）
  * @return 无
  */
-void testGateNameDrivesRespond() {
+void testGateSpeechAloneResponds() {
     nawa::AttentionConfig stCfg;
     std::unique_ptr<nawa::IAttentionGate> upGate = nawa::createAttentionGate(stCfg);
     nawa::GateObservation stObs;
     nawa::GateResult stRes;
-    float f32NoName = 0.0F;
-    float f32NoNameAttend = 0.0F;
 
     stObs.m_s64NowMs = 20000;
-    stObs.m_f32VadMs = 600.0F;
+    stObs.m_f32VadMs = 800.0F;  // vad 分量拿满分
     stObs.m_bFaceVisible = true;
     stObs.m_sGaze = "camera";
     stObs.m_u64UttSeq = 1;
     stObs.m_sUttText = "今天天气怎么样";
     stRes = upGate->evaluate(stObs);
-    f32NoName = stRes.m_f32Score;
-    // vad 0.75*0.30 + face 1.0*0.15 = 0.375 < 0.55，首轮不叫名字不该响应
-    check(nawa::EGateDecision::NAWA_GATE_IGNORE == stRes.m_enDecision,
-          "first turn without wake name is ignored");
-    stObs.m_u64UttSeq = 2;
-    stObs.m_sUttText = "nawa 今天天气怎么样";
-    stRes = upGate->evaluate(stObs);
     check(nawa::EGateDecision::NAWA_GATE_RESPOND == stRes.m_enDecision,
-          "wake name drives respond");
-    check(stRes.m_f32Score >= stCfg.m_f32Threshold, "wake name score above threshold");
-    check(stRes.m_f32Score > f32NoName, "wake name raises score");
+          "plain speech responds without wake name");
+    check(stRes.m_f32Name < 0.01F, "wake name component is zero here");
 
-    // 无新内容时：仅靠 vad+face+情绪跳变只能到关注态
-    upGate->reset();
-    stObs.m_u64UttSeq = 0;
-    stObs.m_f32VadMs = 800.0F;
-    stObs.m_sEmotion = "neutral";
-    upGate->evaluate(stObs);  // 建立情绪基线
-    stObs.m_sEmotion = "surprise";
+    // 无新内容时降级为关注
+    stObs.m_sUttText.clear();
     stRes = upGate->evaluate(stObs);
-    f32NoNameAttend = stRes.m_f32Score;
-    check(f32NoNameAttend >= stCfg.m_f32Threshold, "emotion jump alone can pass threshold");
     check(nawa::EGateDecision::NAWA_GATE_ATTEND == stRes.m_enDecision,
           "no new utterance caps decision at attend");
+    return;
+}
+
+/**
+ * @fn testGateShortNoiseIgnored
+ * @brief 短促噪声（未说满）不该触发
+ * @return 无
+ */
+void testGateShortNoiseIgnored() {
+    nawa::AttentionConfig stCfg;
+    std::unique_ptr<nawa::IAttentionGate> upGate = nawa::createAttentionGate(stCfg);
+    nawa::GateObservation stObs;
+    nawa::GateResult stRes;
+
+    stObs.m_s64NowMs = 25000;
+    stObs.m_f32VadMs = 300.0F;  // 只说了 300ms
+    stObs.m_bFaceVisible = true;
+    stObs.m_sGaze = "screen";
+    stObs.m_u64UttSeq = 1;
+    stObs.m_sUttText = "嗯";
+    stRes = upGate->evaluate(stObs);
+    check(stRes.m_f32Score < stCfg.m_f32Threshold, "short noise stays below threshold");
+    check(nawa::EGateDecision::NAWA_GATE_IGNORE == stRes.m_enDecision,
+          "short noise is ignored");
+    return;
+}
+
+/**
+ * @fn testGateWakeNameBonus
+ * @brief 唤醒词能把「说不满」的短句拉过阈值
+ * @return 无
+ */
+void testGateWakeNameBonus() {
+    nawa::AttentionConfig stCfg;
+    std::unique_ptr<nawa::IAttentionGate> upGate = nawa::createAttentionGate(stCfg);
+    nawa::GateObservation stObs;
+    nawa::GateResult stRes;
+
+    stObs.m_s64NowMs = 26000;
+    stObs.m_f32VadMs = 400.0F;  // 半程
+    stObs.m_bFaceVisible = false;
+    stObs.m_u64UttSeq = 1;
+    stObs.m_sUttText = "停一下";
+    stRes = upGate->evaluate(stObs);
+    check(nawa::EGateDecision::NAWA_GATE_IGNORE == stRes.m_enDecision,
+          "half-length speech without wake name is ignored");
+    stObs.m_u64UttSeq = 2;
+    stObs.m_sUttText = "nawa 停一下";
+    stRes = upGate->evaluate(stObs);
+    check(nawa::EGateDecision::NAWA_GATE_RESPOND == stRes.m_enDecision,
+          "wake name lifts short speech above threshold");
     return;
 }
 
@@ -510,7 +544,7 @@ void testGateSeqConsumedOnce() {
     int32_t s32Idx = 0;
 
     stObs.m_s64NowMs = 30000;
-    stObs.m_f32VadMs = 600.0F;
+    stObs.m_f32VadMs = 800.0F;
     stObs.m_bFaceVisible = true;
     stObs.m_sGaze = "camera";
     stObs.m_u64UttSeq = 7;
@@ -547,10 +581,11 @@ void testGateHysteresisAndCooldown() {
     stObs.m_f32VadMs = 800.0F;
     stRes = upGate->evaluate(stObs);
     check(nawa::EGateDecision::NAWA_GATE_RESPOND == stRes.m_enDecision, "enter attending");
-    // 分数 0.45（vad 1.0*0.30 + face 1.0*0.15）：低于进入阈值但高于退出阈值
+    // 只有 vad 部分（400ms -> 0.8 * 0.60 = 0.48）：低于进入阈值、高于退出阈值
     stObs.m_u64UttSeq = 1;
     stObs.m_sUttText.clear();
-    stObs.m_f32VadMs = 800.0F;
+    stObs.m_f32VadMs = 400.0F;
+    stObs.m_bFaceVisible = false;
     stRes = upGate->evaluate(stObs);
     check(stRes.m_f32Score > stCfg.m_f32ExitThreshold &&
               stRes.m_f32Score < stCfg.m_f32Threshold,
@@ -624,7 +659,9 @@ int main() {
     testIntentDegrade();
     testIntentPlanRules();
     testGateSelfTtsSuppress();
-    testGateNameDrivesRespond();
+    testGateSpeechAloneResponds();
+    testGateShortNoiseIgnored();
+    testGateWakeNameBonus();
     testGateSeqConsumedOnce();
     testGateHysteresisAndCooldown();
     testGateConfigParse();

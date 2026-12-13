@@ -910,6 +910,23 @@ int main(int argc, char** argv) {
                         stPerception.m_f32GateEmotionJump = stGate.m_f32EmotionJump;
                         stPerception.m_f32GateConversation = stGate.m_f32Conversation;
                         stPerception.m_f32GateSelfTts = stGate.m_f32SelfTts;
+                        // 只在决策切换时打一行，既能排障又不会刷屏
+                        if (stPerception.m_sGateDecision != stPerception.m_sLastGateDecision) {
+                            NAWA_LOGI(
+                                "gate: %s -> %s score=%.2f (vad=%.2f name=%.2f face=%.2f "
+                                "emo=%.2f conv=%.2f tts=%.2f) text=%s",
+                                stPerception.m_sLastGateDecision.c_str(),
+                                stPerception.m_sGateDecision.c_str(),
+                                static_cast<double>(stGate.m_f32Score),
+                                static_cast<double>(stGate.m_f32Vad),
+                                static_cast<double>(stGate.m_f32Name),
+                                static_cast<double>(stGate.m_f32Face),
+                                static_cast<double>(stGate.m_f32EmotionJump),
+                                static_cast<double>(stGate.m_f32Conversation),
+                                static_cast<double>(stGate.m_f32SelfTts),
+                                stObs.m_sUttText.c_str());
+                            stPerception.m_sLastGateDecision = stPerception.m_sGateDecision;
+                        }
                     }
                     if (nawa::EGateDecision::NAWA_GATE_RESPOND != stGate.m_enDecision ||
                         nullptr == upDialog.get()) {
