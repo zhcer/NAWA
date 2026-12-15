@@ -32,3 +32,5 @@ logs/
 # 入口 configs/nawa.json 里的 "config" 字段决定用哪一份
 configs/local.json
 configs/local.*.json
+# 录下来的音色档案（个人数据，不入库）：configs\voice\voice_profile.json + voice_reference.wav
+configs/voice/

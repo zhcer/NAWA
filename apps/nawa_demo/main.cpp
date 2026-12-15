@@ -1183,21 +1183,29 @@ int main(int argc, char** argv) {
         if (true == stCfg.m_stInteraction.m_bEnabled) {
             nawa::OrchestratorConfig stOrchCfg;
 
-            // 音色克隆：启动时把已保存的克隆音色叠加到 TTS 配置上，
-            // 这样对话引擎拿到的就是「带参考音的 zipvoice」配置
-            if (true == stCfg.m_stInteraction.m_stVoiceClone.m_bEnabled) {
-                stTtsBase = stCfg.m_stInteraction.m_stTts;
+            // 音色克隆：启动时按 voice_clone.startup 决定音色
+            //   auto    有档案就用档案，否则用配置里的 builtin 音色（默认）
+            //   clone   必须有档案，缺档案时告警并退回 builtin
+            //   builtin 永远用配置里的 family/model_dir/sid，忽略档案
+            // 服务本身与 enabled 解耦：enabled 只管「要不要把克隆工具交给 LLM」
+            stTtsBase = stCfg.m_stInteraction.m_stTts;
+            if (false == stCfg.m_stInteraction.m_stVoiceClone.m_sProfileDir.empty()) {
                 upVoiceClone = nawa::createVoiceCloneService(
                     stCfg.m_stInteraction.m_stVoiceClone, stCfg.m_stInteraction.m_stAudio,
                     stCfg.m_stInteraction.m_stVad, stCfg.m_stInteraction.m_stAsr);
-                if (nullptr != upVoiceClone.get()) {
-                    nawa::VoiceProfile stProfile = upVoiceClone->loadSaved();
+            }
+            if (nullptr != upVoiceClone.get() &&
+                "builtin" != stCfg.m_stInteraction.m_stVoiceClone.m_sStartupVoice) {
+                nawa::VoiceProfile stProfile = upVoiceClone->loadSaved();
 
-                    if (true == stProfile.m_bValid) {
-                        nawa::applyCloneVoiceConfig(stCfg.m_stInteraction.m_stTts, stProfile);
-                        NAWA_LOGI("voice clone: saved profile applied (ref=%s)",
-                                  stProfile.m_sReferenceText.c_str());
-                    }
+                if (true == stProfile.m_bValid) {
+                    nawa::applyCloneVoiceConfig(stCfg.m_stInteraction.m_stTts, stProfile);
+                    NAWA_LOGI("voice: startup=clone, profile applied (ref=%s, audio=%s)",
+                              stProfile.m_sReferenceText.c_str(),
+                              stProfile.m_sReferenceAudio.c_str());
+                } else if ("clone" == stCfg.m_stInteraction.m_stVoiceClone.m_sStartupVoice) {
+                    NAWA_LOGW("voice: startup=clone but no valid profile at %s; using builtin voice",
+                              upVoiceClone->profilePath().c_str());
                 }
             }
             upOrch = nawa::createOrchestrator(stOrchCfg);
@@ -1591,7 +1599,9 @@ int main(int argc, char** argv) {
                 }
             });
             // 工具调用：LLM 判定用户要换音色时，这里录参考音并热替换 TTS
-            if (nullptr != upVoiceClone.get()) {
+            // enabled=false 时不给 LLM 工具，但启动音色仍可来自档案（startup 控制）
+            if (nullptr != upVoiceClone.get() &&
+                true == stCfg.m_stInteraction.m_stVoiceClone.m_bEnabled) {
                 upDialog->setToolHandler(
                     [&upVoiceClone, &upDialog, &stCfg, &stTtsBase, &bVoiceRecording](
                         const std::string& sName, const std::string& sArgsJson) -> std::string {

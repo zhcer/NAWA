@@ -646,6 +646,9 @@ public:
         std::vector<float> vecSamples;
         int32_t s32Rate = 0;
         bool bAborted = false;
+        bool bFirstAudio = false;
+        int64_t s64FirstMs = 0;
+        std::chrono::steady_clock::time_point tpBegin = std::chrono::steady_clock::now();
 
         do {
             if (nullptr == m_pTts || true == sText.empty()) {
@@ -686,6 +689,16 @@ public:
                 if (true == vecSamples.empty()) {
                     continue;
                 }
+                if (false == bFirstAudio) {
+                    // 首句合成完就是「第一个音出来」的时刻：这是用户体感延迟的关键项
+                    s64FirstMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                     std::chrono::steady_clock::now() - tpBegin)
+                                     .count();
+                    bFirstAudio = true;
+                    logMessage(LogLevel::NAWA_LOG_LEVEL_INFO,
+                               "[tts] first audio in %lldms (sentence=%zu chars)",
+                               static_cast<long long>(s64FirstMs), sSentence.size());
+                }
                 if (false == m_stRender.play(vecSamples.data(),
                                              static_cast<int32_t>(vecSamples.size()),
                                              m_bStopRequested, m_stCfg.m_s32Volume)) {
@@ -696,6 +709,12 @@ public:
             bRet = false == bAborted;
             if (true == bAborted) {
                 logMessage(LogLevel::NAWA_LOG_LEVEL_INFO, "[tts] interrupted by user");
+            } else {
+                logMessage(LogLevel::NAWA_LOG_LEVEL_DEBUG, "[tts] speak done in %lldms",
+                           static_cast<long long>(
+                               std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   std::chrono::steady_clock::now() - tpBegin)
+                                   .count()));
             }
         } while (0);
 
@@ -710,6 +729,24 @@ public:
      */
     void stop() override {
         m_bStopRequested = true;
+        return;
+    }
+
+    /**
+     * @fn warmup
+     * @brief 预热：合成一个极短文本但不播放
+     * @return 无
+     * @details 首次 generate 会带 ORT 的 kernel/内存池初始化开销，放在启动阶段付掉
+     */
+    void warmup() override {
+        std::vector<float> vecSamples;
+        int32_t s32Rate = 0;
+
+        if (nullptr == m_pTts) {
+            return;
+        }
+        m_bStopRequested = false;
+        generate("嗯", vecSamples, s32Rate);
         return;
     }
 

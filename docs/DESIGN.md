@@ -2448,6 +2448,16 @@ Silero VAD（分段） → sherpa-onnx + SenseVoice-Small（final）
 | Kokoro int8 multi-lang v1_1 | 24 kHz | 103 | 1.2~1.8 s | ≈ 0.22 | 韵律最自然；`sid` 3~57 中文女声、58~102 中文男声 |
 | ZipVoice distill int8 | 24 kHz | 1（克隆） | 1.96 s | ≈ 0.8 | 零样本克隆，需要 5~10 s 参考音 + 对应文本 |
 
+**线程数影响（22 字中文，同一台机 24 逻辑核）**
+
+| `tts.num_threads` | Kokoro | ZipVoice |
+|---|---|---|
+| 2 | 903 ms | 2231 ms |
+| 4 | — | 1419 ms |
+| 8 | 493 ms | 1172 ms |
+
+默认 4（嵌入式友好），桌面 profile 设 8。
+
 **听感 A/B**（`configs\template.json`，同一句话）：
 
 ```powershell
@@ -2458,6 +2468,43 @@ build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out ou
     --tts-family zipvoice --tts-model-dir models\tts\sherpa-onnx-zipvoice-distill-int8-zh-en-emilia `
     --tts-ref out\ab_kokoro.wav --tts-ref-text "<参考音对应文本>"
 ```
+
+**音色怎么存、怎么切（三句话讲清）**
+
+- **存**：`clone_voice` 录到的 5 s 参考音去掉首尾静音后写成 `out/voice/voice_reference.wav`
+  （16 kHz 单声道 16 bit），同时写 `out/voice/voice_profile.json`：
+  `{reference_audio, reference_text, model_dir, created_ms}`。**重新录一次就覆盖这两个文件**。
+- **启动用谁**：`interaction.voice_clone.startup` 三档 ——
+  `auto`（默认）有档案用档案、没有用配置里的 builtin 音色；
+  `clone` 必须有档案（缺档案告警并退回 builtin）；
+  `builtin` 永远用 `tts.family / model_dir / sid`，忽略档案。
+  本机 `configs/local.json` 现为 `startup=clone`（即「默认音色 = 你刚录的那位」）。
+- **不想靠档案**也可以把音色写死在配置里：`tts.family=zipvoice` +
+  `tts.model_dir=…zipvoice…` + `tts.reference_audio=<wav>` + `tts.reference_text=<文本>`
+  （此时 `startup=builtin`，档案不再参与）。
+- **运行中切换**：LLM 工具 `clone_voice`（重录并热替换）/ `reset_voice`（删档案、回到 builtin），
+  均无需重启；`nawa_demo --tts-sid N` / `--tts-family …` 是 A/B 用的命令行覆盖。
+
+**每回合延迟分解（实测：24 逻辑核，zipvoice 克隆音色，`num_threads=8`）**
+
+| 环节 | 实测 | 说明 / 可调 |
+|---|---|---|
+| VAD 断句 | +500 ms | `vad.min_silence_ms`，说完了也要静 0.5 s 才判句尾 |
+| ASR final | 60~180 ms | SenseVoice int8，`threads=2` |
+| 门控打分 | < 1 ms | 纯算术 |
+| LLM | 540~1080 ms | DeepSeek，含网络往返 |
+| **TTS 首句合成** | **944 ms（8 字）/ 2624 ms（21 字）** | zipvoice RTF≈0.45；见下方三个杠杆 |
+| TTS 模型加载 | kokoro 1.5~3.5 s / zipvoice 3.9 s | **已挪到启动阶段**（`tts ready (… load=3915ms)` + `warmup 609ms`） |
+
+三个可动的延迟杠杆：
+
+1. **`tts.num_threads`**：2 线程 → zipvoice 首句 2231 ms，8 线程 → 1172 ms（kokoro 903→493 ms）。
+   嵌入式按核数下调；桌面机给 8。
+2. **首句切短**：`speak()` 是「一句合成完就开始放」，首句越长等得越久；
+   `splitSpeechSentences` 的 `kChunkSoftChars=16 / kChunkHardChars=32` 决定首句最长多长，
+   调小可以更快出声（代价是停顿变多）。
+3. **zipvoice 步数**：`SherpaOnnxGenerationConfig.num_steps`（当前 0=模型默认）可以减半换速度，
+   但会损失音色相似度，要听感确认。
 
 **音色克隆（`voice_clone`）：让用户「用自己的声音」说话**
 

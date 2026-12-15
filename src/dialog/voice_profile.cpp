@@ -106,6 +106,17 @@ VoiceProfile loadVoiceProfile(const std::string& sPath) {
         stRet.m_sReferenceText = jDoc.value("reference_text", std::string());
         stRet.m_sModelDir = jDoc.value("model_dir", std::string());
         stRet.m_s64CreatedMs = jDoc.value("created_ms", static_cast<int64_t>(0));
+        // 档案目录被整体挪过位置（或写的是旧绝对路径）时，按「档案目录 + 文件名」兜底
+        if (false == existsFile(stRet.m_sReferenceAudio) &&
+            false == stRet.m_sReferenceAudio.empty()) {
+            std::string sSibling = (std::filesystem::u8path(sPath).parent_path() /
+                                    std::filesystem::u8path(stRet.m_sReferenceAudio).filename())
+                                       .u8string();
+
+            if (true == existsFile(sSibling)) {
+                stRet.m_sReferenceAudio = sSibling;
+            }
+        }
         // 参考音被删了就没法克隆，此时按无档案处理，避免每次播报都失败
         stRet.m_bValid = (false == stRet.m_sReferenceText.empty()) &&
                          (true == existsFile(stRet.m_sReferenceAudio));

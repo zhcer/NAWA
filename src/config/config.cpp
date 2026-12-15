@@ -274,6 +274,7 @@ void parseInteraction(const Json& jNode, InteractionConfig& stCfg) {
         readValue(jClone, "profile_dir", stCfg.m_stVoiceClone.m_sProfileDir);
         readValue(jClone, "record_seconds", stCfg.m_stVoiceClone.m_s32RecordSeconds);
         readValue(jClone, "prompt_text", stCfg.m_stVoiceClone.m_sPromptText);
+        readValue(jClone, "startup", stCfg.m_stVoiceClone.m_sStartupVoice);
     }
     if (jNode.contains("attention")) {
         const Json& jAtt = jNode["attention"];
@@ -377,7 +378,8 @@ Json interactionToJson(const InteractionConfig& stCfg) {
                            {"profile_dir", stCfg.m_stVoiceClone.m_sProfileDir},
                            {"record_seconds", stCfg.m_stVoiceClone.m_s32RecordSeconds},
                            {"prompt_chars",
-                            static_cast<int32_t>(stCfg.m_stVoiceClone.m_sPromptText.size())}};
+                            static_cast<int32_t>(stCfg.m_stVoiceClone.m_sPromptText.size())},
+                           {"startup", stCfg.m_stVoiceClone.m_sStartupVoice}};
     jRet["attention"] = {
         {"enabled", stCfg.m_stAttention.m_bEnabled},
         {"threshold", stCfg.m_stAttention.m_f32Threshold},

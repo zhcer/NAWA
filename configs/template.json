@@ -6,8 +6,15 @@
     "height": 720,
     "fps": 30
   },
-  "preprocess": { "input_width": 640, "input_height": 640, "pad_value": 114 },
-  "device": { "gpu_id": 0, "max_inflight_per_gpu": 2 },
+  "preprocess": {
+    "input_width": 640,
+    "input_height": 640,
+    "pad_value": 114
+  },
+  "device": {
+    "gpu_id": 0,
+    "max_inflight_per_gpu": 2
+  },
   "scheduler": {
     "cpu_threads": 4,
     "io_threads": 2,
@@ -38,9 +45,25 @@
         "max_det": 300,
         "every_n_frames": 1
       },
-      { "id": "face", "type": "face_emotion", "inputs": [] },
-      { "id": "report", "type": "report", "inputs": ["det"] },
-      { "id": "pv", "type": "preview", "inputs": ["det"] }
+      {
+        "id": "face",
+        "type": "face_emotion",
+        "inputs": []
+      },
+      {
+        "id": "report",
+        "type": "report",
+        "inputs": [
+          "det"
+        ]
+      },
+      {
+        "id": "pv",
+        "type": "preview",
+        "inputs": [
+          "det"
+        ]
+      }
     ]
   },
   "preview": {
@@ -135,7 +158,7 @@
       "family": "kokoro",
       "model_dir": "models/tts/kokoro-int8-multi-lang-v1_1",
       "provider": "cpu",
-      "num_threads": 2,
+      "num_threads": 8,
       "sid": 57,
       "speed": 0.95,
       "silence_scale": 0.2,
@@ -164,10 +187,22 @@
         "conversation": 0.05,
         "self_tts": -1.0
       },
-      "wake_names": ["nawa", "nava", "娜瓦", "纳瓦", "那瓦", "那娃", "娜娃", "哪瓦", "呐瓦"]
+      "wake_names": [
+        "nawa",
+        "nava",
+        "娜瓦",
+        "纳瓦",
+        "那瓦",
+        "那娃",
+        "娜娃",
+        "哪瓦",
+        "呐瓦"
+      ]
     },
     "voice_clone": {
-      "enabled": true
+      "enabled": true,
+      "startup": "auto",
+      "profile_dir": "configs/voice"
     }
   }
 }

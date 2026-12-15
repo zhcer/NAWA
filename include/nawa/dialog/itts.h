@@ -52,6 +52,14 @@ public:
     virtual void stop() = 0;
 
     /**
+     * @fn warmup
+     * @brief 预热：合成一小段但不播放，让首次播报不必付推理初始化代价
+     * @return 无
+     * @details 默认空实现；由 init 之后、拿业务文本之前调用（同线程）
+     */
+    virtual void warmup() {}
+
+    /**
      * @fn isSpeaking
      * @brief 当前是否正在播报
      * @return true 播报中

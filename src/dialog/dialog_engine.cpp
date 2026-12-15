@@ -319,6 +319,10 @@ private:
         bool bHasJob = false;
 
         setCurrentThreadName("nawa-dialog");
+        // 预热：把 TTS 建模与首次推理挪到启动阶段，否则第一句回复要等 1.5~3.5 秒
+        if (false == m_bStop.load()) {
+            initTts(bHasInit);
+        }
         while (false == m_bStop.load()) {
             bHasJob = false;
             {
@@ -355,6 +359,9 @@ private:
         TtsConfig stTts;
         std::unique_ptr<ITts> upNew;
         std::string sErr;
+        std::chrono::steady_clock::time_point tpBegin = std::chrono::steady_clock::now();
+        int64_t s64InitMs = 0;
+        int64_t s64WarmMs = 0;
 
         {
             std::lock_guard<std::mutex> stLock(m_muTts);
@@ -375,9 +382,24 @@ private:
 
             m_upTts = std::move(upNew);
             bHasInit = true;
+            s64InitMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now() - tpBegin)
+                            .count();
             logMessage(LogLevel::NAWA_LOG_LEVEL_INFO,
-                       "[dialog] tts ready (engine=%s family=%s sid=%d)",
-                       stTts.m_sEngine.c_str(), stTts.m_sFamily.c_str(), stTts.m_s32Sid);
+                       "[dialog] tts ready (engine=%s family=%s sid=%d threads=%d, load=%lldms)",
+                       stTts.m_sEngine.c_str(), stTts.m_sFamily.c_str(), stTts.m_s32Sid,
+                       stTts.m_s32NumThreads, static_cast<long long>(s64InitMs));
+        }
+        // 预热推理：不预热的话第一句会比后续慢一截（ORT kernel 首次初始化）
+        if (true == bHasInit && nullptr != m_upTts.get()) {
+            std::chrono::steady_clock::time_point tpWarm = std::chrono::steady_clock::now();
+
+            m_upTts->warmup();
+            s64WarmMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now() - tpWarm)
+                            .count();
+            logMessage(LogLevel::NAWA_LOG_LEVEL_INFO, "[dialog] tts warmup done (%lldms)",
+                       static_cast<long long>(s64WarmMs));
         }
         return;
     }
@@ -546,6 +568,10 @@ private:
                        static_cast<double>(stRes.m_stIntent.m_f32Confidence),
                        stRes.m_sReply.c_str());
             if (EIntentAct::NAWA_ACT_NOOP != stRes.m_stIntent.m_enAct) {
+                std::chrono::steady_clock::time_point tpSpeakBegin =
+                    std::chrono::steady_clock::now();
+                int64_t s64SpeakMs = 0;
+
                 speakText(stRes.m_sReply);
                 // plan 里的 speak 步骤接在 reply 之后：如音色克隆要先念出参考句让用户跟读
                 for (const PlanStep& stStep : stRes.m_stIntent.m_vecPlan) {
@@ -554,8 +580,16 @@ private:
                         speakText(stStep.m_sText);
                     }
                 }
+                s64SpeakMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 std::chrono::steady_clock::now() - tpSpeakBegin)
+                                 .count();
                 // 工具步骤排最后：用户先听到「请朗读这句话」，再开始录音
                 runTools(stRes.m_stIntent);
+                // 每回合一行延迟分解：llm=思考，speak=合成+播报（含首句等待）
+                logMessage(LogLevel::NAWA_LOG_LEVEL_INFO,
+                           "[dialog] timing: llm=%dms speak=%lldms reply_chars=%zu",
+                           stRes.m_s32LatencyMs, static_cast<long long>(s64SpeakMs),
+                           stRes.m_sReply.size());
             }
         }
         {
