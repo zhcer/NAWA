@@ -20,14 +20,10 @@
 #include <vector>
 
 #include "nawa/common/log.h"
+#include "nawa/dialog/sentence_split.h"
 
 namespace nawa {
 namespace {
-
-/// 单句码点数达到该值后遇到逗号即断句（约 2~3 秒播报量）
-constexpr size_t kChunkSoftChars = 16;
-/// 没有任何标点时强制断句的码点数上限（约 5 秒播报量）
-constexpr size_t kChunkHardChars = 32;
 
 /**
  * @fn widen
@@ -49,89 +45,6 @@ std::wstring widen(const std::string& sText) {
         }
     }
     return wsRet;
-}
-
-/**
- * @fn isHardBreak
- * @brief 是否为句末标点
- * @param[in] sCp 单个 UTF-8 码点
- * @return true 句末标点
- */
-bool isHardBreak(const std::string& sCp) {
-    bool bRet = false;
-
-    if ("。" == sCp || "！" == sCp || "？" == sCp || "!" == sCp || "?" == sCp ||
-        "；" == sCp || ";" == sCp || "\n" == sCp) {
-        bRet = true;
-    }
-    return bRet;
-}
-
-/**
- * @fn isSoftBreak
- * @brief 是否为句中停顿标点
- * @param[in] sCp 单个 UTF-8 码点
- * @return true 句中停顿标点
- */
-bool isSoftBreak(const std::string& sCp) {
-    bool bRet = false;
-
-    if ("，" == sCp || "," == sCp || "、" == sCp || "：" == sCp || ":" == sCp) {
-        bRet = true;
-    }
-    return bRet;
-}
-
-/**
- * @fn splitSentences
- * @brief 按标点把文本切成适合逐句播报的片段
- * @param[in] sText UTF-8 文本
- * @return 分句结果（保持原顺序，不丢字符）
- * @details 整段一次性 Speak 时，打断只能落在 20ms 轮询点上，长段落表现为
- *          「把这段全念完才响应」。分句后每次 Speak 只是一句，句间可检查打断，
- *          最坏情况也只多念完当前这一句。超长无标点句按 kChunkHardChars 强制切。
- */
-std::vector<std::string> splitSentences(const std::string& sText) {
-    std::vector<std::string> vecRet;
-    std::string sCur;
-    std::string sCp;
-    size_t szIdx = 0;
-    size_t szLen = 1;
-    size_t szCurChars = 0;
-
-    while (szIdx < sText.size()) {
-        unsigned char u8Byte = static_cast<unsigned char>(sText[szIdx]);
-
-        szLen = 1;
-        if (0xF0 == (u8Byte & 0xF8)) {
-            szLen = 4;
-        } else if (0xE0 == (u8Byte & 0xF0)) {
-            szLen = 3;
-        } else if (0xC0 == (u8Byte & 0xE0)) {
-            szLen = 2;
-        }
-        if (szIdx + szLen > sText.size()) {
-            break;
-        }
-        sCp = sText.substr(szIdx, szLen);
-        szIdx += szLen;
-        sCur += sCp;
-        ++szCurChars;
-        if (true == isHardBreak(sCp)) {
-            vecRet.push_back(sCur);
-            sCur.clear();
-            szCurChars = 0;
-        } else if ((true == isSoftBreak(sCp) && kChunkSoftChars <= szCurChars) ||
-                   kChunkHardChars <= szCurChars) {
-            vecRet.push_back(sCur);
-            sCur.clear();
-            szCurChars = 0;
-        }
-    }
-    if (false == sCur.empty()) {
-        vecRet.push_back(sCur);
-    }
-    return vecRet;
 }
 
 /**
@@ -234,7 +147,7 @@ public:
             if (nullptr == m_pVoice || true == sText.empty()) {
                 break;
             }
-            vecChunks = splitSentences(sText);
+            vecChunks = splitSpeechSentences(sText);
             if (true == vecChunks.empty()) {
                 break;
             }

@@ -1,0 +1,993 @@
+/**
+ * @file tts_sherpa.cpp
+ * @brief sherpa-onnx 离线语音合成实现（vits / kokoro / matcha / zipvoice）
+ * @date 2026-12-18
+ * @details 分句合成 + WASAPI 共享模式播放；生成与播放两个阶段都可被 stop() 打断。
+ *          sherpa 只负责出波形，播放器是本文件内的 WasapiRender
+ */
+// [AI-BEGIN]
+#include "nawa/dialog/itts.h"
+
+#include <windows.h>
+#include <audioclient.h>
+#include <mmdeviceapi.h>
+#include <objbase.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <thread>
+#include <vector>
+#include <exception>
+
+#include "nawa/common/log.h"
+#include "nawa/dialog/sentence_split.h"
+
+#ifdef NAWA_WITH_AUDIO
+#include "sherpa-onnx/c-api/c-api.h"
+#endif
+
+#ifdef _DEBUG
+#include <crtdbg.h>
+#endif
+
+namespace nawa {
+namespace {
+
+/// 播放轮询间隔
+constexpr int32_t kPollIntervalMs = 5;
+/// 缓冲排空后额外等待时长：设备侧还有一拍数据在途
+constexpr int32_t kDrainGraceMs = 50;
+
+#ifdef _DEBUG
+
+/**
+ * @fn isCtypeAssertHook
+ * @brief 吞掉 sherpa 内部 isspace(负值 char) 触发的 debug CRT 断言
+ * @param[in] s32ReportType 报告类型
+ * @param[in] pMessage 报告文本
+ * @param[in] pReturnValue 返回值输出
+ * @return TRUE 已处理（不再弹窗/中止）；FALSE 走默认流程
+ * @details sherpa-onnx 2.0.4 的 phrase-matcher 把 UTF-8 字节当 char 传给 isspace，
+ *          负值在 debug CRT 下触发 isctype.cpp 断言。Release CRT 不会报错，
+ *          这里只过滤 isctype 断言，其它断言照旧
+ */
+int __cdecl isCtypeAssertHook(int s32ReportType, char* pMessage, int* pReturnValue) {
+    int s32Ret = FALSE;
+
+    (void)s32ReportType;
+    (void)pReturnValue;
+    if (nullptr != pMessage && nullptr != std::strstr(pMessage, "isctype.cpp")) {
+        s32Ret = TRUE;
+    }
+    return s32Ret;
+}
+
+/**
+ * @fn installCtypeAssertFilter
+ * @brief 进程内只装一次断言过滤器
+ * @return 无
+ */
+void installCtypeAssertFilter() {
+    static bool s_bInstalled = false;
+
+    if (false == s_bInstalled) {
+        _CrtSetReportHook2(_CRT_RPTHOOK_INSTALL, &isCtypeAssertHook);
+        s_bInstalled = true;
+    }
+    return;
+}
+
+#endif  // _DEBUG
+
+#ifdef NAWA_WITH_AUDIO
+
+/**
+ * @fn fileExists
+ * @brief 文件是否存在
+ * @param[in] sPath 路径
+ * @return true 存在
+ */
+bool fileExists(const std::string& sPath) {
+    std::error_code ecErr;
+
+    return (false == sPath.empty()) &&
+           (true == std::filesystem::exists(std::filesystem::u8path(sPath), ecErr));
+}
+
+/**
+ * @fn childPath
+ * @brief 拼接目录与文件名
+ * @param[in] sDir 目录
+ * @param[in] sName 文件名
+ * @return 拼接结果
+ */
+std::string childPath(const std::string& sDir, const std::string& sName) {
+    return (std::filesystem::u8path(sDir) / std::filesystem::u8path(sName)).u8string();
+}
+
+/**
+ * @fn pickBySuffix
+ * @brief 在模型目录里挑一个后缀匹配且名字不含排除词的文件
+ * @param[in] sDir 目录
+ * @param[in] sSuffix 后缀（含点）
+ * @param[in] vecExclude 名字里出现即排除的关键词
+ * @return 命中路径；未命中返回空串
+ * @details 同一个目录里常有 vocoder/encoder/decoder 等多个 onnx，靠排除词挑主模型
+ */
+std::string pickBySuffix(const std::string& sDir, const std::string& sSuffix,
+                         const std::vector<std::string>& vecExclude) {
+    std::string sRet;
+    std::error_code ecErr;
+    std::filesystem::path pathDir = std::filesystem::u8path(sDir);
+    std::vector<std::string> vecNames;
+    bool bExcluded = false;
+
+    if (false == std::filesystem::is_directory(pathDir, ecErr)) {
+        return sRet;
+    }
+    for (const std::filesystem::directory_entry& stEntry :
+         std::filesystem::directory_iterator(pathDir, ecErr)) {
+        if (false == stEntry.is_regular_file()) {
+            continue;
+        }
+        vecNames.push_back(stEntry.path().filename().u8string());
+    }
+    std::sort(vecNames.begin(), vecNames.end());
+    for (const std::string& sName : vecNames) {
+        if (sName.size() < sSuffix.size() ||
+            0 != sName.compare(sName.size() - sSuffix.size(), sSuffix.size(), sSuffix)) {
+            continue;
+        }
+        bExcluded = false;
+        for (const std::string& sWord : vecExclude) {
+            if (std::string::npos != sName.find(sWord)) {
+                bExcluded = true;
+                break;
+            }
+        }
+        if (true == bExcluded) {
+            continue;
+        }
+        sRet = childPath(sDir, sName);
+        break;
+    }
+    return sRet;
+}
+
+/**
+ * @fn joinAllBySuffix
+ * @brief 把目录下所有指定后缀的文件按文件名排序拼成逗号分隔串
+ * @param[in] sDir 目录
+ * @param[in] sSuffix 后缀（含点）
+ * @return 拼接结果；无命中返回空串
+ * @details 文本正则化 FST（date/number/phone）随模型包一起给，不需要逐个配置
+ */
+std::string joinAllBySuffix(const std::string& sDir, const std::string& sSuffix) {
+    std::string sRet;
+    std::error_code ecErr;
+    std::filesystem::path pathDir = std::filesystem::u8path(sDir);
+    std::vector<std::string> vecNames;
+
+    if (false == std::filesystem::is_directory(pathDir, ecErr)) {
+        return sRet;
+    }
+    for (const std::filesystem::directory_entry& stEntry :
+         std::filesystem::directory_iterator(pathDir, ecErr)) {
+        if (false == stEntry.is_regular_file()) {
+            continue;
+        }
+        vecNames.push_back(stEntry.path().filename().u8string());
+    }
+    std::sort(vecNames.begin(), vecNames.end());
+    for (const std::string& sName : vecNames) {
+        if (sName.size() < sSuffix.size() ||
+            0 != sName.compare(sName.size() - sSuffix.size(), sSuffix.size(), sSuffix)) {
+            continue;
+        }
+        if (false == sRet.empty()) {
+            sRet += ",";
+        }
+        sRet += childPath(sDir, sName);
+    }
+    return sRet;
+}
+
+/**
+ * @fn autoFillPaths
+ * @brief 把 model_dir 下能自动识别的文件补进配置
+ * @param[inout] stCfg 配置副本
+ * @return 无
+ * @details 只补空字段，配置里显式写的路径优先
+ */
+void autoFillPaths(TtsConfig& stCfg) {
+    if (true == stCfg.m_sModelDir.empty()) {
+        return;
+    }
+    if (true == stCfg.m_sModel.empty()) {
+        stCfg.m_sModel = pickBySuffix(stCfg.m_sModelDir, ".onnx",
+                                      {"vocoder", "encoder", "decoder", "lm_"});
+    }
+    if (true == stCfg.m_sTokens.empty()) {
+        stCfg.m_sTokens = childPath(stCfg.m_sModelDir, "tokens.txt");
+    }
+    if (true == stCfg.m_sVoices.empty()) {
+        stCfg.m_sVoices = childPath(stCfg.m_sModelDir, "voices.bin");
+    }
+    if (true == stCfg.m_sLexicon.empty()) {
+        // kokoro 多语种把语言拆成多个 lexicon，本仓以中文为主，优先中文词典
+        stCfg.m_sLexicon = childPath(stCfg.m_sModelDir, "lexicon.txt");
+        if (false == fileExists(stCfg.m_sLexicon)) {
+            stCfg.m_sLexicon = childPath(stCfg.m_sModelDir, "lexicon-zh.txt");
+        }
+        if (false == fileExists(stCfg.m_sLexicon)) {
+            stCfg.m_sLexicon =
+                pickBySuffix(stCfg.m_sModelDir, ".txt", {"tokens", "phone", "date", "number"});
+        }
+    }
+    if (true == stCfg.m_sVocoder.empty()) {
+        stCfg.m_sVocoder = pickBySuffix(stCfg.m_sModelDir, ".onnx", {"encoder", "decoder", "lm_",
+                                                                   stCfg.m_sModel});
+    }
+    if (true == stCfg.m_sEncoder.empty()) {
+        stCfg.m_sEncoder = pickBySuffix(stCfg.m_sModelDir, ".onnx", {"decoder", "vocoder", "lm_"});
+    }
+    if (true == stCfg.m_sDecoder.empty()) {
+        stCfg.m_sDecoder = pickBySuffix(stCfg.m_sModelDir, ".onnx", {"encoder", "vocoder", "lm_"});
+    }
+    if (true == stCfg.m_sRuleFsts.empty()) {
+        stCfg.m_sRuleFsts = joinAllBySuffix(stCfg.m_sModelDir, ".fst");
+    }
+    return;
+}
+
+/**
+ * @fn loadWavFloat
+ * @brief 读 16bit PCM 单声道 wav 成 float 采样（音色克隆参考音用）
+ * @param[in] sPath 文件路径
+ * @param[out] vecSamples 采样（[-1,1]）
+ * @param[out] s32SampleRate 采样率
+ * @return true 成功
+ */
+bool loadWavFloat(const std::string& sPath, std::vector<float>& vecSamples,
+                  int32_t& s32SampleRate) {
+    bool bRet = false;
+    std::ifstream ifsFile(std::filesystem::u8path(sPath), std::ios::binary);
+    std::vector<char> vecBuf;
+    size_t szIdx = 12;
+    uint32_t u32ChunkSize = 0;
+    uint16_t u16Format = 0;
+    uint16_t u16Channels = 0;
+    uint16_t u16Bits = 0;
+    size_t szDataOffset = 0;
+    size_t szDataBytes = 0;
+    const int16_t* pInt16 = nullptr;
+    size_t szCount = 0;
+
+    do {
+        if (false == ifsFile.is_open()) {
+            break;
+        }
+        vecBuf.assign(std::istreambuf_iterator<char>(ifsFile), std::istreambuf_iterator<char>());
+        if (vecBuf.size() < 44 || 0 != std::memcmp(vecBuf.data(), "RIFF", 4) ||
+            0 != std::memcmp(vecBuf.data() + 8, "WAVE", 4)) {
+            break;
+        }
+        while (szIdx + 8 <= vecBuf.size()) {
+            std::memcpy(&u32ChunkSize, vecBuf.data() + szIdx + 4, 4);
+            if (0 == std::memcmp(vecBuf.data() + szIdx, "fmt ", 4)) {
+                if (szIdx + 24 > vecBuf.size()) {
+                    break;
+                }
+                std::memcpy(&u16Format, vecBuf.data() + szIdx + 8, 2);
+                std::memcpy(&u16Channels, vecBuf.data() + szIdx + 10, 2);
+                std::memcpy(&s32SampleRate, vecBuf.data() + szIdx + 12, 4);
+                std::memcpy(&u16Bits, vecBuf.data() + szIdx + 22, 2);
+            } else if (0 == std::memcmp(vecBuf.data() + szIdx, "data", 4)) {
+                szDataOffset = szIdx + 8;
+                szDataBytes = std::min<size_t>(u32ChunkSize, vecBuf.size() - szDataOffset);
+                break;
+            }
+            szIdx += 8 + u32ChunkSize + (u32ChunkSize & 1u);
+        }
+        if (0 == szDataOffset) {
+            break;
+        }
+        if (1 != u16Format && 0xFFFE != u16Format) {
+            break;
+        }
+        if (1 != u16Channels || 16 != u16Bits || 0 >= s32SampleRate) {
+            break;
+        }
+        pInt16 = reinterpret_cast<const int16_t*>(vecBuf.data() + szDataOffset);
+        szCount = szDataBytes / 2;
+        vecSamples.resize(szCount);
+        for (size_t szI = 0; szI < szCount; ++szI) {
+            vecSamples[szI] = static_cast<float>(pInt16[szI]) / 32768.0F;
+        }
+        bRet = true;
+    } while (0);
+
+    return bRet;
+}
+
+/**
+ * @class WasapiRender
+ * @brief WASAPI 共享模式播放器（16bit 单声道，系统负责重采样）
+ */
+class WasapiRender {
+public:
+    /**
+     * @fn ~WasapiRender
+     * @brief 释放设备
+     * @return 无
+     */
+    ~WasapiRender() { close(); }
+
+    /**
+     * @fn open
+     * @brief 打开默认播放设备并按指定采样率初始化
+     * @param[in] s32SampleRate 采样率
+     * @param[out] sErr 错误信息
+     * @return true 成功
+     */
+    bool open(int32_t s32SampleRate, std::string& sErr) {
+        bool bRet = false;
+        HRESULT hRes = E_FAIL;
+        IMMDeviceEnumerator* pEnum = nullptr;
+        IMMDevice* pDevice = nullptr;
+        WAVEFORMATEX stFmt;
+
+        do {
+            hRes = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            if (SUCCEEDED(hRes)) {
+                m_bComReady = true;
+            } else if (RPC_E_CHANGED_MODE != hRes) {
+                sErr = "CoInitializeEx failed";
+                break;
+            }
+            hRes = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                    __uuidof(IMMDeviceEnumerator),
+                                    reinterpret_cast<void**>(&pEnum));
+            if (FAILED(hRes) || nullptr == pEnum) {
+                sErr = "create device enumerator failed";
+                break;
+            }
+            hRes = pEnum->GetDefaultAudioEndpoint(eRender, eConsole, &pDevice);
+            if (FAILED(hRes) || nullptr == pDevice) {
+                sErr = "no default render device";
+                break;
+            }
+            hRes = pDevice->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
+                                     reinterpret_cast<void**>(&m_pClient));
+            if (FAILED(hRes) || nullptr == m_pClient) {
+                sErr = "activate IAudioClient failed";
+                break;
+            }
+            std::memset(&stFmt, 0, sizeof(stFmt));
+            stFmt.wFormatTag = WAVE_FORMAT_PCM;
+            stFmt.nChannels = 1;
+            stFmt.nSamplesPerSec = static_cast<DWORD>(s32SampleRate);
+            stFmt.wBitsPerSample = 16;
+            stFmt.nBlockAlign = static_cast<WORD>(stFmt.nChannels * stFmt.wBitsPerSample / 8);
+            stFmt.nAvgBytesPerSec = stFmt.nSamplesPerSec * stFmt.nBlockAlign;
+            hRes = m_pClient->Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                10000000LL, 0, &stFmt, nullptr);
+            if (FAILED(hRes)) {
+                sErr = "IAudioClient::Initialize failed: " +
+                       std::to_string(static_cast<long>(hRes));
+                break;
+            }
+            hRes = m_pClient->GetService(__uuidof(IAudioRenderClient),
+                                         reinterpret_cast<void**>(&m_pRender));
+            if (FAILED(hRes) || nullptr == m_pRender) {
+                sErr = "GetService(IAudioRenderClient) failed";
+                break;
+            }
+            hRes = m_pClient->GetBufferSize(&m_u32BufferFrames);
+            if (FAILED(hRes) || 0 == m_u32BufferFrames) {
+                sErr = "IAudioClient::GetBufferSize failed";
+                break;
+            }
+            bRet = true;
+        } while (0);
+
+        if (nullptr != pDevice) {
+            pDevice->Release();
+        }
+        if (nullptr != pEnum) {
+            pEnum->Release();
+        }
+        if (false == bRet) {
+            close();
+        }
+        return bRet;
+    }
+
+    /**
+     * @fn close
+     * @brief 停止并释放 COM 对象
+     * @return 无
+     */
+    void close() {
+        if (nullptr != m_pClient) {
+            m_pClient->Stop();
+        }
+        if (nullptr != m_pRender) {
+            m_pRender->Release();
+            m_pRender = nullptr;
+        }
+        if (nullptr != m_pClient) {
+            m_pClient->Release();
+            m_pClient = nullptr;
+        }
+        if (true == m_bComReady) {
+            CoUninitialize();
+            m_bComReady = false;
+        }
+        m_u32BufferFrames = 0;
+        return;
+    }
+
+    /**
+     * @fn play
+     * @brief 播放一段 float 采样，阻塞到播完或被停止位打断
+     * @param[in] pSamples 采样（mono，[-1,1]）
+     * @param[in] s32Count 采样数
+     * @param[in] bStop 打断位
+     * @param[in] s32Volume 音量 0..100
+     * @return true 正常播完；false 被打断或失败
+     */
+    bool play(const float* pSamples, int32_t s32Count, const std::atomic<bool>& bStop,
+              int32_t s32Volume) {
+        bool bRet = false;
+        std::vector<int16_t> vecPcm;
+        UINT32 u32Pad = 0;
+        UINT32 u32Avail = 0;
+        UINT32 u32Write = 0;
+        int32_t s32Written = 0;
+        BYTE* pData = nullptr;
+        float f32Gain = 0.0F;
+        bool bAborted = false;
+        bool bStarted = false;
+
+        do {
+            if (nullptr == m_pRender || nullptr == pSamples || s32Count <= 0) {
+                break;
+            }
+            f32Gain = static_cast<float>(std::max(0, std::min(100, s32Volume))) / 100.0F;
+            vecPcm.resize(static_cast<size_t>(s32Count));
+            for (size_t szI = 0; szI < vecPcm.size(); ++szI) {
+                vecPcm[szI] = static_cast<int16_t>(
+                    std::lround(std::max(-1.0F, std::min(1.0F, pSamples[szI] * f32Gain)) * 32767.0F));
+            }
+            // 先灌满静音再启动，避免首帧欠载产生的爆音
+            if (FAILED(m_pClient->GetCurrentPadding(&u32Pad))) {
+                break;
+            }
+            u32Avail = m_u32BufferFrames - u32Pad;
+            if (0 < u32Avail && SUCCEEDED(m_pRender->GetBuffer(u32Avail, &pData))) {
+                m_pRender->ReleaseBuffer(u32Avail, AUDCLNT_BUFFERFLAGS_SILENT);
+            }
+            if (FAILED(m_pClient->Start())) {
+                break;
+            }
+            bStarted = true;
+            while (s32Written < s32Count) {
+                if (true == bStop.load()) {
+                    bAborted = true;
+                    break;
+                }
+                if (FAILED(m_pClient->GetCurrentPadding(&u32Pad))) {
+                    bAborted = true;
+                    break;
+                }
+                u32Avail = m_u32BufferFrames - u32Pad;
+                if (0 == u32Avail) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(kPollIntervalMs));
+                    continue;
+                }
+                u32Write = std::min<UINT32>(u32Avail, static_cast<UINT32>(s32Count - s32Written));
+                if (FAILED(m_pRender->GetBuffer(u32Write, &pData)) || nullptr == pData) {
+                    bAborted = true;
+                    break;
+                }
+                std::memcpy(pData, vecPcm.data() + s32Written, static_cast<size_t>(u32Write) * 2);
+                m_pRender->ReleaseBuffer(u32Write, 0);
+                s32Written += static_cast<int32_t>(u32Write);
+            }
+            while (false == bAborted) {
+                if (true == bStop.load()) {
+                    bAborted = true;
+                    break;
+                }
+                if (FAILED(m_pClient->GetCurrentPadding(&u32Pad))) {
+                    bAborted = true;
+                    break;
+                }
+                if (0 == u32Pad) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(kDrainGraceMs));
+                    break;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(kPollIntervalMs));
+            }
+            bRet = false == bAborted;
+        } while (0);
+
+        if (true == bStarted && nullptr != m_pClient) {
+            m_pClient->Stop();
+            m_pClient->Reset();
+        }
+        return bRet;
+    }
+
+private:
+    IAudioClient* m_pClient = nullptr;
+    IAudioRenderClient* m_pRender = nullptr;
+    UINT32 m_u32BufferFrames = 0;
+    bool m_bComReady = false;
+};
+
+/**
+ * @class SherpaTts
+ * @brief sherpa-onnx 离线合成 + WASAPI 播放
+ */
+class SherpaTts final : public ITts {
+public:
+    /**
+     * @fn ~SherpaTts
+     * @brief 释放模型与播放设备
+     * @return 无
+     */
+    ~SherpaTts() override {
+        m_stRender.close();
+        if (nullptr != m_pTts) {
+            SherpaOnnxDestroyOfflineTts(m_pTts);
+            m_pTts = nullptr;
+        }
+    }
+
+    /**
+     * @fn init
+     * @brief 按配置创建离线合成器
+     * @param[in] stCfg 配置
+     * @param[out] sErr 错误信息
+     * @return true 成功
+     */
+    bool init(const TtsConfig& stCfg, std::string& sErr) override {
+        bool bRet = false;
+        SherpaOnnxOfflineTtsConfig stTtsCfg;
+        TtsConfig stResolved = stCfg;
+
+        do {
+            if ("sherpa" != stCfg.m_sEngine) {
+                sErr = "tts.engine is not sherpa";
+                break;
+            }
+#ifdef _DEBUG
+            installCtypeAssertFilter();
+#endif
+            autoFillPaths(stResolved);
+            // zipvoice 没有单一主模型，按 encoder/decoder 判存在性
+            if ("zipvoice" == stResolved.m_sFamily) {
+                if (false == fileExists(stResolved.m_sEncoder) ||
+                    false == fileExists(stResolved.m_sDecoder)) {
+                    sErr = "zipvoice encoder/decoder not found under " + stResolved.m_sModelDir;
+                    break;
+                }
+            } else if (false == fileExists(stResolved.m_sModel)) {
+                sErr = "tts model not found: " + stResolved.m_sModel;
+                break;
+            }
+            std::memset(&stTtsCfg, 0, sizeof(stTtsCfg));
+            stTtsCfg.model.num_threads = std::max(1, stResolved.m_s32NumThreads);
+            stTtsCfg.model.provider = stResolved.m_sProvider.c_str();
+            stTtsCfg.model.debug = 0;
+            stTtsCfg.max_num_sentences = 1;  // 分句由上层控制，避免一次合成整段无法打断
+            stTtsCfg.silence_scale = stResolved.m_f32SilenceScale;
+            stTtsCfg.rule_fsts =
+                (true == stResolved.m_sRuleFsts.empty()) ? nullptr : stResolved.m_sRuleFsts.c_str();
+            if (false == fillModelConfig(stResolved, stTtsCfg, sErr)) {
+                break;
+            }
+            m_pTts = SherpaOnnxCreateOfflineTts(&stTtsCfg);
+            if (nullptr == m_pTts) {
+                sErr = "SherpaOnnxCreateOfflineTts failed (family=" + stResolved.m_sFamily +
+                       ", model=" + stResolved.m_sModel + ")";
+                break;
+            }
+            m_stCfg = stResolved;
+            m_s32SampleRate = SherpaOnnxOfflineTtsSampleRate(m_pTts);
+            m_s32NumSpeakers = SherpaOnnxOfflineTtsNumSpeakers(m_pTts);
+            if (0 >= m_s32NumSpeakers) {
+                m_s32NumSpeakers = 1;
+            }
+            if (0 >= m_s32SampleRate) {
+                m_s32SampleRate = 22050;
+            }
+            if (stResolved.m_s32Sid >= m_s32NumSpeakers) {
+                logMessage(LogLevel::NAWA_LOG_LEVEL_WARN,
+                           "[tts] sid %d out of range (%d speakers), clamped to 0",
+                           stResolved.m_s32Sid, m_s32NumSpeakers);
+                m_stCfg.m_s32Sid = 0;
+            }
+            if (false == loadReference(sErr)) {
+                break;
+            }
+            logMessage(LogLevel::NAWA_LOG_LEVEL_INFO,
+                       "[tts] sherpa ready: family=%s rate=%d speakers=%d speed=%.2f sid=%d",
+                       m_stCfg.m_sFamily.c_str(), m_s32SampleRate, m_s32NumSpeakers,
+                       m_stCfg.m_f32Speed, m_stCfg.m_s32Sid);
+            bRet = true;
+        } while (0);
+
+        return bRet;
+    }
+
+    /**
+     * @fn speak
+     * @brief 分句合成并播放，句间与句内都可被 stop 打断
+     * @param[in] sText UTF-8 文本
+     * @return true 正常播完；false 失败或被打断
+     */
+    bool speak(const std::string& sText) override {
+        bool bRet = false;
+        std::vector<std::string> vecSentences;
+        std::vector<float> vecSamples;
+        int32_t s32Rate = 0;
+        bool bAborted = false;
+
+        do {
+            if (nullptr == m_pTts || true == sText.empty()) {
+                break;
+            }
+            vecSentences = splitSpeechSentences(sText);
+            if (true == vecSentences.empty()) {
+                break;
+            }
+            m_bStopRequested = false;
+            m_bSpeaking = true;
+            if (false == m_bRenderReady) {
+                std::string sErr;
+
+                if (false == m_stRender.open(m_s32SampleRate, sErr)) {
+                    logMessage(LogLevel::NAWA_LOG_LEVEL_WARN, "[tts] render open failed: %s",
+                               sErr.c_str());
+                    break;
+                }
+                m_bRenderReady = true;
+            }
+            logMessage(LogLevel::NAWA_LOG_LEVEL_DEBUG, "[tts] sherpa speaking %zu sentence(s)",
+                       vecSentences.size());
+            for (const std::string& sSentence : vecSentences) {
+                if (true == m_bStopRequested.load()) {
+                    bAborted = true;
+                    break;
+                }
+                vecSamples.clear();
+                s32Rate = 0;
+                if (false == generate(sSentence, vecSamples, s32Rate)) {
+                    if (true == m_bStopRequested.load()) {
+                        bAborted = true;
+                        break;
+                    }
+                    continue;
+                }
+                if (true == vecSamples.empty()) {
+                    continue;
+                }
+                if (false == m_stRender.play(vecSamples.data(),
+                                             static_cast<int32_t>(vecSamples.size()),
+                                             m_bStopRequested, m_stCfg.m_s32Volume)) {
+                    bAborted = true;
+                    break;
+                }
+            }
+            bRet = false == bAborted;
+            if (true == bAborted) {
+                logMessage(LogLevel::NAWA_LOG_LEVEL_INFO, "[tts] interrupted by user");
+            }
+        } while (0);
+
+        m_bSpeaking = false;
+        return bRet;
+    }
+
+    /**
+     * @fn stop
+     * @brief 中断合成与播放（可从任意线程调用）
+     * @return 无
+     */
+    void stop() override {
+        m_bStopRequested = true;
+        return;
+    }
+
+    /**
+     * @fn isSpeaking
+     * @brief 是否正在播报
+     * @return true 播报中
+     */
+    bool isSpeaking() const override { return m_bSpeaking.load(); }
+
+    /**
+     * @fn generate
+     * @brief 把一段文本合成为 float 采样
+     * @param[in] sText 文本
+     * @param[out] vecSamples 采样（mono，[-1,1]）
+     * @param[out] s32Rate 采样率
+     * @return true 成功（被打断时返回 false）
+     */
+    bool generate(const std::string& sText, std::vector<float>& vecSamples, int32_t& s32Rate) {
+        bool bRet = false;
+        SherpaOnnxGenerationConfig stGen;
+        const SherpaOnnxGeneratedAudio* pAudio = nullptr;
+        int64_t s64BeginMs = 0;
+        int64_t s64CostMs = 0;
+
+        do {
+            if (nullptr == m_pTts || true == sText.empty()) {
+                break;
+            }
+            std::memset(&stGen, 0, sizeof(stGen));
+            stGen.speed = m_stCfg.m_f32Speed;
+            stGen.silence_scale = m_stCfg.m_f32SilenceScale;
+            stGen.sid = m_stCfg.m_s32Sid;
+            if (false == m_vecRefSamples.empty()) {
+                stGen.reference_audio = m_vecRefSamples.data();
+                stGen.reference_audio_len = static_cast<int32_t>(m_vecRefSamples.size());
+                stGen.reference_sample_rate = m_s32RefRate;
+                stGen.reference_text =
+                    (true == m_stCfg.m_sReferenceText.empty()) ? nullptr
+                                                               : m_stCfg.m_sReferenceText.c_str();
+            }
+            s64BeginMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now().time_since_epoch())
+                             .count();
+            logMessage(LogLevel::NAWA_LOG_LEVEL_DEBUG, "[tts] generate begin: %s", sText.c_str());
+            try {
+                pAudio = SherpaOnnxOfflineTtsGenerateWithConfig(m_pTts, sText.c_str(), &stGen,
+                                                               &SherpaTts::onProgress, this);
+            } catch (const std::exception& eEx) {
+                logMessage(LogLevel::NAWA_LOG_LEVEL_WARN, "[tts] generate threw: %s", eEx.what());
+                break;
+            } catch (...) {
+                logMessage(LogLevel::NAWA_LOG_LEVEL_WARN, "[tts] generate threw unknown exception");
+                break;
+            }
+            s64CostMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count() -
+                        s64BeginMs;
+            if (nullptr == pAudio) {
+                logMessage(LogLevel::NAWA_LOG_LEVEL_WARN, "[tts] generate returned null (%lld ms)",
+                           static_cast<long long>(s64CostMs));
+                break;
+            }
+            if (true == m_bStopRequested.load()) {
+                SherpaOnnxDestroyOfflineTtsGeneratedAudio(pAudio);
+                break;
+            }
+            s32Rate = pAudio->sample_rate;
+            if (0 < pAudio->n && nullptr != pAudio->samples) {
+                vecSamples.assign(pAudio->samples, pAudio->samples + pAudio->n);
+            }
+            SherpaOnnxDestroyOfflineTtsGeneratedAudio(pAudio);
+            logMessage(LogLevel::NAWA_LOG_LEVEL_DEBUG,
+                       "[tts] generated %d samples @%d (%lld ms, %zu chars)",
+                       static_cast<int32_t>(vecSamples.size()), s32Rate,
+                       static_cast<long long>(s64CostMs), sText.size());
+            bRet = true;
+        } while (0);
+
+        return bRet;
+    }
+
+private:
+    /**
+     * @fn onProgress
+     * @brief 合成进度回调：返回 0 让 sherpa 提前中止
+     * @param[in] pSamples 本次新增采样
+     * @param[in] s32N 采样数
+     * @param[in] f32Progress 进度 0..1
+     * @param[in] pArg SherpaTts 实例
+     * @return 1 继续；0 中止
+     */
+    static int32_t onProgress(const float* pSamples, int32_t s32N, float f32Progress, void* pArg) {
+        int32_t s32Ret = 1;
+        SherpaTts* pSelf = static_cast<SherpaTts*>(pArg);
+
+        if (nullptr != pSelf && true == pSelf->m_bStopRequested.load()) {
+            s32Ret = 0;
+        }
+        return s32Ret;
+    }
+
+    /**
+     * @fn fillModelConfig
+     * @brief 按 family 填充 sherpa 模型配置
+     * @param[in] stCfg 已解析路径的配置
+     * @param[inout] stTtsCfg sherpa 配置
+     * @param[out] sErr 错误信息
+     * @return true 识别到已知 family
+     */
+    bool fillModelConfig(const TtsConfig& stCfg, SherpaOnnxOfflineTtsConfig& stTtsCfg,
+                         std::string& sErr) {
+        bool bRet = true;
+        std::string sFamily = stCfg.m_sFamily;
+
+        if (true == sFamily.empty()) {
+            sFamily = "kokoro";
+        }
+        if ("vits" == sFamily) {
+            stTtsCfg.model.vits.model = stCfg.m_sModel.c_str();
+            stTtsCfg.model.vits.lexicon = stCfg.m_sLexicon.c_str();
+            stTtsCfg.model.vits.tokens = stCfg.m_sTokens.c_str();
+            stTtsCfg.model.vits.length_scale = 1.0F;
+        } else if ("kokoro" == sFamily) {
+            stTtsCfg.model.kokoro.model = stCfg.m_sModel.c_str();
+            stTtsCfg.model.kokoro.voices = stCfg.m_sVoices.c_str();
+            stTtsCfg.model.kokoro.tokens = stCfg.m_sTokens.c_str();
+            stTtsCfg.model.kokoro.lexicon = stCfg.m_sLexicon.c_str();
+            stTtsCfg.model.kokoro.length_scale = 1.0F;
+        } else if ("matcha" == sFamily) {
+            stTtsCfg.model.matcha.acoustic_model = stCfg.m_sModel.c_str();
+            stTtsCfg.model.matcha.vocoder = stCfg.m_sVocoder.c_str();
+            stTtsCfg.model.matcha.tokens = stCfg.m_sTokens.c_str();
+            stTtsCfg.model.matcha.lexicon = stCfg.m_sLexicon.c_str();
+            stTtsCfg.model.matcha.length_scale = 1.0F;
+        } else if ("zipvoice" == sFamily) {
+            stTtsCfg.model.zipvoice.tokens = stCfg.m_sTokens.c_str();
+            stTtsCfg.model.zipvoice.encoder = stCfg.m_sEncoder.c_str();
+            stTtsCfg.model.zipvoice.decoder = stCfg.m_sDecoder.c_str();
+            stTtsCfg.model.zipvoice.vocoder = stCfg.m_sVocoder.c_str();
+            stTtsCfg.model.zipvoice.lexicon = stCfg.m_sLexicon.c_str();
+            stTtsCfg.model.zipvoice.feat_scale = 0.1F;
+            stTtsCfg.model.zipvoice.t_shift = 0.5F;
+            stTtsCfg.model.zipvoice.target_rms = 0.1F;
+            stTtsCfg.model.zipvoice.guidance_scale = 1.0F;
+        } else {
+            sErr = "unknown tts.family: " + sFamily;
+            bRet = false;
+        }
+        return bRet;
+    }
+
+    /**
+     * @fn loadReference
+     * @brief 载入音色克隆参考音（zipvoice）
+     * @param[out] sErr 错误信息
+     * @return true 无需参考音或载入成功
+     */
+    bool loadReference(std::string& sErr) {
+        bool bRet = true;
+        int32_t s32Rate = 0;
+
+        if (true == m_stCfg.m_sReferenceAudio.empty()) {
+            if ("zipvoice" == m_stCfg.m_sFamily) {
+                logMessage(LogLevel::NAWA_LOG_LEVEL_WARN,
+                           "[tts] zipvoice needs tts.reference_audio, voice cloning disabled");
+            }
+        } else if (false == loadWavFloat(m_stCfg.m_sReferenceAudio, m_vecRefSamples, s32Rate)) {
+            sErr = "reference audio must be mono 16bit wav: " + m_stCfg.m_sReferenceAudio;
+            bRet = false;
+        } else {
+            m_s32RefRate = s32Rate;
+            logMessage(LogLevel::NAWA_LOG_LEVEL_INFO, "[tts] reference audio: %zu samples @%d",
+                       m_vecRefSamples.size(), m_s32RefRate);
+        }
+        return bRet;
+    }
+
+    TtsConfig m_stCfg;
+    const SherpaOnnxOfflineTts* m_pTts = nullptr;
+    WasapiRender m_stRender;
+    bool m_bRenderReady = false;
+    int32_t m_s32SampleRate = 22050;
+    int32_t m_s32NumSpeakers = 1;
+    std::vector<float> m_vecRefSamples;
+    int32_t m_s32RefRate = 0;
+    std::atomic<bool> m_bStopRequested{false};
+    std::atomic<bool> m_bSpeaking{false};
+};
+
+#endif  // NAWA_WITH_AUDIO
+
+}  // namespace
+
+/**
+ * @fn createSherpaTts
+ * @brief 创建 sherpa-onnx 语音合成器
+ * @return 实例；未编入 sherpa-onnx 时返回空
+ */
+std::unique_ptr<ITts> createSherpaTts() {
+    std::unique_ptr<ITts> upRet;
+
+#ifdef NAWA_WITH_AUDIO
+    upRet = std::make_unique<SherpaTts>();
+#endif
+    return upRet;
+}
+
+/**
+ * @fn createTts
+ * @brief 按配置里的 engine 字段创建语音合成器
+ * @param[in] stCfg 语音合成配置
+ * @return 实例；engine=none 时返回空
+ */
+std::unique_ptr<ITts> createTts(const TtsConfig& stCfg) {
+    std::unique_ptr<ITts> upRet;
+
+    do {
+        if ("none" == stCfg.m_sEngine) {
+            break;
+        }
+        if ("sherpa" == stCfg.m_sEngine) {
+            upRet = createSherpaTts();
+            if (nullptr == upRet.get()) {
+                logMessage(LogLevel::NAWA_LOG_LEVEL_WARN,
+                           "[tts] sherpa unavailable in this build, falling back to sapi");
+            }
+        }
+        if (nullptr == upRet.get()) {
+            upRet = createSapiTts();
+        }
+    } while (0);
+
+    return upRet;
+}
+
+/**
+ * @fn synthesizeToWav
+ * @brief 只合成不播报，把结果写成 wav 文件
+ * @param[in] stCfg 语音合成配置
+ * @param[in] sText 文本（UTF-8）
+ * @param[in] sWavPath 输出 wav 路径
+ * @param[out] sErr 错误信息
+ * @return true 成功
+ */
+bool synthesizeToWav(const TtsConfig& stCfg, const std::string& sText,
+                     const std::string& sWavPath, std::string& sErr) {
+    bool bRet = false;
+
+#ifdef NAWA_WITH_AUDIO
+    SherpaTts stTts;
+    std::vector<float> vecSamples;
+    int32_t s32Rate = 0;
+
+    do {
+        if (false == stTts.init(stCfg, sErr)) {
+            break;
+        }
+        if (false == stTts.generate(sText, vecSamples, s32Rate)) {
+            sErr = "generate failed";
+            break;
+        }
+        if (0 == SherpaOnnxWriteWave(vecSamples.data(), static_cast<int32_t>(vecSamples.size()),
+                                     s32Rate, sWavPath.c_str())) {
+            sErr = "write wav failed: " + sWavPath;
+            break;
+        }
+        bRet = true;
+    } while (0);
+#else
+    (void)stCfg;
+    (void)sText;
+    (void)sWavPath;
+    sErr = "built without NAWA_WITH_AUDIO";
+#endif
+
+    return bRet;
+}
+
+}  // namespace nawa
+// [AI-END]

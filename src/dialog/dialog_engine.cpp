@@ -305,7 +305,7 @@ private:
             }
             m_bBusy = true;
             if (false == bHasInit) {
-                m_upTts = createSapiTts();
+                m_upTts = createTts(m_stCfg.m_stTts);
                 if (nullptr != m_upTts.get()) {
                     if (true == m_upTts->init(m_stCfg.m_stTts, sErr)) {
                         bHasInit = true;

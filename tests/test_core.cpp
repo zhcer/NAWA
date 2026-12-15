@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "nawa/common/frame.h"
+#include "nawa/dialog/sentence_split.h"
 #include "nawa/io/frame_pool.h"
 #include "nawa/postprocess/tracker.h"
 #include "nawa/postprocess/yolo_decode.h"
@@ -288,6 +289,34 @@ void testTracker() {
     return;
 }
 
+/**
+ * @fn testSentenceSplit
+ * @brief 播报分句：句末必断、逗号够长才断、超长强制断
+ * @return 无
+ */
+void testSentenceSplit() {
+    std::vector<std::string> vecParts;
+
+    vecParts = nawa::splitSpeechSentences("你好。今天不错！");
+    check(2 == vecParts.size(), "split: hard breaks produce one chunk per sentence");
+    check("你好。" == vecParts[0], "split: first chunk keeps its punctuation");
+
+    // 逗号前不足 16 码点不断句
+    vecParts = nawa::splitSpeechSentences("一二三四，五六七八。");
+    check(1 == vecParts.size(), "split: short clause is not broken at comma");
+    check(10 == nawa::countCodepoints(vecParts[0]), "split: chunk keeps every codepoint");
+
+    // 逗号前达到 16 码点则断句
+    vecParts = nawa::splitSpeechSentences("一二三四五六七八九十，一二三四五六七，八九");
+    check(2 <= vecParts.size(), "split: long clause is broken at comma");
+
+    // 无标点超长句按 32 码点强制切
+    vecParts = nawa::splitSpeechSentences(std::string(70, 'a'));
+    check(3 == vecParts.size(), "split: long text without punctuation is force split");
+    check(32 == nawa::countCodepoints(vecParts[0]), "split: force split boundary is 32 chars");
+    return;
+}
+
 }  // namespace
 
 /**
@@ -304,6 +333,7 @@ int main() {
     testNms();
     testFramePool();
     testTracker();
+    testSentenceSplit();
     if (0 != g_s32Failures) {
         std::printf("\n%d test(s) failed\n", g_s32Failures);
         s32Ret = 1;

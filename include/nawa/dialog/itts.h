@@ -66,5 +66,34 @@ public:
  */
 std::unique_ptr<ITts> createSapiTts();
 
+/**
+ * @fn createSherpaTts
+ * @brief 创建 sherpa-onnx 离线语音合成器（vits/kokoro/matcha/zipvoice）
+ * @return 实例；初始化失败时 init 返回 false
+ * @details 未编入 sherpa-onnx 时返回空指针
+ */
+std::unique_ptr<ITts> createSherpaTts();
+
+/**
+ * @fn createTts
+ * @brief 按配置里的 engine 字段创建语音合成器
+ * @param[in] stCfg 语音合成配置（读取 m_sEngine）
+ * @return 实例；engine=none 或引擎不可用时返回空指针
+ */
+std::unique_ptr<ITts> createTts(const TtsConfig& stCfg);
+
+/**
+ * @fn synthesizeToWav
+ * @brief 只合成不播报，把结果写成 wav 文件（听感 A/B 诊断用）
+ * @param[in] stCfg 语音合成配置
+ * @param[in] sText 文本（UTF-8）
+ * @param[in] sWavPath 输出 wav 路径
+ * @param[out] sErr 错误信息
+ * @return true 成功
+ * @details 目前只有 sherpa 引擎支持；返回的 wav 为单声道 16bit
+ */
+bool synthesizeToWav(const TtsConfig& stCfg, const std::string& sText,
+                     const std::string& sWavPath, std::string& sErr);
+
 }  // namespace nawa
 // [AI-END]

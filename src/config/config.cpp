@@ -238,6 +238,23 @@ void parseInteraction(const Json& jNode, InteractionConfig& stCfg) {
         readValue(jNode["tts"], "voice", stCfg.m_stTts.m_sVoice);
         readValue(jNode["tts"], "rate", stCfg.m_stTts.m_s32Rate);
         readValue(jNode["tts"], "volume", stCfg.m_stTts.m_s32Volume);
+        readValue(jNode["tts"], "family", stCfg.m_stTts.m_sFamily);
+        readValue(jNode["tts"], "model_dir", stCfg.m_stTts.m_sModelDir);
+        readValue(jNode["tts"], "model", stCfg.m_stTts.m_sModel);
+        readValue(jNode["tts"], "voices", stCfg.m_stTts.m_sVoices);
+        readValue(jNode["tts"], "tokens", stCfg.m_stTts.m_sTokens);
+        readValue(jNode["tts"], "lexicon", stCfg.m_stTts.m_sLexicon);
+        readValue(jNode["tts"], "vocoder", stCfg.m_stTts.m_sVocoder);
+        readValue(jNode["tts"], "encoder", stCfg.m_stTts.m_sEncoder);
+        readValue(jNode["tts"], "decoder", stCfg.m_stTts.m_sDecoder);
+        readValue(jNode["tts"], "rule_fsts", stCfg.m_stTts.m_sRuleFsts);
+        readValue(jNode["tts"], "provider", stCfg.m_stTts.m_sProvider);
+        readValue(jNode["tts"], "num_threads", stCfg.m_stTts.m_s32NumThreads);
+        readValue(jNode["tts"], "sid", stCfg.m_stTts.m_s32Sid);
+        readValue(jNode["tts"], "speed", stCfg.m_stTts.m_f32Speed);
+        readValue(jNode["tts"], "silence_scale", stCfg.m_stTts.m_f32SilenceScale);
+        readValue(jNode["tts"], "reference_audio", stCfg.m_stTts.m_sReferenceAudio);
+        readValue(jNode["tts"], "reference_text", stCfg.m_stTts.m_sReferenceText);
     }
     if (jNode.contains("dialog")) {
         readValue(jNode["dialog"], "persona", stCfg.m_stDialog.m_sPersona);
@@ -320,7 +337,24 @@ Json interactionToJson(const InteractionConfig& stCfg) {
     jRet["tts"] = {{"engine", stCfg.m_stTts.m_sEngine},
                    {"voice", stCfg.m_stTts.m_sVoice},
                    {"rate", stCfg.m_stTts.m_s32Rate},
-                   {"volume", stCfg.m_stTts.m_s32Volume}};
+                   {"volume", stCfg.m_stTts.m_s32Volume},
+                   {"family", stCfg.m_stTts.m_sFamily},
+                   {"model_dir", stCfg.m_stTts.m_sModelDir},
+                   {"model", stCfg.m_stTts.m_sModel},
+                   {"voices", stCfg.m_stTts.m_sVoices},
+                   {"tokens", stCfg.m_stTts.m_sTokens},
+                   {"lexicon", stCfg.m_stTts.m_sLexicon},
+                   {"vocoder", stCfg.m_stTts.m_sVocoder},
+                   {"encoder", stCfg.m_stTts.m_sEncoder},
+                   {"decoder", stCfg.m_stTts.m_sDecoder},
+                   {"rule_fsts", stCfg.m_stTts.m_sRuleFsts},
+                   {"provider", stCfg.m_stTts.m_sProvider},
+                   {"num_threads", stCfg.m_stTts.m_s32NumThreads},
+                   {"sid", stCfg.m_stTts.m_s32Sid},
+                   {"speed", stCfg.m_stTts.m_f32Speed},
+                   {"silence_scale", stCfg.m_stTts.m_f32SilenceScale},
+                   {"reference_audio", stCfg.m_stTts.m_sReferenceAudio},
+                   {"reference_text", stCfg.m_stTts.m_sReferenceText}};
     jRet["dialog"] = {{"state_budget_tokens", stCfg.m_stDialog.m_s32StateBudgetTokens},
                                         {"max_plan_steps", stCfg.m_stDialog.m_s32MaxPlanSteps},
                                         {"min_confidence", stCfg.m_stDialog.m_f32MinConfidence},

@@ -49,7 +49,9 @@ set(NAWA_CORE_SOURCES
   src/dialog/intent_validator.cpp
   src/dialog/prompt_builder.cpp
   src/dialog/llm_client.cpp
+  src/dialog/sentence_split.cpp
   src/dialog/tts_sapi.cpp
+  src/dialog/tts_sherpa.cpp
   src/dialog/attention_gate.cpp
   src/dialog/speech_echo.cpp
   src/dialog/dialog_engine.cpp
@@ -171,6 +173,7 @@ add_executable(nawa_tests
   src/preprocess/preprocess.cpp
   src/postprocess/yolo_decode.cpp
   src/postprocess/tracker.cpp
+  src/dialog/sentence_split.cpp
   src/io/frame_pool.cpp)
 target_include_directories(nawa_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/include

@@ -37,6 +37,7 @@
 #include "nawa/dialog/attention_gate.h"
 #include "nawa/dialog/dialog_engine.h"
 #include "nawa/dialog/intent.h"
+#include "nawa/dialog/itts.h"
 #include "nawa/dialog/speech_echo.h"
 #include "nawa/io/frame_source.h"
 #include "nawa/model/infer_backend.h"
@@ -132,6 +133,15 @@ int32_t resolveInteractionPaths(nawa::AppConfig& stCfg,
     vecPaths.push_back(&stInt.m_stFace.m_sFaceModel);
     vecPaths.push_back(&stInt.m_stFace.m_sEmotionModel);
     vecPaths.push_back(&stInt.m_stVad.m_sModel);
+    vecPaths.push_back(&stInt.m_stTts.m_sModelDir);
+    vecPaths.push_back(&stInt.m_stTts.m_sModel);
+    vecPaths.push_back(&stInt.m_stTts.m_sVoices);
+    vecPaths.push_back(&stInt.m_stTts.m_sTokens);
+    vecPaths.push_back(&stInt.m_stTts.m_sLexicon);
+    vecPaths.push_back(&stInt.m_stTts.m_sVocoder);
+    vecPaths.push_back(&stInt.m_stTts.m_sEncoder);
+    vecPaths.push_back(&stInt.m_stTts.m_sDecoder);
+    vecPaths.push_back(&stInt.m_stTts.m_sReferenceAudio);
     vecPaths.push_back(&stInt.m_stAsr.m_sModel);
     vecPaths.push_back(&stInt.m_stAsr.m_sTokens);
     for (std::string* pPath : vecPaths) {
@@ -159,6 +169,14 @@ struct Args {
     std::string m_sReport;
     std::string m_sSay;     // 非空 = 单轮对话模式，不启动采集与推理
     std::string m_sAsrWav;  // 非空 = 离线音频诊断模式（wav 文件）
+    std::string m_sTtsText;  // 非空 = 离线合成诊断模式
+    std::string m_sTtsOut;   // 非空 = 只合成到 wav，不播放
+    std::string m_sTtsFamily;    // 覆盖 interaction.tts.family（A/B 用）
+    std::string m_sTtsModelDir;  // 覆盖 interaction.tts.model_dir（A/B 用）
+    int32_t m_s32TtsSid = -1;    // <0 = 用配置里的说话人编号
+    float m_f32TtsSpeed = 0.0F;  // <=0 = 用配置里的语速
+    std::string m_sTtsRef;       // 覆盖 interaction.tts.reference_audio（音色克隆）
+    std::string m_sTtsRefText;   // 覆盖 interaction.tts.reference_text
     int32_t m_s32Seconds = 0;
     uint64_t m_u64Frames = 0;
 };
@@ -313,6 +331,61 @@ int32_t runAsrOnce(const nawa::AppConfig& stCfg, const std::string& sWavPath) {
         std::printf("%s\n", jOut.dump(2).c_str());
         std::fflush(stdout);
         s32Ret = (false == vecResults.empty()) ? 0 : 1;
+    } while (0);
+
+    return s32Ret;
+}
+
+/**
+ * @fn runTtsOnce
+ * @brief 离线合成诊断：把一段文本合成成 wav 或直接播报
+ * @param[in] stTts 语音合成配置（已含命令行覆盖）
+ * @param[in] sText 文本
+ * @param[in] sWavOut 非空 = 只写 wav 不播放
+ * @return 0: 成功
+ * @details 听感 A/B 用：同一句话换 tts.family / model_dir 各出一份 wav 对比
+ */
+int32_t runTtsOnce(const nawa::TtsConfig& stTts, const std::string& sText,
+                   const std::string& sWavOut) {
+    int32_t s32Ret = 1;
+    std::string sErr;
+    nlohmann::json jOut;
+    int64_t s64BeginMs = 0;
+    int64_t s64CostMs = 0;
+
+    do {
+        jOut["engine"] = stTts.m_sEngine;
+        jOut["family"] = stTts.m_sFamily;
+        jOut["text"] = sText;
+        s64BeginMs = nowMs();
+        if (false == sWavOut.empty()) {
+            if (false == nawa::synthesizeToWav(stTts, sText, sWavOut, sErr)) {
+                std::fprintf(stderr, "tts: %s\n", sErr.c_str());
+                break;
+            }
+            jOut["wav"] = sWavOut;
+        } else {
+            std::unique_ptr<nawa::ITts> upTts = nawa::createTts(stTts);
+
+            if (nullptr == upTts.get()) {
+                std::fprintf(stderr, "tts: engine unavailable\n");
+                break;
+            }
+            if (false == upTts->init(stTts, sErr)) {
+                std::fprintf(stderr, "tts: init failed: %s\n", sErr.c_str());
+                break;
+            }
+            if (false == upTts->speak(sText)) {
+                std::fprintf(stderr, "tts: speak failed\n");
+                break;
+            }
+            jOut["played"] = true;
+        }
+        s64CostMs = nowMs() - s64BeginMs;
+        jOut["cost_ms"] = s64CostMs;
+        std::printf("%s\n", jOut.dump(2).c_str());
+        std::fflush(stdout);
+        s32Ret = 0;
     } while (0);
 
     return s32Ret;
@@ -502,7 +575,9 @@ bool parseArgs(int argc, char** argv, Args& stArgs, std::string& sErr) {
             sArg = argv[s32Idx];
             if ("--config" == sArg || "--source" == sArg || "--backend" == sArg ||
                 "--report" == sArg || "--seconds" == sArg || "--frames" == sArg ||
-                "--say" == sArg || "--asr" == sArg) {
+                "--say" == sArg || "--asr" == sArg || "--tts" == sArg || "--tts-out" == sArg ||
+                "--tts-family" == sArg || "--tts-model-dir" == sArg || "--tts-sid" == sArg ||
+                "--tts-speed" == sArg || "--tts-ref" == sArg || "--tts-ref-text" == sArg) {
                 if ((s32Idx + 1) >= argc) {
                     sErr = "missing value for " + sArg;
                     bRet = false;
@@ -521,6 +596,22 @@ bool parseArgs(int argc, char** argv, Args& stArgs, std::string& sErr) {
                     stArgs.m_sSay = sValue;
                 } else if ("--asr" == sArg) {
                     stArgs.m_sAsrWav = sValue;
+                } else if ("--tts" == sArg) {
+                    stArgs.m_sTtsText = sValue;
+                } else if ("--tts-out" == sArg) {
+                    stArgs.m_sTtsOut = sValue;
+                } else if ("--tts-family" == sArg) {
+                    stArgs.m_sTtsFamily = sValue;
+                } else if ("--tts-model-dir" == sArg) {
+                    stArgs.m_sTtsModelDir = sValue;
+                } else if ("--tts-sid" == sArg) {
+                    stArgs.m_s32TtsSid = std::stoi(sValue);
+                } else if ("--tts-speed" == sArg) {
+                    stArgs.m_f32TtsSpeed = std::stof(sValue);
+                } else if ("--tts-ref" == sArg) {
+                    stArgs.m_sTtsRef = sValue;
+                } else if ("--tts-ref-text" == sArg) {
+                    stArgs.m_sTtsRefText = sValue;
                 } else if ("--seconds" == sArg) {
                     stArgs.m_s32Seconds = std::stoi(sValue);
                 } else {
@@ -534,6 +625,9 @@ bool parseArgs(int argc, char** argv, Args& stArgs, std::string& sErr) {
                     "          [--report http|stdout] [--seconds N] [--frames N]\n"
                     "          [--say \"<text>\"]  单轮对话模式，不启动采集\n"
                     "          [--asr <file.wav>] 离线音频诊断：VAD + SenseVoice 识别\n"
+                    "          [--tts \"<text>\" [--tts-out <file.wav>]] 离线合成诊断：带 --tts-out 只出 wav 不播放\n"
+                    "          [--tts-family <vits|kokoro|matcha|zipvoice>] [--tts-model-dir <dir>] 覆盖 tts 模型（听感 A/B）\n"
+                    "          [--tts-sid N] [--tts-speed F] [--tts-ref <wav>] [--tts-ref-text <text>]\n"
                     "  no args: auto-load configs/default.json (GPU + HTTP report + preview + RTP)\n"
                     "  chat   : nawa_demo --config configs/local.json --say \"你好 nawa\"\n");
                 std::exit(0);
@@ -682,6 +776,31 @@ int main(int argc, char** argv) {
         // 离线音频诊断：用 wav 文件验证 VAD + 识别链路
         if (false == stArgs.m_sAsrWav.empty()) {
             s32Ret = runAsrOnce(stCfg, resolveExisting(stArgs.m_sAsrWav, vecRoots));
+            break;
+        }
+        // 离线合成诊断：听感 A/B，只出 wav 或直接播报
+        if (false == stArgs.m_sTtsText.empty()) {
+            nawa::TtsConfig stTts = stCfg.m_stInteraction.m_stTts;
+
+            if (false == stArgs.m_sTtsFamily.empty()) {
+                stTts.m_sFamily = stArgs.m_sTtsFamily;
+            }
+            if (false == stArgs.m_sTtsModelDir.empty()) {
+                stTts.m_sModelDir = resolveExisting(stArgs.m_sTtsModelDir, vecRoots);
+            }
+            if (0 <= stArgs.m_s32TtsSid) {
+                stTts.m_s32Sid = stArgs.m_s32TtsSid;
+            }
+            if (0.0F < stArgs.m_f32TtsSpeed) {
+                stTts.m_f32Speed = stArgs.m_f32TtsSpeed;
+            }
+            if (false == stArgs.m_sTtsRef.empty()) {
+                stTts.m_sReferenceAudio = resolveExisting(stArgs.m_sTtsRef, vecRoots);
+            }
+            if (false == stArgs.m_sTtsRefText.empty()) {
+                stTts.m_sReferenceText = stArgs.m_sTtsRefText;
+            }
+            s32Ret = runTtsOnce(stTts, stArgs.m_sTtsText, stArgs.m_sTtsOut);
             break;
         }
 

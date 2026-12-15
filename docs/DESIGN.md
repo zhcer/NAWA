@@ -2381,8 +2381,50 @@ Silero VAD（分段） → sherpa-onnx + SenseVoice-Small（final）
 | 件 | 选型 | 许可 / 形态 | 备注 |
 |---|---|---|---|
 | **LLM** | OpenAI 兼容 `/chat/completions`（`stream=true`） | 商用 API | 密钥只读环境变量；可平替为任意兼容服务或本地模型 |
-| **TTS（M0）** | Windows SAPI（COM） | 系统组件 | 零依赖、离线，用于验证链路 |
-| **TTS（后续）** | sherpa-onnx TTS（VITS / Matcha）或云端 | Apache-2.0 / 商用 API | 换实现即可，`ITts` 接口不变 |
+| **TTS（M0）** | Windows SAPI（COM） | 系统组件 | 零依赖、离线，用于验证链路；`engine=sapi` 时仍可用作回退 |
+| **TTS（拟人化）** | sherpa-onnx 离线 TTS：Kokoro int8（主选）/ VITS-Piper zh_CN int8（最轻）/ ZipVoice distill int8（音色克隆） | Apache-2.0（权重许可见 11.6） | 纯 C++ 推理（`tts.engine=sherpa`），播放由本仓 WASAPI 实现 |
+
+**实现要点（`src/dialog/tts_sherpa.cpp`）**
+
+- **引擎**：`SherpaOnnxCreateOfflineTts` + `SherpaOnnxOfflineTtsGenerateWithConfig`；
+  模型族由 `tts.family` 分派（`vits` / `kokoro` / `matcha` / `zipvoice`），
+  路径只需给 `tts.model_dir`，其余文件按目录内容自动识别。
+- **分句**：复用 `splitSpeechSentences`（`src/dialog/sentence_split.cpp`）——
+  句末标点必断、逗号类在 16 码点后断、无标点 32 码点强制断；逐句合成再逐句播放。
+- **打断**：生成阶段由进度回调返回 0 中止，播放阶段由 `stop()` 置位打断，
+  两段都不超过当前这一句，满足「用户插话立刻闭嘴」的要求。
+- **播放**：本仓内 `WasapiRender`（共享模式 + `AUTOCONVERTPCM`），
+  按模型采样率（Kokoro 24 kHz / Piper 22.05 kHz）直接推给默认播放设备。
+- **音色克隆**：`tts.reference_audio` + `tts.reference_text` 走 ZipVoice 零样本克隆，
+  参考音限单声道 16bit wav。
+- **诊断**：`nawa_demo --tts "<文本>" [--tts-out <file.wav>]`，
+  带 `--tts-out` 只出 wav 不播放，用于听感 A/B。
+- **已知坑**：sherpa-onnx 2.0.4 的 phrase-matcher 把 UTF-8 字节以负值 `char` 传给
+  `isspace`，**Debug CRT 下会触发 `isctype.cpp` 断言直接中止**（Release 不报错）。
+  `tts_sherpa.cpp` 在 `_DEBUG` 下装了一个只过滤 `isctype.cpp` 的
+  `_CrtSetReportHook2`，其它断言不受影响。
+- **zipvoice 需要额外声码器**：模型包只有 `encoder.int8.onnx` + `decoder.int8.onnx`，
+  还必须给 `vocos_24khz.onnx`（见 11.4），否则 `SherpaOnnxCreateOfflineTts` 报
+  「Errors in config」。
+
+**实测（RTX 5070 Ti 机器，CPU int8，2 线程，单句 95 字中文）**
+
+| 模型 | 采样率 | 说话人 | 生成耗时 | RTF | 备注 |
+|---|---|---|---|---|---|
+| Piper zh_CN xiao_ya int8 | 22.05 kHz | 1 | 199 ms | ≈ 0.03 | 最快，朗读腔明显，适合嵌入式保底 |
+| Kokoro int8 multi-lang v1_1 | 24 kHz | 103 | 1.2~1.8 s | ≈ 0.22 | 韵律最自然；`sid` 3~57 中文女声、58~102 中文男声 |
+| ZipVoice distill int8 | 24 kHz | 1（克隆） | 1.96 s | ≈ 0.8 | 零样本克隆，需要 5~10 s 参考音 + 对应文本 |
+
+**听感 A/B**（`configs/tts_ab.json`，同一句话）：
+
+```powershell
+build\nawa_demo.exe --config configs\tts_ab.json --tts "<文本>" --tts-out out\ab_piper.wav `
+    --tts-family vits --tts-model-dir models\tts\vits-piper-zh_CN-xiao_ya-medium-int8
+build\nawa_demo.exe --config configs\tts_ab.json --tts "<文本>" --tts-out out\ab_kokoro.wav --tts-sid 3
+build\nawa_demo.exe --config configs\tts_ab.json --tts "<文本>" --tts-out out\ab_zipvoice.wav `
+    --tts-family zipvoice --tts-model-dir models\tts\sherpa-onnx-zipvoice-distill-int8-zh-en-emilia `
+    --tts-ref out\ab_kokoro.wav --tts-ref-text "<参考音对应文本>"
+```
 
 ### 11.4 模型清单与获取方式
 
@@ -2395,6 +2437,9 @@ Silero VAD（分段） → sherpa-onnx + SenseVoice-Small（final）
 | ASR | `models/sensevoice.int8.onnx.part1..3` + `sensevoice.tokens.txt` | ~228 MB | ✅ 切片入库（脚本本地拼装并校验 SHA256） | sherpa-onnx 模型库 |
 | 流式 ASR（可选） | 另行下载 zipformer 模型 | ~70~220 MB | ❌ fetch | sherpa-onnx 模型库 |
 | 目标检测 | `models/yolo26n.onnx`（已有） | 9.4 MB | ✅ 已入 | Ultralytics 导出（见 11.6） |
+| TTS（最轻） | `models/tts/vits-piper-zh_CN-xiao_ya-medium-int8/` | 20 MB | ❌ fetch（`-SkipTts` 可跳过） | sherpa-onnx tts-models release |
+| TTS（主选） | `models/tts/kokoro-int8-multi-lang-v1_1/` | 167 MB（onnx 109 MB + voices 51 MB） | ❌ fetch | sherpa-onnx tts-models release |
+| TTS（音色克隆） | `models/tts/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia/` | 285 MB（含 `vocos_24khz.onnx` 52 MB） | ❌ fetch | sherpa-onnx tts-models + vocoder-models release |
 
 **策略**
 
@@ -2435,6 +2480,9 @@ scripts\fetch_deps.cmd models --set vision        # 下载 YuNet + ferplus（约
 | sherpa-onnx（库） | Apache-2.0 | ✅ | ✅ |
 | SenseVoice 权重 | ⚠️ 需到仓库确认 | 待确认 | 待确认 |
 | Windows SAPI | 系统组件 | ✅ | ✅ |
+| Piper zh_CN（xiao_ya 等音色） | 模型卡待复核 ⚠️ | ✅ | 待确认 |
+| Kokoro-82M（及 sherpa 转换版） | 公开资料为 Apache-2.0 ⚠️ 入库前复核 | ✅ | 待确认 |
+| ZipVoice（distill int8） | 权重许可待复核 ⚠️ | ✅ | 待确认 |
 | **yolo26n.onnx（Ultralytics 导出）** | **AGPL-3.0** | ✅（整车随 AGPL） | ❌ 需购买商业许可或换 Apache 模型 |
 
 **当前结论**：项目完全开源的前提下，上述组合**无阻塞**。

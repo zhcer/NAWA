@@ -1,0 +1,32 @@
+﻿{
+  "source": { "type": "camera", "index": 0, "width": 1280, "height": 720, "fps": 30 },
+  "preprocess": { "input_width": 640, "input_height": 640, "pad_value": 114 },
+  "scheduler": { "cpu_threads": 4, "io_threads": 2, "queue_capacity": 64, "drop_policy": "block" },
+  "models": [
+    { "name": "yolo26n", "path": "models/yolo26n.onnx", "label_file": "models/coco80.names" }
+  ],
+  "pipeline": {
+    "stages": [
+      { "id": "det", "type": "yolo_detect", "model": "yolo26n", "device": "cpu",
+        "conf": 0.25, "iou": 0.45, "max_det": 300, "every_n_frames": 1 },
+      { "id": "report", "type": "report", "inputs": ["det"] }
+    ]
+  },
+  "preview": { "enabled": false },
+  "report": { "type": "stdout", "stdout_verbose": false, "stdout_every_n": 30 },
+  "logging": { "level": "debug", "stats_interval_ms": 5000 },
+  "interaction": {
+    "enabled": true,
+    "tts": {
+      "engine": "sherpa",
+      "family": "kokoro",
+      "model_dir": "models/tts/kokoro-int8-multi-lang-v1_1",
+      "provider": "cpu",
+      "num_threads": 2,
+      "sid": 3,
+      "speed": 1.0,
+      "silence_scale": 0.2,
+      "volume": 100
+    }
+  }
+}

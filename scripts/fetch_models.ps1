@@ -17,6 +17,9 @@
 #          models\sensevoice.int8.onnx
 #          models\sensevoice.tokens.txt
 #          models\test_wavs\{zh,en,ja,ko,yue}.wav
+#          models\tts\kokoro-int8-multi-lang-v1_1\      (TTS 主选，103 说话人)
+#          models\tts\vits-piper-zh_CN-xiao_ya-medium-int8\  (TTS 最轻)
+#          models\tts\sherpa-onnx-zipvoice-distill-int8-zh-en-emilia\  (音色克隆)
 # =============================================================================
 
 param(
@@ -25,6 +28,7 @@ param(
     [switch]$SkipAsr,
     [switch]$SkipSherpa,
     [switch]$SkipYolo,
+    [switch]$SkipTts,
     [switch]$Check,
     [switch]$KeepParts,
     [string]$ModelsDir = ""
@@ -58,7 +62,12 @@ $expectFiles = @(
     "test_wavs\en.wav",
     "test_wavs\ja.wav",
     "test_wavs\ko.wav",
-    "test_wavs\yue.wav"
+    "test_wavs\yue.wav",
+    "tts\kokoro-int8-multi-lang-v1_1\model.int8.onnx",
+    "tts\kokoro-int8-multi-lang-v1_1\voices.bin",
+    "tts\vits-piper-zh_CN-xiao_ya-medium-int8\zh_CN-xiao_ya-medium.onnx",
+    "tts\sherpa-onnx-zipvoice-distill-int8-zh-en-emilia\decoder.int8.onnx",
+    "tts\sherpa-onnx-zipvoice-distill-int8-zh-en-emilia\vocos_24khz.onnx"
 )
 
 # --- 代理探测：优先命令行，其次 IE 设置 ---
@@ -338,6 +347,43 @@ if ($SkipAsr) {
         Move-Item (Join-Path $pkgDir "test_wavs\*.wav") (Join-Path $models "test_wavs") -Force
     }
     Remove-Item $asrTmp -Recurse -Force
+}
+
+# --- 4. TTS 模型：kokoro（主选）/ piper（最轻）/ zipvoice（音色克隆） ---
+$ttsRoot = Join-Path $models "tts"
+if ($SkipTts) {
+    Write-Host "[skip ] tts models (-SkipTts)"
+} else {
+    if (-not (Test-Path $ttsRoot)) { New-Item -ItemType Directory -Path $ttsRoot | Out-Null }
+    $ttsPkgs = @(
+        @{ Name = "kokoro-int8-multi-lang-v1_1";
+           File = "kokoro-int8-multi-lang-v1_1.tar.bz2"; Min = 100000000 },
+        @{ Name = "vits-piper-zh_CN-xiao_ya-medium-int8";
+           File = "vits-piper-zh_CN-xiao_ya-medium-int8.tar.bz2"; Min = 10000000 },
+        @{ Name = "sherpa-onnx-zipvoice-distill-int8-zh-en-emilia";
+           File = "sherpa-onnx-zipvoice-distill-int8-zh-en-emilia.tar.bz2"; Min = 100000000 }
+    )
+    foreach ($pkg in $ttsPkgs) {
+        $dir = Join-Path $ttsRoot $pkg.Name
+        if ((Test-Path $dir) -and (-not $Force)) {
+            Write-Host ("[skip ] tts\" + $pkg.Name)
+            continue
+        }
+        $bz2 = Join-Path $deps $pkg.File
+        Invoke-Download `
+            -Url ("https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/" + $pkg.File) `
+            -OutFile $bz2 -MinBytes $pkg.Min
+        & tar.exe -xjf $bz2 -C $ttsRoot
+        if ($LASTEXITCODE -ne 0) { throw ("tar extract failed: " + $bz2) }
+        Write-Host ("[ok  ] tts\" + $pkg.Name)
+    }
+    # zipvoice 只给 encoder/decoder，声码器要单独取
+    $vocos = Join-Path $ttsRoot "sherpa-onnx-zipvoice-distill-int8-zh-en-emilia\vocos_24khz.onnx"
+    if ((-not (Test-Path $vocos)) -or $Force) {
+        Invoke-Download `
+            -Url "https://github.com/k2-fsa/sherpa-onnx/releases/download/vocoder-models/vocos_24khz.onnx" `
+            -OutFile $vocos -MinBytes 50000000
+    }
 }
 
 # --- 汇总与最终校验 ---
