@@ -17,8 +17,10 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -471,13 +473,26 @@ public:
                 vecPcm[szI] = static_cast<int16_t>(
                     std::lround(std::max(-1.0F, std::min(1.0F, pSamples[szI] * f32Gain)) * 32767.0F));
             }
-            // 先灌满静音再启动，避免首帧欠载产生的爆音
+            // 先把音频预填进缓冲再 Start。
+            // 之前这里是「整块缓冲灌静音再 Start」，等于每句前面白等一个缓冲长度（≈1 s），
+            // 这也是「一句话说很久」的主要来源之一
             if (FAILED(m_pClient->GetCurrentPadding(&u32Pad))) {
                 break;
             }
             u32Avail = m_u32BufferFrames - u32Pad;
-            if (0 < u32Avail && SUCCEEDED(m_pRender->GetBuffer(u32Avail, &pData))) {
-                m_pRender->ReleaseBuffer(u32Avail, AUDCLNT_BUFFERFLAGS_SILENT);
+            while (0 < u32Avail && s32Written < s32Count) {
+                u32Write = std::min<UINT32>(u32Avail, static_cast<UINT32>(s32Count - s32Written));
+                if (FAILED(m_pRender->GetBuffer(u32Write, &pData)) || nullptr == pData) {
+                    bAborted = true;
+                    break;
+                }
+                std::memcpy(pData, vecPcm.data() + s32Written, static_cast<size_t>(u32Write) * 2);
+                m_pRender->ReleaseBuffer(u32Write, 0);
+                s32Written += static_cast<int32_t>(u32Write);
+                u32Avail -= u32Write;
+            }
+            if (true == bAborted) {
+                break;
             }
             if (FAILED(m_pClient->Start())) {
                 break;
@@ -643,12 +658,15 @@ public:
     bool speak(const std::string& sText) override {
         bool bRet = false;
         std::vector<std::string> vecSentences;
-        std::vector<float> vecSamples;
-        int32_t s32Rate = 0;
         bool bAborted = false;
         bool bFirstAudio = false;
+        bool bProducerDone = false;
         int64_t s64FirstMs = 0;
         std::chrono::steady_clock::time_point tpBegin = std::chrono::steady_clock::now();
+        std::mutex muQueue;
+        std::condition_variable cvQueue;
+        std::deque<std::vector<float>> deqAudio;
+        std::thread thProducer;
 
         do {
             if (nullptr == m_pTts || true == sText.empty()) {
@@ -672,40 +690,92 @@ public:
             }
             logMessage(LogLevel::NAWA_LOG_LEVEL_DEBUG, "[tts] sherpa speaking %zu sentence(s)",
                        vecSentences.size());
-            for (const std::string& sSentence : vecSentences) {
-                if (true == m_bStopRequested.load()) {
-                    bAborted = true;
-                    break;
-                }
-                vecSamples.clear();
-                s32Rate = 0;
-                if (false == generate(sSentence, vecSamples, s32Rate)) {
+            // 边合成边播：生产者逐句合成，本线程逐句播放。
+            // zipvoice 的 RTF ≈ 0.85（生成几乎不比播放快），串行会让总时长翻倍
+            thProducer = std::thread([this, &vecSentences, &muQueue, &cvQueue, &deqAudio,
+                                      &bProducerDone]() {
+                std::vector<float> vecOut;
+                int32_t s32Rate = 0;
+
+                for (const std::string& sSentence : vecSentences) {
                     if (true == m_bStopRequested.load()) {
+                        break;
+                    }
+                    vecOut.clear();
+                    s32Rate = 0;
+                    if (false == generate(sSentence, vecOut, s32Rate)) {
+                        if (true == m_bStopRequested.load()) {
+                            break;
+                        }
+                        continue;
+                    }
+                    if (true == vecOut.empty()) {
+                        continue;
+                    }
+                    {
+                        std::lock_guard<std::mutex> stLock(muQueue);
+
+                        deqAudio.push_back(std::move(vecOut));
+                    }
+                    cvQueue.notify_one();
+                }
+                {
+                    std::lock_guard<std::mutex> stLock(muQueue);
+
+                    bProducerDone = true;
+                }
+                cvQueue.notify_all();
+                return;
+            });
+            while (true) {
+                std::vector<float> vecNext;
+                bool bHave = false;
+                bool bDone = false;
+                {
+                    std::unique_lock<std::mutex> stLock(muQueue);
+
+                    cvQueue.wait(stLock, [this, &deqAudio, &bProducerDone]() {
+                        return (false == deqAudio.empty()) || (true == bProducerDone) ||
+                               (true == m_bStopRequested.load());
+                    });
+                    if (false == deqAudio.empty()) {
+                        vecNext = std::move(deqAudio.front());
+                        deqAudio.pop_front();
+                        bHave = true;
+                    }
+                    bDone = bProducerDone;
+                }
+                if (true == bHave) {
+                    if (false == bFirstAudio) {
+                        // 首句合成完就是「第一个音出来」的时刻：用户体感延迟的关键项
+                        s64FirstMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                         std::chrono::steady_clock::now() - tpBegin)
+                                         .count();
+                        bFirstAudio = true;
+                        logMessage(LogLevel::NAWA_LOG_LEVEL_INFO,
+                                   "[tts] first audio in %lldms (sentence=%s)",
+                                   static_cast<long long>(s64FirstMs), vecSentences[0].c_str());
+                    }
+                    if (false == m_stRender.play(vecNext.data(),
+                                                 static_cast<int32_t>(vecNext.size()),
+                                                 m_bStopRequested, m_stCfg.m_s32Volume)) {
                         bAborted = true;
                         break;
                     }
                     continue;
                 }
-                if (true == vecSamples.empty()) {
-                    continue;
-                }
-                if (false == bFirstAudio) {
-                    // 首句合成完就是「第一个音出来」的时刻：这是用户体感延迟的关键项
-                    s64FirstMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                     std::chrono::steady_clock::now() - tpBegin)
-                                     .count();
-                    bFirstAudio = true;
-                    logMessage(LogLevel::NAWA_LOG_LEVEL_INFO,
-                               "[tts] first audio in %lldms (sentence=%zu chars)",
-                               static_cast<long long>(s64FirstMs), sSentence.size());
-                }
-                if (false == m_stRender.play(vecSamples.data(),
-                                             static_cast<int32_t>(vecSamples.size()),
-                                             m_bStopRequested, m_stCfg.m_s32Volume)) {
+                if (true == m_bStopRequested.load()) {
                     bAborted = true;
                     break;
                 }
+                if (true == bDone) {
+                    break;
+                }
             }
+            if (true == thProducer.joinable()) {
+                thProducer.join();
+            }
+            thProducer = std::thread();
             bRet = false == bAborted;
             if (true == bAborted) {
                 logMessage(LogLevel::NAWA_LOG_LEVEL_INFO, "[tts] interrupted by user");
@@ -718,6 +788,11 @@ public:
             }
         } while (0);
 
+        if (true == thProducer.joinable()) {
+            // 提前 break 的路径（render 打不开等）也要收线程
+            m_bStopRequested = true;
+            thProducer.join();
+        }
         m_bSpeaking = false;
         return bRet;
     }

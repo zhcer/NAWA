@@ -2487,24 +2487,35 @@ build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out ou
 
 **每回合延迟分解（实测：24 逻辑核，zipvoice 克隆音色，`num_threads=8`）**
 
+端到端「说完 → 听到第一个字」= VAD 尾静音 + ASR + 门控 + LLM + 首句合成：
+
 | 环节 | 实测 | 说明 / 可调 |
 |---|---|---|
-| VAD 断句 | +500 ms | `vad.min_silence_ms`，说完了也要静 0.5 s 才判句尾 |
-| ASR final | 60~180 ms | SenseVoice int8，`threads=2` |
+| VAD 断句 | +500 ms | `vad.min_silence_ms`，说完还要静 0.5 s 才判句尾 |
+| ASR final | 50~180 ms | SenseVoice int8，`threads=2` |
 | 门控打分 | < 1 ms | 纯算术 |
-| LLM | 540~1080 ms | DeepSeek，含网络往返 |
-| **TTS 首句合成** | **944 ms（8 字）/ 2624 ms（21 字）** | zipvoice RTF≈0.45；见下方三个杠杆 |
-| TTS 模型加载 | kokoro 1.5~3.5 s / zipvoice 3.9 s | **已挪到启动阶段**（`tts ready (… load=3915ms)` + `warmup 609ms`） |
+| LLM | 450~820 ms | DeepSeek，含网络往返 |
+| **TTS 首句合成** | **0.97~1.24 s（6~13 字）/ 2.21 s（26 字）** | zipvoice RTF≈0.85（生成几乎不比实时快），与首句字数成正比 |
+| TTS 模型加载 | kokoro 1.5~3.5 s / zipvoice 3.6~4.1 s | **已挪到启动阶段** + `warmup`，不再压在首句上 |
+
+所以典型值：**说完到出声 ≈ 2.1~3.0 s**，其中首句合成占约一半、LLM 占约 1/4、VAD 尾静音占约 1/5。
+
+**已修掉的两个「隐性放大」**（见下）：
+
+- `WasapiRender::play()` 原来每句播放前把整块 1 s 缓冲灌静音再 `Start()` → 每句白等 ~1 s
+  （20 字两句的回复实测 6.7 s，修后 4.3 s）。现在改成「先把音频预填进缓冲再 Start」。
+- 逐句「先合成完再播」是串行的，zipvoice RTF≈0.85 时总时长会被拉长近一倍；
+  现在生产者在后台线程逐句合成、主线程逐句播放，句间合成时间被播放时间盖住。
 
 三个可动的延迟杠杆：
 
 1. **`tts.num_threads`**：2 线程 → zipvoice 首句 2231 ms，8 线程 → 1172 ms（kokoro 903→493 ms）。
-   嵌入式按核数下调；桌面机给 8。
-2. **首句切短**：`speak()` 是「一句合成完就开始放」，首句越长等得越久；
-   `splitSpeechSentences` 的 `kChunkSoftChars=16 / kChunkHardChars=32` 决定首句最长多长，
-   调小可以更快出声（代价是停顿变多）。
-3. **zipvoice 步数**：`SherpaOnnxGenerationConfig.num_steps`（当前 0=模型默认）可以减半换速度，
-   但会损失音色相似度，要听感确认。
+   嵌入式按核数下调；桌面机给 8。默认 4。
+2. **参考音长度**（zipvoice 专有）：同一句话，参考音 1.0 / 1.5 / 2.0 / 2.5 / 3.25 s
+   → 合成 1.08 / 1.25 / 1.53 / 1.85 / ~2.2 s。**参考音越短越快**，代价是音色更像度下降。
+3. **首句切短**：`splitSpeechSentences` 的 `kChunkSoftChars=16 / kChunkHardChars=32` 决定首句最长多长，
+   调小可以更快出声（代价是逗号处停顿变多）。
+4. `SherpaOnnxGenerationConfig.num_steps`（zipvoice 默认 4）减半可提速，但会掉音色相似度。
 
 **音色克隆（`voice_clone`）：让用户「用自己的声音」说话**
 
