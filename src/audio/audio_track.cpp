@@ -125,6 +125,10 @@ private:
                        "[audio] first pcm received: %d samples @%d Hz", s32Count,
                        m_s32SampleRate);
         }
+        // 旁路先送：录制参考音不依赖识别结果
+        if (true == static_cast<bool>(m_stCb.m_fnPcm)) {
+            m_stCb.m_fnPcm(pSamples, s32Count, s64TsMs);
+        }
         m_upRecognizer->acceptPcm(pSamples, s32Count, s64TsMs);
         bSpeaking = m_upRecognizer->isSpeaking();
         if (bSpeaking != m_bSpeaking.load()) {

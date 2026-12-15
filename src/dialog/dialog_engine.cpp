@@ -17,6 +17,8 @@
 #include <utility>
 #include <vector>
 
+#include "nlohmann/json.hpp"
+
 #include "nawa/common/log.h"
 #include "nawa/common/thread_name.h"
 #include "nawa/dialog/context_builder.h"
@@ -182,6 +184,33 @@ public:
     }
 
     /**
+     * @fn setToolHandler
+     * @brief 注册工具调用回调
+     * @param[in] fnHandler 回调
+     * @return 无
+     */
+    void setToolHandler(ToolHandler fnHandler) override {
+        std::lock_guard<std::mutex> stLock(m_muHandler);
+
+        m_fnTool = std::move(fnHandler);
+        return;
+    }
+
+    /**
+     * @fn updateTtsConfig
+     * @brief 热替换语音合成配置
+     * @param[in] stTts 新配置
+     * @return 无
+     */
+    void updateTtsConfig(const TtsConfig& stTts) override {
+        std::lock_guard<std::mutex> stLock(m_muTts);
+
+        m_stCfg.m_stTts = stTts;
+        m_bTtsDirty = true;
+        return;
+    }
+
+    /**
      * @fn reset
      * @brief 清空历史
      * @return 无
@@ -248,6 +277,7 @@ public:
         stPrompt.m_sPersona = m_stCfg.m_stDialog.m_sPersona;
         stPrompt.m_sPersonaAppend = m_stCfg.m_stDialog.m_sPersonaAppend;
         stPrompt.m_sContract = m_stCfg.m_stDialog.m_sIntentContract;
+        stPrompt.m_sToolsHint = toolsHint();
         stPrompt.m_sStateBlock = renderPersonStateBlock(stSnap, s64NowMs, m_stTurnCfg);
         stPrompt.m_vecHistory = std::move(vecHistory);
         stPrompt.m_sUserText = sUserText;
@@ -304,23 +334,155 @@ private:
                 continue;
             }
             m_bBusy = true;
-            if (false == bHasInit) {
-                m_upTts = createTts(m_stCfg.m_stTts);
-                if (nullptr != m_upTts.get()) {
-                    if (true == m_upTts->init(m_stCfg.m_stTts, sErr)) {
-                        bHasInit = true;
-                    } else {
-                        logMessage(LogLevel::NAWA_LOG_LEVEL_WARN, "[dialog] tts init failed: %s",
-                                   sErr.c_str());
-                        m_upTts.reset();
-                    }
-                }
+            if (false == bHasInit || true == m_bTtsDirty.load()) {
+                initTts(bHasInit);
             }
             runTurn(stJob);
             m_bBusy = false;
         }
         m_bBusy = false;
         return;
+    }
+
+    /**
+     * @fn initTts
+     * @brief 按当前配置重建 TTS 实例（切换引擎/音色后调用）
+     * @param[out] bHasInit 是否初始化成功
+     * @return 无
+     * @details 初始化必须在对话线程做，故由 workerLoop 调用
+     */
+    void initTts(bool& bHasInit) {
+        TtsConfig stTts;
+        std::unique_ptr<ITts> upNew;
+        std::string sErr;
+
+        {
+            std::lock_guard<std::mutex> stLock(m_muTts);
+
+            stTts = m_stCfg.m_stTts;
+            m_bTtsDirty = false;
+        }
+        upNew = createTts(stTts);
+        bHasInit = false;
+        if (nullptr == upNew.get()) {
+            logMessage(LogLevel::NAWA_LOG_LEVEL_INFO, "[dialog] tts disabled (engine=%s)",
+                       stTts.m_sEngine.c_str());
+        } else if (false == upNew->init(stTts, sErr)) {
+            logMessage(LogLevel::NAWA_LOG_LEVEL_WARN, "[dialog] tts init failed: %s",
+                       sErr.c_str());
+        } else {
+            std::lock_guard<std::mutex> stLock(m_muTts);
+
+            m_upTts = std::move(upNew);
+            bHasInit = true;
+            logMessage(LogLevel::NAWA_LOG_LEVEL_INFO,
+                       "[dialog] tts ready (engine=%s family=%s sid=%d)",
+                       stTts.m_sEngine.c_str(), stTts.m_sFamily.c_str(), stTts.m_s32Sid);
+        }
+        return;
+    }
+
+    /**
+     * @fn speakText
+     * @brief 播报一段文本，并把播报状态通知门控
+     * @param[in] sText 文本
+     * @return 无
+     */
+    void speakText(const std::string& sText) {
+        if (nullptr == m_upTts.get() || true == sText.empty()) {
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> stLock(m_muTts);
+
+            m_sLastSpeech = sText;
+        }
+        // 播报前通知：门控据此把 self_tts 置为否决，避免自己的声音触发新回合
+        notifyTtsState(true);
+        m_upTts->speak(sText);
+        notifyTtsState(false);
+        return;
+    }
+
+    /**
+     * @fn collectToolCalls
+     * @brief 从意图里取出要执行的工具调用
+     * @param[in] stIntent 意图
+     * @return 工具调用列表（按 plan 顺序）
+     * @details 优先用 plan 里的 tool 步骤；没有时退回 act=request_action 的 slots.action
+     */
+    std::vector<PlanStep> collectToolCalls(const Intent& stIntent) const {
+        std::vector<PlanStep> vecRet;
+        nlohmann::json jSlots;
+        PlanStep stStep;
+
+        for (const PlanStep& stItem : stIntent.m_vecPlan) {
+            if (EPlanOp::NAWA_OP_TOOL == stItem.m_enOp && false == stItem.m_sName.empty()) {
+                vecRet.push_back(stItem);
+            }
+        }
+        if (true == vecRet.empty() && EIntentAct::NAWA_ACT_REQUEST_ACTION == stIntent.m_enAct) {
+            jSlots = nlohmann::json::parse(stIntent.m_sSlotsJson, nullptr, false);
+            if (false == jSlots.is_discarded() && true == jSlots.is_object() &&
+                true == jSlots.contains("action") && true == jSlots["action"].is_string()) {
+                stStep.m_enOp = EPlanOp::NAWA_OP_TOOL;
+                stStep.m_sName = jSlots["action"].get<std::string>();
+                stStep.m_sArgsJson = jSlots.dump();
+                vecRet.push_back(stStep);
+            }
+        }
+        return vecRet;
+    }
+
+    /**
+     * @fn runTools
+     * @brief 执行意图里的工具调用，并把回调返回的话播报出来
+     * @param[in] stIntent 意图
+     * @return 无
+     * @details 回调在对话线程同步执行，可以阻塞（例如录制参考音）
+     */
+    void runTools(const Intent& stIntent) {
+        std::vector<PlanStep> vecCalls;
+        ToolHandler fnTool;
+        std::string sNotice;
+
+        vecCalls = collectToolCalls(stIntent);
+        if (true == vecCalls.empty()) {
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> stLock(m_muHandler);
+
+            fnTool = m_fnTool;
+        }
+        if (false == static_cast<bool>(fnTool)) {
+            logMessage(LogLevel::NAWA_LOG_LEVEL_WARN, "[dialog] tool ignored: no handler (%s)",
+                       vecCalls[0].m_sName.c_str());
+            return;
+        }
+        for (const PlanStep& stStep : vecCalls) {
+            sNotice = fnTool(stStep.m_sName, stStep.m_sArgsJson);
+            logMessage(LogLevel::NAWA_LOG_LEVEL_INFO, "[dialog] tool=%s notice=%s",
+                       stStep.m_sName.c_str(), sNotice.c_str());
+            if (false == sNotice.empty()) {
+                speakText(sNotice);
+            }
+        }
+        return;
+    }
+
+    /**
+     * @fn toolsHint
+     * @brief 取 system 提示里的「可用工具」段
+     * @return 文本；空表示无工具能力
+     */
+    std::string toolsHint() const {
+        std::string sRet = m_stCfg.m_stDialog.m_sToolsHint;
+
+        if (true == sRet.empty() && true == m_stCfg.m_stVoiceClone.m_bEnabled) {
+            sRet = voiceToolsHintText(m_stCfg.m_stVoiceClone.m_sPromptText);
+        }
+        return sRet;
     }
 
     /**
@@ -348,6 +510,7 @@ private:
         stPrompt.m_sPersona = m_stCfg.m_stDialog.m_sPersona;
         stPrompt.m_sPersonaAppend = m_stCfg.m_stDialog.m_sPersonaAppend;
         stPrompt.m_sContract = m_stCfg.m_stDialog.m_sIntentContract;
+        stPrompt.m_sToolsHint = toolsHint();
         stPrompt.m_sStateBlock = stRes.m_sStateBlock;
         stPrompt.m_vecHistory = std::move(vecHistory);
         stPrompt.m_sUserText = stJob.m_sUserText;
@@ -382,17 +545,17 @@ private:
                        intentActName(stRes.m_stIntent.m_enAct),
                        static_cast<double>(stRes.m_stIntent.m_f32Confidence),
                        stRes.m_sReply.c_str());
-            if (nullptr != m_upTts.get() && false == stRes.m_sReply.empty() &&
-                EIntentAct::NAWA_ACT_NOOP != stRes.m_stIntent.m_enAct) {
-                {
-                    std::lock_guard<std::mutex> stLock(m_muTts);
-
-                    m_sLastSpeech = stRes.m_sReply;
+            if (EIntentAct::NAWA_ACT_NOOP != stRes.m_stIntent.m_enAct) {
+                speakText(stRes.m_sReply);
+                // plan 里的 speak 步骤接在 reply 之后：如音色克隆要先念出参考句让用户跟读
+                for (const PlanStep& stStep : stRes.m_stIntent.m_vecPlan) {
+                    if (EPlanOp::NAWA_OP_SPEAK == stStep.m_enOp &&
+                        false == stStep.m_sText.empty() && stStep.m_sText != stRes.m_sReply) {
+                        speakText(stStep.m_sText);
+                    }
                 }
-                // 播报前通知：门控据此把 self_tts 置为否决，避免自己的声音触发新回合
-                notifyTtsState(true);
-                m_upTts->speak(stRes.m_sReply);
-                notifyTtsState(false);
+                // 工具步骤排最后：用户先听到「请朗读这句话」，再开始录音
+                runTools(stRes.m_stIntent);
             }
         }
         {
@@ -469,12 +632,14 @@ private:
     std::vector<ChatMessage> m_vecLastRequest;  ///< 最近一次真正发给 LLM 的消息（调试用）
     TurnHandler m_fnHandler;
     TtsStateHandler m_fnTtsState;
+    ToolHandler m_fnTool;
     mutable std::mutex m_muTts;
     std::string m_sLastSpeech;
     std::unique_ptr<std::thread> m_upWorker;
     std::atomic<bool> m_bStop{false};
     std::atomic<bool> m_bRunning{false};
     std::atomic<bool> m_bBusy{false};
+    std::atomic<bool> m_bTtsDirty{false};  ///< updateTtsConfig 置位，workerLoop 重建 TTS
 };
 
 }  // namespace

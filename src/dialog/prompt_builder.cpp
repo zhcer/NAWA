@@ -29,6 +29,10 @@ const char* const kIntentContract =
     "其他情况填 null。\n"
     "没有可用工具时，不要使用 request_action，也不要输出 tool 步骤。";
 
+/// 音色克隆的默认参考句：够长、全是常用字，识别与克隆都稳
+const char* const kClonePromptText =
+    "你好，我是 nawa，很高兴认识你。今天天气不错，我们聊聊天吧。";
+
 }  // namespace
 
 /**
@@ -44,6 +48,37 @@ const char* defaultPersonaText() { return kDefaultPersona; }
  * @return 文本
  */
 const char* intentContractText() { return kIntentContract; }
+
+/**
+ * @fn defaultClonePromptText
+ * @brief 音色克隆的默认参考句
+ * @return 文本
+ */
+const char* defaultClonePromptText() { return kClonePromptText; }
+
+/**
+ * @fn voiceToolsHintText
+ * @brief 音色克隆工具的说明
+ * @param[in] sPromptText 参考句；空则用内置
+ * @return 文本
+ */
+std::string voiceToolsHintText(const std::string& sPromptText) {
+    std::string sRet;
+    const std::string& sPrompt =
+        sPromptText.empty() ? std::string(kClonePromptText) : sPromptText;
+
+    sRet += "- clone_voice: 录一段用户的声音，克隆成 nawa 的新音色。用户明确要求"
+            "「学我说话 / 用我的声音说 / 换个像我一样的音色」时才用。\n"
+            "  用法：act=request_action，slots.action=\"clone_voice\"，plan 里先放一个 speak "
+            "步骤请用户原样朗读下面这句参考句，再放一个 tool 步骤 "
+            "{\"op\":\"tool\",\"name\":\"clone_voice\",\"args\":{}}。\n"
+            "  参考句：「" + sPrompt + "」\n";
+    sRet += "- reset_voice: 取消克隆音色，恢复默认声音。用户要求「换回原来的声音」时用，"
+            "slots.action=\"reset_voice\"，plan 里放一个 tool 步骤 "
+            "{\"op\":\"tool\",\"name\":\"reset_voice\",\"args\":{}}。\n";
+    sRet += "这两个工具执行完会由系统自己播报结果，不要在 reply 里承诺结果。";
+    return sRet;
+}
 
 /**
  * @fn buildSystemPrompt

@@ -260,10 +260,20 @@ void parseInteraction(const Json& jNode, InteractionConfig& stCfg) {
         readValue(jNode["dialog"], "persona", stCfg.m_stDialog.m_sPersona);
         readValue(jNode["dialog"], "persona_append", stCfg.m_stDialog.m_sPersonaAppend);
         readValue(jNode["dialog"], "intent_contract", stCfg.m_stDialog.m_sIntentContract);
+        readValue(jNode["dialog"], "tools_hint", stCfg.m_stDialog.m_sToolsHint);
         readValue(jNode["dialog"], "state_budget_tokens", stCfg.m_stDialog.m_s32StateBudgetTokens);
         readValue(jNode["dialog"], "max_plan_steps", stCfg.m_stDialog.m_s32MaxPlanSteps);
         readValue(jNode["dialog"], "min_confidence", stCfg.m_stDialog.m_f32MinConfidence);
         readValue(jNode["dialog"], "reply_max_chars", stCfg.m_stDialog.m_s32ReplyMaxChars);
+    }
+    if (jNode.contains("voice_clone")) {
+        const Json& jClone = jNode["voice_clone"];
+
+        readValue(jClone, "enabled", stCfg.m_stVoiceClone.m_bEnabled);
+        readValue(jClone, "model_dir", stCfg.m_stVoiceClone.m_sModelDir);
+        readValue(jClone, "profile_dir", stCfg.m_stVoiceClone.m_sProfileDir);
+        readValue(jClone, "record_seconds", stCfg.m_stVoiceClone.m_s32RecordSeconds);
+        readValue(jClone, "prompt_text", stCfg.m_stVoiceClone.m_sPromptText);
     }
     if (jNode.contains("attention")) {
         const Json& jAtt = jNode["attention"];
@@ -362,6 +372,12 @@ Json interactionToJson(const InteractionConfig& stCfg) {
                                         {"persona_append_chars",
                                          static_cast<int32_t>(stCfg.m_stDialog.m_sPersonaAppend.size())},
                                         {"intent_contract_custom", false == stCfg.m_stDialog.m_sIntentContract.empty()}};
+    jRet["voice_clone"] = {{"enabled", stCfg.m_stVoiceClone.m_bEnabled},
+                           {"model_dir", stCfg.m_stVoiceClone.m_sModelDir},
+                           {"profile_dir", stCfg.m_stVoiceClone.m_sProfileDir},
+                           {"record_seconds", stCfg.m_stVoiceClone.m_s32RecordSeconds},
+                           {"prompt_chars",
+                            static_cast<int32_t>(stCfg.m_stVoiceClone.m_sPromptText.size())}};
     jRet["attention"] = {
         {"enabled", stCfg.m_stAttention.m_bEnabled},
         {"threshold", stCfg.m_stAttention.m_f32Threshold},

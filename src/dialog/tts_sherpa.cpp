@@ -148,7 +148,8 @@ std::string pickBySuffix(const std::string& sDir, const std::string& sSuffix,
         }
         bExcluded = false;
         for (const std::string& sWord : vecExclude) {
-            if (std::string::npos != sName.find(sWord)) {
+            // 空串会被 find 命中，等于把所有文件都排除掉
+            if (false == sWord.empty() && std::string::npos != sName.find(sWord)) {
                 bExcluded = true;
                 break;
             }

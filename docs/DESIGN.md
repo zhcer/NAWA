@@ -2426,6 +2426,42 @@ build\nawa_demo.exe --config configs\tts_ab.json --tts "<文本>" --tts-out out\
     --tts-ref out\ab_kokoro.wav --tts-ref-text "<参考音对应文本>"
 ```
 
+**音色克隆（`voice_clone`）：让用户「用自己的声音」说话**
+
+由 LLM 判定用户意图后触发，链路是「意图 → 录参考音 → 识别参考文本 → 存档案 → 热替换 TTS」：
+
+| 环节 | 位置 | 说明 |
+|---|---|---|
+| 意图判定 | `prompt_builder.cpp` `voiceToolsHintText` | `voice_clone.enabled` 时把 `clone_voice` / `reset_voice` 两个工具写进 system 的「可用工具」段，并附上引导朗读的参考句 |
+| 工具执行 | `dialog_engine.cpp` `runTools` | 播报完 reply 与 plan 里的 speak 步骤后，同步调用 `ToolHandler`；回调返回的文本紧接着播报（所以结果是系统说的，不是 LLM 编的） |
+| 录音 | `audio_track.cpp` `m_fnPcm` 旁路 | 采集线程把 16k PCM 直接送 `IVoiceCloneService::acceptPcm`，不干扰 ASR；录满 `record_seconds` 自动停 |
+| 参考文本 | `voice_clone.cpp` `transcribe` | 复用 SenseVoice（与 ASR 同一条链路），首尾静音按 0.008 阈值裁掉 |
+| 档案 | `voice_profile.cpp` | `out/voice/voice_profile.json` + `voice_reference.wav`；启动时自动叠加，参考音丢了按无档案处理 |
+| 热替换 | `IDialogEngine::updateTtsConfig` | 置脏标志，下一回合开始前在对话线程重建 TTS（切到 `sherpa + zipvoice`） |
+
+配置（`interaction.voice_clone`）：
+
+```json
+"voice_clone": {
+  "enabled": true,
+  "model_dir": "models/tts/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia",
+  "profile_dir": "out/voice",
+  "record_seconds": 5,
+  "prompt_text": ""
+}
+```
+
+要点与坑：
+
+- **录参考音期间必须抑制对话提交**：用户读参考句会被 ASR 识别成一句话，
+  `main.cpp` 用 `bVoiceRecording` 把观测回调直接短路，否则克隆完会多出一轮「你好，我是 nawa」的回复。
+- **工具步骤必须排在播报之后**：先让用户听到「请跟读这句」，再开录，否则参考音里混进 TTS 自己的声音。
+- 参考句默认给了固定文本（`defaultClonePromptText`），引导 LLM 先念出来再录；
+  录音前先说话、录音时静音，这样参考音里只有用户本人。
+- `reset_voice` 用启动时的 TTS 配置基线的副本（`stTtsBase`）恢复，不会残留 zipvoice 的路径。
+- 诊断：`nawa_demo --config configs\local.json --clone models\test_wavs\zh.wav --tts "试听文本" --tts-out out\x.wav`
+  走「wav → 参考文本 → 档案 → 克隆音色合成」，不经过麦克风；之后 `--tts "<文本>"` 会自动沿用已有档案。
+
 ### 11.4 模型清单与获取方式
 
 | 用途 | 文件 | 体积 | 入 git | 来源 |

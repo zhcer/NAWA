@@ -57,5 +57,20 @@ const char* defaultPersonaText();
  */
 const char* intentContractText();
 
+/**
+ * @fn defaultClonePromptText
+ * @brief 音色克隆时让用户朗读的默认参考句
+ * @return 文本
+ */
+const char* defaultClonePromptText();
+
+/**
+ * @fn voiceToolsHintText
+ * @brief 音色克隆工具的说明（塞进 system 的「可用工具」段）
+ * @param[in] sPromptText 参考句；空则用内置
+ * @return 文本
+ */
+std::string voiceToolsHintText(const std::string& sPromptText);
+
 }  // namespace nawa
 // [AI-END]

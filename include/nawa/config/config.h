@@ -203,10 +203,24 @@ struct DialogConfig {
     std::string m_sPersona;          // 空表示使用内置人设
     std::string m_sPersonaAppend;    // 追加在内置/自定义人设之后，用于小范围微调
     std::string m_sIntentContract;   // 空表示使用内置输出契约；改这里必须与 IntentValidator 对齐
+    std::string m_sToolsHint;        // 可用工具清单；空表示按 voice_clone.enabled 自动生成
     int32_t m_s32StateBudgetTokens = 250;
     int32_t m_s32MaxPlanSteps = 4;
     float m_f32MinConfidence = 0.55f;
     int32_t m_s32ReplyMaxChars = 200;
+};
+
+/**
+ * @struct VoiceCloneConfig
+ * @brief 音色克隆：录一段用户声音做 zipvoice 参考音，产出「音色档案」
+ * @details 由 LLM 判定用户想换音色后触发（工具名 clone_voice / reset_voice）
+ */
+struct VoiceCloneConfig {
+    bool m_bEnabled = true;  // 是否把克隆工具交给 LLM
+    std::string m_sModelDir = "models/tts/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia";
+    std::string m_sProfileDir = "out/voice";  // 录音与档案目录
+    int32_t m_s32RecordSeconds = 5;           // 录制时长：参考音越短越不容易撞 zipvoice 的长度约束
+    std::string m_sPromptText;                // 引导用户朗读的参考句；空表示用内置
 };
 
 /**
@@ -241,6 +255,7 @@ struct InteractionConfig {
     FaceConfig m_stFace;
     TtsConfig m_stTts;
     DialogConfig m_stDialog;
+    VoiceCloneConfig m_stVoiceClone;
     AttentionConfig m_stAttention;
 };
 

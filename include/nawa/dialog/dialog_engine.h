@@ -39,6 +39,9 @@ using TurnHandler = std::function<void(const DialogTurnResult&)>;
 /// 播报状态回调：进入/离开 TTS 播报（在对话线程触发）
 using TtsStateHandler = std::function<void(bool bActive)>;
 
+/// 工具调用回调：在对话线程同步执行，返回要补充播报的话（空表示不说）
+using ToolHandler = std::function<std::string(const std::string& sName, const std::string& sArgsJson)>;
+
 /**
  * @class IDialogEngine
  * @brief 对话回合执行器
@@ -94,6 +97,25 @@ public:
      * @details 门控用它实现 self_tts 否决：播报期间绝不能把自己的话当用户输入
      */
     virtual void setTtsStateHandler(TtsStateHandler fnHandler) = 0;
+
+    /**
+     * @fn setToolHandler
+     * @brief 注册工具调用回调
+     * @param[in] fnHandler 回调；参数为工具名与参数 JSON
+     * @return 无
+     * @details 意图里出现 tool 步骤（或 act=request_action 且 slots.action 命中）时，
+     *          在对话线程同步调用；回调可阻塞（如录音），返回的文本会紧接着播报
+     */
+    virtual void setToolHandler(ToolHandler fnHandler) = 0;
+
+    /**
+     * @fn updateTtsConfig
+     * @brief 热替换语音合成配置
+     * @param[in] stTts 新配置（如克隆音色后的 zipvoice 参考音）
+     * @return 无
+     * @details 下一回合开始前重建 TTS 实例；可从任意线程调用
+     */
+    virtual void updateTtsConfig(const TtsConfig& stTts) = 0;
 
     /**
      * @fn reset

@@ -6,12 +6,15 @@
  */
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 #include "nawa/config/config.h"
 #include "nawa/control/command_queue.h"
 #include "nawa/control/runtime_stats.h"
 #include "nawa/control/runtime_tunables.h"
+#include "nawa/dialog/voice_profile.h"
 
 namespace {
 
@@ -151,6 +154,69 @@ void testCommandQueue() {
     return;
 }
 
+/**
+ * @fn testVoiceProfile
+ * @brief 音色档案：叠加到 TTS 配置时必须切族并清掉旧模型路径；读写往返一致
+ * @return 无
+ */
+void testVoiceProfile() {
+    nawa::TtsConfig stTts;
+    nawa::VoiceProfile stProfile;
+    nawa::VoiceProfile stLoaded;
+    std::filesystem::path pathDir;
+    std::string sProfilePath;
+    std::string sRefPath;
+    std::string sErr;
+    bool bPass = false;
+    std::ofstream ofsRef;
+
+    stTts.m_sEngine = "sherpa";
+    stTts.m_sFamily = "kokoro";
+    stTts.m_sModelDir = "models/tts/kokoro";
+    stTts.m_sModel = "model.int8.onnx";
+    stTts.m_sVoices = "voices.bin";
+    stTts.m_s32Sid = 20;
+
+    stProfile.m_bValid = true;
+    stProfile.m_sReferenceAudio = "out/voice/ref.wav";
+    stProfile.m_sReferenceText = "你好，我是 nawa";
+    stProfile.m_sModelDir = "models/tts/zipvoice";
+    nawa::applyCloneVoiceConfig(stTts, stProfile);
+
+    bPass = ("zipvoice" == stTts.m_sFamily) && (stProfile.m_sModelDir == stTts.m_sModelDir) &&
+            (stProfile.m_sReferenceAudio == stTts.m_sReferenceAudio) &&
+            (stProfile.m_sReferenceText == stTts.m_sReferenceText) && true == stTts.m_sModel.empty() &&
+            true == stTts.m_sVoices.empty() && (0 == stTts.m_s32Sid);
+    std::printf("%s: clone profile switches family and clears stale model paths\n",
+                (true == bPass) ? "ok  " : "FAIL");
+
+    // 档案读写往返：参考音不存在时视为无效档案
+    pathDir = std::filesystem::temp_directory_path() / "nawa_voice_profile_test";
+    std::error_code ecErr;
+
+    std::filesystem::create_directories(pathDir, ecErr);
+    sProfilePath = nawa::voiceProfilePath(pathDir.u8string());
+    bPass = nawa::saveVoiceProfile(sProfilePath, stProfile, sErr);
+    stLoaded = nawa::loadVoiceProfile(sProfilePath);
+    bPass = bPass && (false == stLoaded.m_bValid) && (stProfile.m_sReferenceText == stLoaded.m_sReferenceText);
+    std::printf("%s: profile without reference audio is rejected on load\n",
+                (true == bPass) ? "ok  " : "FAIL");
+
+    sRefPath = (pathDir / "ref.wav").u8string();
+    stProfile.m_sReferenceAudio = sRefPath;
+    ofsRef.open(sRefPath, std::ios::binary | std::ios::trunc);
+    ofsRef << "x";
+    ofsRef.close();
+    bPass = nawa::saveVoiceProfile(sProfilePath, stProfile, sErr);
+    stLoaded = nawa::loadVoiceProfile(sProfilePath);
+    bPass = bPass && (true == stLoaded.m_bValid) && (sRefPath == stLoaded.m_sReferenceAudio) &&
+            (stProfile.m_sModelDir == stLoaded.m_sModelDir);
+    std::printf("%s: profile round-trips through json\n", (true == bPass) ? "ok  " : "FAIL");
+
+    std::filesystem::remove_all(pathDir, ecErr);
+    return;
+}
+
 }  // namespace
 
 /**
@@ -166,6 +232,7 @@ int main() {
     testRestartOnlyKeys();
     testStatsJson();
     testCommandQueue();
+    testVoiceProfile();
     std::printf("control tests done\n");
     return s32Ret;
 }

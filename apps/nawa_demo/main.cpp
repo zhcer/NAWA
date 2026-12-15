@@ -38,6 +38,8 @@
 #include "nawa/dialog/dialog_engine.h"
 #include "nawa/dialog/intent.h"
 #include "nawa/dialog/itts.h"
+#include "nawa/dialog/ivoice_clone.h"
+#include "nawa/dialog/voice_profile.h"
 #include "nawa/dialog/speech_echo.h"
 #include "nawa/io/frame_source.h"
 #include "nawa/model/infer_backend.h"
@@ -142,6 +144,7 @@ int32_t resolveInteractionPaths(nawa::AppConfig& stCfg,
     vecPaths.push_back(&stInt.m_stTts.m_sEncoder);
     vecPaths.push_back(&stInt.m_stTts.m_sDecoder);
     vecPaths.push_back(&stInt.m_stTts.m_sReferenceAudio);
+    vecPaths.push_back(&stInt.m_stVoiceClone.m_sModelDir);
     vecPaths.push_back(&stInt.m_stAsr.m_sModel);
     vecPaths.push_back(&stInt.m_stAsr.m_sTokens);
     for (std::string* pPath : vecPaths) {
@@ -162,6 +165,40 @@ int32_t resolveInteractionPaths(nawa::AppConfig& stCfg,
     return s32Missing;
 }
 
+/**
+ * @fn resolveOutDir
+ * @brief 把输出目录的相对路径挂到仓库根（含 configs\ 的那层）
+ * @param[in] sInput 目录路径
+ * @param[in] vecRoots 候选根目录
+ * @return 解析结果
+ * @details 录音与档案属于产出物，从 build\ 启动时不应落到 build\out\voice 里
+ */
+std::string resolveOutDir(const std::string& sInput,
+                          const std::vector<std::filesystem::path>& vecRoots) {
+    std::string sRet = sInput;
+    std::filesystem::path pathIn;
+    std::error_code ecErr;
+
+    do {
+        if (true == sInput.empty()) {
+            break;
+        }
+        pathIn = std::filesystem::u8path(sInput);
+        if (false == pathIn.is_relative()) {
+            break;
+        }
+        sRet = (std::filesystem::current_path() / pathIn).u8string();
+        for (const auto& pathRoot : vecRoots) {
+            if (true == std::filesystem::exists(pathRoot / "configs", ecErr)) {
+                sRet = (pathRoot / pathIn).u8string();
+                break;
+            }
+        }
+    } while (0);
+
+    return sRet;
+}
+
 struct Args {
     std::string m_sConfig;  // 空 = 自动加载 configs/default.json
     std::string m_sSource;
@@ -169,6 +206,7 @@ struct Args {
     std::string m_sReport;
     std::string m_sSay;     // 非空 = 单轮对话模式，不启动采集与推理
     std::string m_sAsrWav;  // 非空 = 离线音频诊断模式（wav 文件）
+    std::string m_sCloneWav;  // 非空 = 音色克隆诊断模式（拿现成 wav 克隆）
     std::string m_sTtsText;  // 非空 = 离线合成诊断模式
     std::string m_sTtsOut;   // 非空 = 只合成到 wav，不播放
     std::string m_sTtsFamily;    // 覆盖 interaction.tts.family（A/B 用）
@@ -392,6 +430,126 @@ int32_t runTtsOnce(const nawa::TtsConfig& stTts, const std::string& sText,
 }
 
 /**
+ * @fn handleVoiceTool
+ * @brief 执行音色类工具调用（clone_voice / reset_voice）
+ * @param[in] sName 工具名
+ * @param[in] pClone 克隆服务（可为空）
+ * @param[in] pDialog 对话引擎（热替换 TTS 用）
+ * @param[inout] stCfg 全局配置（保持 TTS 段同步，控制面能看到当前配置）
+ * @param[in] stTtsBase 克隆前的 TTS 配置（reset_voice 恢复用）
+ * @param[inout] bRecording 录制标志（采集侧与门控侧共享）
+ * @return 要接着播报的话；空表示不说话
+ * @details 在对话线程同步执行：录音期间阻塞，期间到达的语音观测会被丢弃
+ */
+std::string handleVoiceTool(const std::string& sName, nawa::IVoiceCloneService* pClone,
+                            nawa::IDialogEngine* pDialog, nawa::AppConfig& stCfg,
+                            const nawa::TtsConfig& stTtsBase, std::atomic<bool>& bRecording) {
+    std::string sRet;
+    nawa::VoiceCloneResult stRes;
+    nawa::TtsConfig stTts;
+    int32_t s32RecordMs = 0;
+    int64_t s64StartMs = 0;
+    int64_t s64DeadlineMs = 0;
+
+    do {
+        if (nullptr == pClone || nullptr == pDialog) {
+            break;
+        }
+        if ("clone_voice" == sName) {
+            s32RecordMs = std::max(1, stCfg.m_stInteraction.m_stVoiceClone.m_s32RecordSeconds) * 1000;
+            bRecording = true;
+            pClone->beginRecord();
+            s64StartMs = nowMs();
+            // 多留 10s 余量：等的是「录满」，不是「等够时长」
+            s64DeadlineMs = s64StartMs + s32RecordMs + 10000;
+            while (false == pClone->recordDone() && false == g_bStop.load() &&
+                   nowMs() < s64DeadlineMs) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+            bRecording = false;
+            stRes = pClone->finishRecord();
+            if (false == stRes.m_bOk) {
+                NAWA_LOGW("voice clone failed: %s", stRes.m_sError.c_str());
+                sRet = "这次没录成：" + stRes.m_sError + "。要再试一次吗？";
+                break;
+            }
+            stTts = stCfg.m_stInteraction.m_stTts;
+            nawa::applyCloneVoiceConfig(stTts, stRes.m_stProfile);
+            pDialog->updateTtsConfig(stTts);
+            stCfg.m_stInteraction.m_stTts = stTts;
+            NAWA_LOGI("voice clone applied: %s", stRes.m_stProfile.m_sReferenceText.c_str());
+            sRet = "好了，我记住你的声音了，接下来就用你的音色说话。";
+        } else if ("reset_voice" == sName) {
+            pClone->clearProfile();
+            pDialog->updateTtsConfig(stTtsBase);
+            stCfg.m_stInteraction.m_stTts = stTtsBase;
+            NAWA_LOGI("voice clone reset: back to default voice");
+            sRet = "好的，我换回原来的声音了。";
+        }
+    } while (0);
+
+    return sRet;
+}
+
+/**
+ * @fn runCloneOnce
+ * @brief 音色克隆诊断：拿现成 wav 走「识别参考文本 → 存档案」，可选顺带试听
+ * @param[in] stCfg 已加载配置
+ * @param[in] sWavPath 参考音 wav（16k 单声道 16bit）
+ * @param[in] sText 非空则用克隆音色合成这句
+ * @param[in] sOutWav 合成输出 wav
+ * @return 0: 成功
+ * @details 不经过麦克风，用于在没有录音条件的机器上验证克隆链路
+ */
+int32_t runCloneOnce(const nawa::AppConfig& stCfg, const std::string& sWavPath,
+                     const std::string& sText, const std::string& sOutWav) {
+    int32_t s32Ret = 1;
+    nlohmann::json jOut;
+    std::string sErr;
+    std::unique_ptr<nawa::IVoiceCloneService> upClone;
+    nawa::VoiceCloneResult stRes;
+    nawa::TtsConfig stTts;
+
+    do {
+        upClone = nawa::createVoiceCloneService(stCfg.m_stInteraction.m_stVoiceClone,
+                                                stCfg.m_stInteraction.m_stAudio,
+                                                stCfg.m_stInteraction.m_stVad,
+                                                stCfg.m_stInteraction.m_stAsr);
+        if (nullptr == upClone.get()) {
+            std::fprintf(stderr, "clone: service unavailable\n");
+            break;
+        }
+        stRes = upClone->cloneFromWav(sWavPath);
+        jOut["ok"] = stRes.m_bOk;
+        jOut["wav"] = sWavPath;
+        jOut["profile"] = upClone->profilePath();
+        jOut["reference_audio"] = upClone->referencePath();
+        jOut["reference_text"] = stRes.m_stProfile.m_sReferenceText;
+        jOut["samples"] = stRes.m_s32Samples;
+        jOut["latency_ms"] = stRes.m_s32LatencyMs;
+        if (false == stRes.m_bOk) {
+            jOut["error"] = stRes.m_sError;
+            std::printf("%s\n", jOut.dump(2).c_str());
+            break;
+        }
+        stTts = stCfg.m_stInteraction.m_stTts;
+        nawa::applyCloneVoiceConfig(stTts, stRes.m_stProfile);
+        if (false == sText.empty() && false == sOutWav.empty()) {
+            if (true == nawa::synthesizeToWav(stTts, sText, sOutWav, sErr)) {
+                jOut["synth"] = sOutWav;
+            } else {
+                jOut["synth_error"] = sErr;
+            }
+        }
+        std::printf("%s\n", jOut.dump(2).c_str());
+        std::fflush(stdout);
+        s32Ret = 0;
+    } while (0);
+
+    return s32Ret;
+}
+
+/**
  * @fn runChatOnce
  * @brief 单轮对话模式：状态容器 -> 中枢无关直连对话引擎 -> 打印结果
  * @param[in] stCfg 已加载配置
@@ -577,7 +735,8 @@ bool parseArgs(int argc, char** argv, Args& stArgs, std::string& sErr) {
                 "--report" == sArg || "--seconds" == sArg || "--frames" == sArg ||
                 "--say" == sArg || "--asr" == sArg || "--tts" == sArg || "--tts-out" == sArg ||
                 "--tts-family" == sArg || "--tts-model-dir" == sArg || "--tts-sid" == sArg ||
-                "--tts-speed" == sArg || "--tts-ref" == sArg || "--tts-ref-text" == sArg) {
+                "--tts-speed" == sArg || "--tts-ref" == sArg || "--tts-ref-text" == sArg ||
+                "--clone" == sArg) {
                 if ((s32Idx + 1) >= argc) {
                     sErr = "missing value for " + sArg;
                     bRet = false;
@@ -612,6 +771,8 @@ bool parseArgs(int argc, char** argv, Args& stArgs, std::string& sErr) {
                     stArgs.m_sTtsRef = sValue;
                 } else if ("--tts-ref-text" == sArg) {
                     stArgs.m_sTtsRefText = sValue;
+                } else if ("--clone" == sArg) {
+                    stArgs.m_sCloneWav = sValue;
                 } else if ("--seconds" == sArg) {
                     stArgs.m_s32Seconds = std::stoi(sValue);
                 } else {
@@ -628,6 +789,7 @@ bool parseArgs(int argc, char** argv, Args& stArgs, std::string& sErr) {
                     "          [--tts \"<text>\" [--tts-out <file.wav>]] 离线合成诊断：带 --tts-out 只出 wav 不播放\n"
                     "          [--tts-family <vits|kokoro|matcha|zipvoice>] [--tts-model-dir <dir>] 覆盖 tts 模型（听感 A/B）\n"
                     "          [--tts-sid N] [--tts-speed F] [--tts-ref <wav>] [--tts-ref-text <text>]\n"
+                    "          [--clone <wav>] 音色克隆诊断：识别参考文本存档案，配 --tts/--tts-out 顺带试听\n"
                     "  no args: auto-load configs/default.json (GPU + HTTP report + preview + RTP)\n"
                     "  chat   : nawa_demo --config configs/local.json --say \"你好 nawa\"\n");
                 std::exit(0);
@@ -678,6 +840,9 @@ int main(int argc, char** argv) {
     std::unique_ptr<nawa::IDialogEngine> upDialog;
     std::unique_ptr<nawa::IAudioTrack> upAudio;
     std::unique_ptr<nawa::IAttentionGate> upGate;
+    std::unique_ptr<nawa::IVoiceCloneService> upVoiceClone;
+    nawa::TtsConfig stTtsBase;  // 克隆音色叠加前的 TTS 配置（reset_voice 用）
+    std::atomic<bool> bVoiceRecording{false};  // 录制参考音期间抑制对话提交
     nawa::PerceptionCache stPerception;
     nawa::DialogStatus stDialogStatus;
     std::atomic<int64_t> s64LastTurnEndMs{0};
@@ -765,6 +930,11 @@ int main(int argc, char** argv) {
         if (true == stCfg.m_stInteraction.m_bEnabled) {
             resolveInteractionPaths(stCfg, vecRoots);
         }
+        // 音色档案目录是产出物：相对路径挂到仓库根，避免从 build\ 启动时写到 build\out 里
+        if (true == stCfg.m_stInteraction.m_stVoiceClone.m_bEnabled) {
+            stCfg.m_stInteraction.m_stVoiceClone.m_sProfileDir =
+                resolveOutDir(stCfg.m_stInteraction.m_stVoiceClone.m_sProfileDir, vecRoots);
+        }
         // 日志级别必须在 --say/--asr 这些诊断模式之前生效，否则这些模式永远只有 INFO
         nawa::setLogLevel(toLogLevel(stCfg.m_stLogging.m_sLevel));
 
@@ -778,10 +948,28 @@ int main(int argc, char** argv) {
             s32Ret = runAsrOnce(stCfg, resolveExisting(stArgs.m_sAsrWav, vecRoots));
             break;
         }
+        // 音色克隆诊断：用现成 wav 走完「参考文本识别 + 档案落盘」，可选顺带试听
+        // 必须排在 --tts 之前：两者同时给出时 --tts 只是试听文本
+        if (false == stArgs.m_sCloneWav.empty()) {
+            s32Ret = runCloneOnce(stCfg, resolveExisting(stArgs.m_sCloneWav, vecRoots),
+                                  stArgs.m_sTtsText, stArgs.m_sTtsOut);
+            break;
+        }
         // 离线合成诊断：听感 A/B，只出 wav 或直接播报
         if (false == stArgs.m_sTtsText.empty()) {
             nawa::TtsConfig stTts = stCfg.m_stInteraction.m_stTts;
 
+            // 没显式指定模型时，若已有克隆档案就沿用（克隆完直接 --tts 试听）
+            if (true == stArgs.m_sTtsFamily.empty() && true == stArgs.m_sTtsModelDir.empty() &&
+                true == stArgs.m_sTtsRef.empty() &&
+                true == stCfg.m_stInteraction.m_stVoiceClone.m_bEnabled) {
+                nawa::VoiceProfile stProfile = nawa::loadVoiceProfile(
+                    nawa::voiceProfilePath(stCfg.m_stInteraction.m_stVoiceClone.m_sProfileDir));
+
+                if (true == stProfile.m_bValid) {
+                    nawa::applyCloneVoiceConfig(stTts, stProfile);
+                }
+            }
             if (false == stArgs.m_sTtsFamily.empty()) {
                 stTts.m_sFamily = stArgs.m_sTtsFamily;
             }
@@ -910,6 +1098,23 @@ int main(int argc, char** argv) {
         if (true == stCfg.m_stInteraction.m_bEnabled) {
             nawa::OrchestratorConfig stOrchCfg;
 
+            // 音色克隆：启动时把已保存的克隆音色叠加到 TTS 配置上，
+            // 这样对话引擎拿到的就是「带参考音的 zipvoice」配置
+            if (true == stCfg.m_stInteraction.m_stVoiceClone.m_bEnabled) {
+                stTtsBase = stCfg.m_stInteraction.m_stTts;
+                upVoiceClone = nawa::createVoiceCloneService(
+                    stCfg.m_stInteraction.m_stVoiceClone, stCfg.m_stInteraction.m_stAudio,
+                    stCfg.m_stInteraction.m_stVad, stCfg.m_stInteraction.m_stAsr);
+                if (nullptr != upVoiceClone.get()) {
+                    nawa::VoiceProfile stProfile = upVoiceClone->loadSaved();
+
+                    if (true == stProfile.m_bValid) {
+                        nawa::applyCloneVoiceConfig(stCfg.m_stInteraction.m_stTts, stProfile);
+                        NAWA_LOGI("voice clone: saved profile applied (ref=%s)",
+                                  stProfile.m_sReferenceText.c_str());
+                    }
+                }
+            }
             upOrch = nawa::createOrchestrator(stOrchCfg);
             upDialog = nawa::createDialogEngine(stCfg.m_stInteraction);
             if (nullptr == upDialog.get()) {
@@ -1151,8 +1356,8 @@ int main(int argc, char** argv) {
             // 门控：感知观测 → 打分 → 满足条件才提交 LLM 回合
             upOrch->setHandler(
                 nawa::EMsgKind::NAWA_MSG_OBSERVATION, "",
-                [&upState, &upDialog, &upOrch, &upGate, &stPerception, &u64UtteranceSeq](
-                    const nawa::OrchestratorMessage& stMsg) {
+                [&upState, &upDialog, &upOrch, &upGate, &stPerception, &u64UtteranceSeq,
+                 &bVoiceRecording](const nawa::OrchestratorMessage& stMsg) {
                     nlohmann::json jObs =
                         nlohmann::json::parse(stMsg.m_sPayload, nullptr, false);
                     nawa::GateObservation stObs;
@@ -1165,6 +1370,10 @@ int main(int argc, char** argv) {
                     bool bTtsActive = false;
 
                     if (true == jObs.is_discarded() || nullptr == upState.get()) {
+                        return;
+                    }
+                    // 正在录参考音：用户读的那句话不是新回合，不能提交给对话引擎
+                    if (true == bVoiceRecording.load()) {
                         return;
                     }
                     bFaceVisible = jObs.value("face", false);
@@ -1296,6 +1505,16 @@ int main(int argc, char** argv) {
                     upOrch->post(stMsg);
                 }
             });
+            // 工具调用：LLM 判定用户要换音色时，这里录参考音并热替换 TTS
+            if (nullptr != upVoiceClone.get()) {
+                upDialog->setToolHandler(
+                    [&upVoiceClone, &upDialog, &stCfg, &stTtsBase, &bVoiceRecording](
+                        const std::string& sName, const std::string& sArgsJson) -> std::string {
+                        (void)sArgsJson;
+                        return handleVoiceTool(sName, upVoiceClone.get(), upDialog.get(), stCfg,
+                                               stTtsBase, bVoiceRecording);
+                    });
+            }
             // 播报状态 → 门控 self_tts 否决；同时作为 ASR 丢弃窗口的起点
             upDialog->setTtsStateHandler([&stPerception](bool bActive) {
                 std::lock_guard<std::mutex> stLock(stPerception.m_mu);
@@ -1350,6 +1569,13 @@ int main(int argc, char** argv) {
                 stMsg.m_sPayload = jPayload.dump();
                 stMsg.m_s64TsMs = (0 != stUtt.m_s64TsMs) ? stUtt.m_s64TsMs : nowMs();
                 upOrch->post(stMsg);
+            };
+            stAudioCb.m_fnPcm = [&upVoiceClone](const float* pSamples, int32_t s32Count,
+                                                int64_t s64TsMs) {
+                (void)s64TsMs;
+                if (nullptr != upVoiceClone.get()) {
+                    upVoiceClone->acceptPcm(pSamples, s32Count);
+                }
             };
             upAudio = nawa::createAudioTrack();
             if (nullptr != upAudio.get()) {

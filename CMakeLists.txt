@@ -52,6 +52,8 @@ set(NAWA_CORE_SOURCES
   src/dialog/sentence_split.cpp
   src/dialog/tts_sapi.cpp
   src/dialog/tts_sherpa.cpp
+  src/dialog/voice_profile.cpp
+  src/dialog/voice_clone.cpp
   src/dialog/attention_gate.cpp
   src/dialog/speech_echo.cpp
   src/dialog/dialog_engine.cpp
@@ -195,6 +197,7 @@ add_executable(nawa_control_tests
   src/control/runtime_stats.cpp
   src/control/runtime_tunables.cpp
   src/control/command_queue.cpp
+  src/dialog/voice_profile.cpp
   src/config/config.cpp
   src/common/log.cpp)
 target_include_directories(nawa_control_tests PRIVATE

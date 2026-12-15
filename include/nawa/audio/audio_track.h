@@ -22,6 +22,8 @@ namespace nawa {
 struct AudioTrackCallbacks {
     std::function<void(bool bSpeaking)> m_fnSpeaking;  ///< 说话状态变化
     std::function<void(const Utterance&)> m_fnUtterance;  ///< 一句话识别完成
+    /// 原始 PCM 旁路（采集线程回调，采样率同配置）；音色克隆录参考音用，可为空
+    std::function<void(const float* pSamples, int32_t s32Count, int64_t s64TsMs)> m_fnPcm;
 };
 
 /**
