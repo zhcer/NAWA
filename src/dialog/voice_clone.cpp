@@ -338,7 +338,7 @@ public:
 
     /**
      * @fn loadSaved
-     * @brief 读取已保存的档案
+     * @brief 读取当前生效的档案
      * @return 档案
      */
     VoiceProfile loadSaved() const override {
@@ -361,6 +361,71 @@ public:
      */
     std::string defaultProfilePath() const override {
         return voiceProfilePath(m_stClone.m_sDefaultProfileDir);
+    }
+
+    /**
+     * @fn setRecordName
+     * @brief 指定下一次录制的音色名字
+     * @param[in] sName 名字
+     * @return 无
+     */
+    void setRecordName(const std::string& sName) override { m_sRecordName = sName; }
+
+    /**
+     * @fn listVoices
+     * @brief 列出音色库里的全部音色
+     * @return 档案列表
+     */
+    std::vector<VoiceEntry> listVoices() const override {
+        return listVoiceLibrary(m_stClone.m_sProfileDir);
+    }
+
+    /**
+     * @fn selectVoice
+     * @brief 切换当前生效的音色
+     * @param[in] sName 名字（空 = 回退默认）
+     * @return true 成功
+     */
+    bool selectVoice(const std::string& sName) override {
+        bool bRet = false;
+        std::string sClean = sanitizeVoiceName(sName);
+
+        do {
+            if (true == sName.empty()) {
+                bRet = saveActiveVoiceName(m_stClone.m_sProfileDir, std::string());
+                break;
+            }
+            if (true == sClean.empty()) {
+                break;
+            }
+            if (false == loadVoiceProfile(voiceProfilePath(
+                             voiceDirOf(m_stClone.m_sProfileDir, sClean)))
+                             .m_bValid) {
+                break;
+            }
+            bRet = saveActiveVoiceName(m_stClone.m_sProfileDir, sClean);
+        } while (0);
+
+        return bRet;
+    }
+
+    /**
+     * @fn removeVoice
+     * @brief 删除音色库里的某个音色
+     * @param[in] sName 名字
+     * @return true 成功
+     */
+    bool removeVoice(const std::string& sName) override {
+        return removeVoiceFromLibrary(m_stClone.m_sProfileDir, sName);
+    }
+
+    /**
+     * @fn activeVoice
+     * @brief 当前生效的个人音色名
+     * @return 名字
+     */
+    std::string activeVoice() const override {
+        return loadActiveVoiceName(m_stClone.m_sProfileDir);
     }
 
     /**
@@ -479,6 +544,8 @@ public:
         std::vector<float> vecBuf;
         std::vector<float> vecTrimmed;
         std::string sErr;
+        std::string sName;
+        std::string sWav;
         int64_t s64BeginMs = 0;
 
         {
@@ -510,13 +577,15 @@ public:
             stRet.m_sError = "参考音有效部分太短（不足 0.8 秒），请离麦克风近一点再说一遍";
             return stRet;
         }
-        backupReference();
-        if (false == writeWavMono16(referencePath(), vecTrimmed, m_s32Rate, sErr)) {
+        sName = takeRecordName();
+        sWav = referencePathOf(sName);
+        backupReference(sWav);
+        if (false == writeWavMono16(sWav, vecTrimmed, m_s32Rate, sErr)) {
             stRet.m_sError = sErr;
             return stRet;
         }
         stRet.m_s32Samples = static_cast<int32_t>(vecTrimmed.size());
-        return finishFromSamples(referencePath(), vecTrimmed, s64BeginMs, stRet);
+        return finishFromSamples(sWav, vecTrimmed, s64BeginMs, sName, stRet);
     }
 
     /**
@@ -530,6 +599,8 @@ public:
         std::vector<float> vecSamples;
         int32_t s32Rate = 0;
         std::string sErr;
+        std::string sName;
+        std::string sWav;
         int64_t s64BeginMs = nowMs();
 
         if (false == readWavMono16(sWavPath, vecSamples, s32Rate, sErr)) {
@@ -552,41 +623,39 @@ public:
             return stRet;
         }
         // 落盘到档案目录，保证档案里的参考音与 reference_text 是同一段（裁剪后重新识别）
-        backupReference();
-        if (false == writeWavMono16(referencePath(), vecSamples, s32Rate, sErr)) {
+        sName = takeRecordName();
+        sWav = referencePathOf(sName);
+        backupReference(sWav);
+        if (false == writeWavMono16(sWav, vecSamples, s32Rate, sErr)) {
             stRet.m_sError = sErr;
             return stRet;
         }
         stRet.m_s32Samples = static_cast<int32_t>(vecSamples.size());
-        return finishFromSamples(referencePath(), vecSamples, s64BeginMs, stRet);
+        return finishFromSamples(sWav, vecSamples, s64BeginMs, sName, stRet);
     }
 
     /**
      * @fn clearProfile
-     * @brief 删除档案
-     * @return true 删除成功或本来就没有
+     * @brief 不用个人音色（清掉生效指针，回退默认音色）
+     * @return true 成功
      */
     bool clearProfile() override {
-        bool bRet = false;
-        std::error_code ecErr;
-        std::string sPath = profilePath();
-
-        if (true == sPath.empty()) {
-            bRet = true;
-        } else if (false == std::filesystem::exists(std::filesystem::u8path(sPath), ecErr)) {
-            bRet = true;
-        } else {
-            bRet = std::filesystem::remove(std::filesystem::u8path(sPath), ecErr);
-        }
-        return bRet;
+        return saveActiveVoiceName(m_stClone.m_sProfileDir, std::string());
     }
 
     /**
      * @fn profilePath
-     * @brief 档案路径
-     * @return 路径
+     * @brief 当前生效档案的路径
+     * @return 路径；没有生效音色时为空串
      */
-    std::string profilePath() const override { return voiceProfilePath(m_stClone.m_sProfileDir); }
+    std::string profilePath() const override {
+        std::string sName = activeVoice();
+
+        if (true == sName.empty()) {
+            return std::string();
+        }
+        return voiceProfilePath(voiceDirOf(m_stClone.m_sProfileDir, sName));
+    }
 
     /**
      * @fn referencePath
@@ -594,11 +663,42 @@ public:
      * @return 路径
      */
     std::string referencePath() const override {
+        std::string sName = activeVoice();
+
+        if (true == sName.empty()) {
+            sName = sanitizeVoiceName(m_sRecordName);
+        }
+        if (true == sName.empty()) {
+            sName = makeAutoVoiceName();
+        }
+        return referencePathOf(sName);
+    }
+
+private:
+    /**
+     * @fn takeRecordName
+     * @brief 取出本次录制要存成的名字（取完清空，避免下一次误用）
+     * @return 名字（没指定就按时间自动命名）
+     */
+    std::string takeRecordName() {
+        std::string sRet = sanitizeVoiceName(m_sRecordName);
+
+        m_sRecordName.clear();
+        return (true == sRet.empty()) ? makeAutoVoiceName() : sRet;
+    }
+
+    /**
+     * @fn referencePathOf
+     * @brief 某个音色的参考音路径
+     * @param[in] sName 名字
+     * @return 路径
+     */
+    std::string referencePathOf(const std::string& sName) const {
+        std::string sDir = voiceDirOf(m_stClone.m_sProfileDir, sName);
         std::string sRet;
 
-        if (false == m_stClone.m_sProfileDir.empty()) {
-            sRet = (std::filesystem::u8path(m_stClone.m_sProfileDir) / "voice_reference.wav")
-                       .u8string();
+        if (false == sDir.empty()) {
+            sRet = (std::filesystem::u8path(sDir) / "voice_reference.wav").u8string();
         }
         return sRet;
     }
@@ -606,11 +706,11 @@ public:
     /**
      * @fn backupReference
      * @brief 覆盖参考音前先留一份 .bak，录坏了还能捞回上一版
+     * @param[in] sPath 参考音路径
      * @return 无
      */
-    void backupReference() {
+    void backupReference(const std::string& sPath) {
         std::error_code ecErr;
-        std::string sPath = referencePath();
 
         if (true == sPath.empty()) {
             return;
@@ -624,19 +724,20 @@ public:
         return;
     }
 
-private:
     /**
      * @fn finishFromSamples
      * @brief 识别参考文本并保存档案
      * @param[in] sWavPath 参考音路径
      * @param[in] vecSamples 参考音采样
      * @param[in] s64BeginMs 起始时刻
+     * @param[in] sName 音色名字
      * @param[inout] stRet 结果
      * @return 结果
+     * @details 存进音色库的独立子目录并设为当前生效，其它人的音色不受影响
      */
     VoiceCloneResult finishFromSamples(const std::string& sWavPath,
                                        const std::vector<float>& vecSamples, int64_t s64BeginMs,
-                                       VoiceCloneResult& stRet) {
+                                       const std::string& sName, VoiceCloneResult& stRet) {
         std::string sErr;
         std::string sText;
         std::string sSaveErr;
@@ -655,15 +756,17 @@ private:
         stRet.m_stProfile.m_sModelDir = m_stClone.m_sModelDir;
         stRet.m_stProfile.m_s64CreatedMs = nowMs();
         stRet.m_stProfile.m_bValid = true;
-        if (false == saveVoiceProfile(profilePath(), stRet.m_stProfile, sSaveErr)) {
+        if (false == saveVoiceProfile(voiceProfilePath(voiceDirOf(m_stClone.m_sProfileDir, sName)),
+                                      stRet.m_stProfile, sSaveErr)) {
             stRet.m_sError = sSaveErr;
             return stRet;
         }
+        saveActiveVoiceName(m_stClone.m_sProfileDir, sName);
         stRet.m_s32LatencyMs = static_cast<int32_t>(nowMs() - s64BeginMs);
         stRet.m_bOk = true;
         logMessage(LogLevel::NAWA_LOG_LEVEL_INFO,
-                   "[voice] clone ok: %d samples, text=%s, cost=%d ms",
-                   stRet.m_s32Samples, sText.c_str(), stRet.m_s32LatencyMs);
+                   "[voice] clone ok: voice=%s samples=%d text=%s cost=%d ms",
+                   sName.c_str(), stRet.m_s32Samples, sText.c_str(), stRet.m_s32LatencyMs);
         return stRet;
     }
 
@@ -724,6 +827,7 @@ private:
     int32_t m_s32Run = 0;
     mutable std::mutex m_muBuf;
     std::vector<float> m_vecBuf;
+    std::string m_sRecordName;  ///< 本次录制要存成的名字（由 setRecordName 指定）
     std::atomic<bool> m_bRecording{false};
     std::atomic<bool> m_bDone{false};
 };

@@ -7,6 +7,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <string>
 
@@ -91,6 +92,10 @@ struct ControlContext {
     PerceptionCache* m_pPerception = nullptr;
     PipelineRuntime* m_pRuntime = nullptr;      ///< 帧图运行时（节点指标来源）
     const ThreadPool* m_pPool = nullptr;       ///< 调度层线程池（池指标来源）
+    // 音色库操作（由 main 注入，内部会同步热替换 TTS）；为空表示音色功能不可用
+    std::function<std::string()> m_fnVoiceList;  ///< 返回 JSON 文本：{active, voices:[...]}
+    std::function<bool(const std::string&, std::string&)> m_fnVoiceSelect;  ///< 选音色（空=回退默认）
+    std::function<bool(const std::string&, std::string&)> m_fnVoiceRemove;  ///< 删音色
 };
 
 /**

@@ -503,9 +503,56 @@ int32_t runTtsOnce(const nawa::TtsConfig& stTts, const std::string& sText,
 }
 
 /**
+ * @fn voiceArgName
+ * @brief 从工具参数里取音色名字
+ * @param[in] sArgsJson 参数 JSON（{"name":"张三"}，也兼容 {"voice":"张三"}）
+ * @return 名字；没给返回空串
+ */
+std::string voiceArgName(const std::string& sArgsJson) {
+    nlohmann::json jArgs = nlohmann::json::parse(sArgsJson, nullptr, false);
+
+    if (true == jArgs.is_discarded() || false == jArgs.is_object()) {
+        return std::string();
+    }
+    if (true == jArgs.contains("name") && true == jArgs["name"].is_string()) {
+        return jArgs["name"].get<std::string>();
+    }
+    if (true == jArgs.contains("voice") && true == jArgs["voice"].is_string()) {
+        return jArgs["voice"].get<std::string>();
+    }
+    return std::string();
+}
+
+/**
+ * @fn voiceLibraryText
+ * @brief 音色库列表的可播报文本
+ * @param[in] pClone 克隆服务
+ * @return 文本（如「张三（正在用）、XiaoHongBao」）；空表示库里没有
+ */
+std::string voiceLibraryText(nawa::IVoiceCloneService* pClone) {
+    std::string sRet;
+
+    if (nullptr == pClone) {
+        return sRet;
+    }
+    std::vector<nawa::VoiceEntry> vecEntry = pClone->listVoices();
+    for (size_t szI = 0; szI < vecEntry.size(); ++szI) {
+        if (0 < szI) {
+            sRet += "、";
+        }
+        sRet += vecEntry[szI].m_sName;
+        if (true == vecEntry[szI].m_bActive) {
+            sRet += "（正在用）";
+        }
+    }
+    return sRet;
+}
+
+/**
  * @fn handleVoiceTool
- * @brief 执行音色类工具调用（clone_voice / reset_voice）
+ * @brief 执行音色类工具调用（clone_voice / use_voice / list_voices / reset_voice）
  * @param[in] sName 工具名
+ * @param[in] sArgsJson 工具参数 JSON
  * @param[in] pClone 克隆服务（可为空）
  * @param[in] pDialog 对话引擎（热替换 TTS 用）
  * @param[inout] stCfg 全局配置（保持 TTS 段同步，控制面能看到当前配置）
@@ -516,10 +563,10 @@ int32_t runTtsOnce(const nawa::TtsConfig& stTts, const std::string& sText,
  * @return 要接着播报的话；空表示不说话
  * @details 在对话线程同步执行：录音期间阻塞，期间到达的语音观测会被丢弃
  */
-std::string handleVoiceTool(const std::string& sName, nawa::IVoiceCloneService* pClone,
-                            nawa::IDialogEngine* pDialog, nawa::AppConfig& stCfg,
-                            const nawa::TtsConfig& stTtsBase, std::atomic<bool>& bRecording,
-                            std::atomic<int64_t>& s64RecStartMs,
+std::string handleVoiceTool(const std::string& sName, const std::string& sArgsJson,
+                            nawa::IVoiceCloneService* pClone, nawa::IDialogEngine* pDialog,
+                            nawa::AppConfig& stCfg, const nawa::TtsConfig& stTtsBase,
+                            std::atomic<bool>& bRecording, std::atomic<int64_t>& s64RecStartMs,
                             std::atomic<int64_t>& s64RecEndMs) {
     std::string sRet;
     nawa::VoiceCloneResult stRes;
@@ -527,17 +574,25 @@ std::string handleVoiceTool(const std::string& sName, nawa::IVoiceCloneService* 
     int32_t s32RecordMs = 0;
     int64_t s64StartMs = 0;
     int64_t s64DeadlineMs = 0;
+    std::string sVoiceName;
 
     do {
         if (nullptr == pClone || nullptr == pDialog) {
             break;
         }
+        sVoiceName = nawa::sanitizeVoiceName(voiceArgName(sArgsJson));
         if ("clone_voice" == sName) {
             const std::string& sCfgPrompt = stCfg.m_stInteraction.m_stVoiceClone.m_sPromptText;
             const std::string sPrompt = sCfgPrompt.empty()
                                             ? std::string(nawa::defaultClonePromptText())
                                             : sCfgPrompt;
 
+            if (true == sVoiceName.empty()) {
+                // 名字没问到就先不录：音色库里一人一份，靠名字区分
+                sRet = "这段声音叫什么名字？您说一个名字，我就用这个名字存下来。";
+                break;
+            }
+            pClone->setRecordName(sVoiceName);
             s32RecordMs = std::max(1, stCfg.m_stInteraction.m_stVoiceClone.m_s32RecordSeconds) * 1000;
             // 念参考句之前就置位：这条 TTS 也可能被上一句的回声误打断
             bRecording = true;
@@ -564,13 +619,39 @@ std::string handleVoiceTool(const std::string& sName, nawa::IVoiceCloneService* 
             nawa::applyCloneVoiceConfig(stTts, stRes.m_stProfile);
             pDialog->updateTtsConfig(stTts);
             stCfg.m_stInteraction.m_stTts = stTts;
-            NAWA_LOGI("voice clone applied: %s", stRes.m_stProfile.m_sReferenceText.c_str());
-            sRet = "好了，我记住你的声音了，接下来就用你的音色说话。";
+            NAWA_LOGI("voice clone applied: voice=%s text=%s", sVoiceName.c_str(),
+                      stRes.m_stProfile.m_sReferenceText.c_str());
+            sRet = "好了，我记住「" + sVoiceName + "」的声音了，接下来就用这个音色说话。";
+        } else if ("list_voices" == sName) {
+            const std::string sList = voiceLibraryText(pClone);
+
+            sRet = sList.empty() ? "音色库里还没有录过的声音。" : ("现在存了这些音色：" + sList + "。");
+        } else if ("use_voice" == sName) {
+            if (true == sVoiceName.empty()) {
+                sRet = "您想用谁的声音？";
+                break;
+            }
+            if (false == pClone->selectVoice(sVoiceName)) {
+                const std::string sList = voiceLibraryText(pClone);
+
+                sRet = "没有叫「" + sVoiceName + "」的音色。";
+                if (false == sList.empty()) {
+                    sRet += "现在有：" + sList + "。";
+                }
+                break;
+            }
+            // 从内置基线叠加，避免上一个音色的残留字段
+            stTts = stTtsBase;
+            nawa::applyCloneVoiceConfig(stTts, pClone->loadSaved());
+            pDialog->updateTtsConfig(stTts);
+            stCfg.m_stInteraction.m_stTts = stTts;
+            NAWA_LOGI("voice switched: %s", sVoiceName.c_str());
+            sRet = "好了，我用「" + sVoiceName + "」的声音说话。";
         } else if ("reset_voice" == sName) {
             nawa::VoiceProfile stDefault = pClone->loadDefault();
 
             pClone->clearProfile();
-            // 删掉个人档案后回到「默认音色」：有仓库自带的默认参考音就用它，没有才回配置里的内置音色
+            // 不用个人音色后回到「默认音色」：有仓库自带的默认参考音就用它，没有才回配置里的内置音色
             stTts = stTtsBase;
             if (true == stDefault.m_bValid) {
                 nawa::applyCloneVoiceConfig(stTts, stDefault);
@@ -579,11 +660,59 @@ std::string handleVoiceTool(const std::string& sName, nawa::IVoiceCloneService* 
             stCfg.m_stInteraction.m_stTts = stTts;
             NAWA_LOGI("voice clone reset: back to default voice (shipped_default=%s)",
                       (true == stDefault.m_bValid) ? "yes" : "no");
-            sRet = "好的，我换回原来的声音了。";
+            sRet = "好的，我换回原来的声音了，之前存的音色都还在。";
         }
     } while (0);
 
     return sRet;
+}
+
+/**
+ * @fn applyVoiceSelection
+ * @brief 切换生效音色并热替换 TTS（对话工具与控制面共用）
+ * @param[in] sName 音色名（空 = 不用个人音色，回退默认）
+ * @param[in] pClone 克隆服务
+ * @param[in] pDialog 对话引擎
+ * @param[inout] stCfg 全局配置（同步 TTS 段）
+ * @param[in] stTtsBase 内置音色基线
+ * @param[out] sErr 错误信息
+ * @return true 成功
+ */
+bool applyVoiceSelection(const std::string& sName, nawa::IVoiceCloneService* pClone,
+                         nawa::IDialogEngine* pDialog, nawa::AppConfig& stCfg,
+                         const nawa::TtsConfig& stTtsBase, std::string& sErr) {
+    nawa::TtsConfig stTts = stTtsBase;
+    nawa::VoiceProfile stProfile;
+    bool bRet = false;
+
+    do {
+        if (nullptr == pClone || nullptr == pDialog) {
+            sErr = "voice clone unavailable";
+            break;
+        }
+        if (true == sName.empty()) {
+            pClone->clearProfile();
+            stProfile = pClone->loadDefault();
+        } else {
+            if (false == pClone->selectVoice(sName)) {
+                sErr = "no such voice: " + sName;
+                break;
+            }
+            stProfile = pClone->loadSaved();
+            if (false == stProfile.m_bValid) {
+                sErr = "profile invalid: " + sName;
+                break;
+            }
+        }
+        if (true == stProfile.m_bValid) {
+            nawa::applyCloneVoiceConfig(stTts, stProfile);
+        }
+        pDialog->updateTtsConfig(stTts);
+        stCfg.m_stInteraction.m_stTts = stTts;
+        bRet = true;
+    } while (0);
+
+    return bRet;
 }
 
 /**
@@ -1226,6 +1355,14 @@ int main(int argc, char** argv) {
             // 服务本身与 enabled 解耦：enabled 只管「要不要把克隆工具交给 LLM」
             stTtsBase = stCfg.m_stInteraction.m_stTts;
             if (false == stCfg.m_stInteraction.m_stVoiceClone.m_sProfileDir.empty()) {
+                // 旧版单档案（<库目录>/voice_profile.json）自动迁进音色库，别把已录的音色弄丢
+                std::string sMigrated = nawa::migrateLegacyVoiceProfile(
+                    stCfg.m_stInteraction.m_stVoiceClone.m_sProfileDir,
+                    stCfg.m_stInteraction.m_stVoiceClone.m_sLegacyVoiceName);
+                if (false == sMigrated.empty()) {
+                    NAWA_LOGI("voice: migrated legacy profile into library as %s",
+                              sMigrated.c_str());
+                }
                 upVoiceClone = nawa::createVoiceCloneService(
                     stCfg.m_stInteraction.m_stVoiceClone, stCfg.m_stInteraction.m_stAudio,
                     stCfg.m_stInteraction.m_stVad, stCfg.m_stInteraction.m_stAsr);
@@ -1697,9 +1834,8 @@ int main(int argc, char** argv) {
                     [&upVoiceClone, &upDialog, &stCfg, &stTtsBase, &bVoiceRecording,
                      &s64VoiceRecStartMs, &s64VoiceRecEndMs](
                         const std::string& sName, const std::string& sArgsJson) -> std::string {
-                        (void)sArgsJson;
-                        return handleVoiceTool(sName, upVoiceClone.get(), upDialog.get(), stCfg,
-                                               stTtsBase, bVoiceRecording, s64VoiceRecStartMs,
+                        return handleVoiceTool(sName, sArgsJson, upVoiceClone.get(), upDialog.get(),
+                                               stCfg, stTtsBase, bVoiceRecording, s64VoiceRecStartMs,
                                                s64VoiceRecEndMs);
                     });
             }
@@ -1785,6 +1921,46 @@ int main(int argc, char** argv) {
         stCtl.m_pDialogStatus = &stDialogStatus;
         stCtl.m_pInteractionCfg = &stCfg.m_stInteraction;
         stCtl.m_pPerception = &stPerception;
+        // 音色库：调试台 /api/voice/* 与对话工具共用同一套切换逻辑
+        stCtl.m_fnVoiceList = [&upVoiceClone]() -> std::string {
+            nlohmann::json jOut;
+
+            jOut["ok"] = true;
+            jOut["active"] = (nullptr != upVoiceClone.get())
+                                 ? upVoiceClone->activeVoice()
+                                 : std::string();
+            jOut["voices"] = nlohmann::json::array();
+            if (nullptr != upVoiceClone.get()) {
+                nawa::VoiceProfile stDefault = upVoiceClone->loadDefault();
+
+                jOut["shipped_default"] = stDefault.m_bValid;
+                jOut["shipped_default_text"] = stDefault.m_sReferenceText;
+                for (const nawa::VoiceEntry& stEntry : upVoiceClone->listVoices()) {
+                    jOut["voices"].push_back({{"name", stEntry.m_sName},
+                                              {"reference_text", stEntry.m_sReferenceText},
+                                              {"created_ms", stEntry.m_s64CreatedMs},
+                                              {"active", stEntry.m_bActive}});
+                }
+            }
+            return jOut.dump(2);
+        };
+        stCtl.m_fnVoiceSelect = [&upVoiceClone, &upDialog, &stCfg, &stTtsBase](
+                                    const std::string& sName, std::string& sErr) -> bool {
+            return applyVoiceSelection(sName, upVoiceClone.get(), upDialog.get(), stCfg, stTtsBase,
+                                       sErr);
+        };
+        stCtl.m_fnVoiceRemove = [&upVoiceClone](const std::string& sName,
+                                                std::string& sErr) -> bool {
+            if (nullptr == upVoiceClone.get()) {
+                sErr = "voice clone unavailable";
+                return false;
+            }
+            if (false == upVoiceClone->removeVoice(sName)) {
+                sErr = "remove failed";
+                return false;
+            }
+            return true;
+        };
 
         // 模型后端：同一模型被多个阶段引用时共享
         for (auto& stModel : stCfg.m_vecModels) {

@@ -2553,6 +2553,7 @@ build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out ou
   "model_dir": "models/tts/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia",
   "profile_dir": "configs/voice",
   "default_profile_dir": "configs/voice_default",
+  "legacy_voice_name": "XiaoHongBao",
   "record_seconds": 5,
   "max_reference_seconds": 1.0,
   "startup": "clone",
@@ -2560,12 +2561,38 @@ build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out ou
 }
 ```
 
+**音色库（多人多份，都保存）**：`profile_dir` 是库目录，一人一份子目录，切换只改指针：
+
+```
+configs/voice/
+  index.json                 {"active":"XiaoHongBao"}
+  XiaoHongBao/
+    voice_profile.json
+    voice_reference.wav
+  张三/
+    voice_profile.json
+    voice_reference.wav
+```
+
+| 动作 | 入口 | 说明 |
+|---|---|---|
+| 录新音色 | 对话工具 `clone_voice` | 先问名字，再 `args:{"name":"张三"}`；系统念参考句 → 录音 → 存 `configs/voice/张三/` 并设为生效。同名覆盖（旧 wav 留 `.bak`），不同名互不影响 |
+| 列音色 | `list_voices` / `GET /api/voice/list` | 返回库里的名字与生效标记 |
+| 切音色 | `use_voice` / `POST /api/voice/select {"name":"张三"}` | 改 `index.json` 的 active + 热替换 TTS |
+| 回默认 | `reset_voice` / `POST /api/voice/select {"name":""}` | 清掉生效指针 → 回退 `voice_default` |
+| 删音色 | `POST /api/voice/delete {"name":"张三"}` | 删目录；删的是生效者则同时清指针 |
+| 旧版迁移 | 启动时 `migrateLegacyVoiceProfile` | 老的 `<库目录>/voice_profile.json` 自动搬进 `configs/voice/<legacy_voice_name>/` 并设为生效 |
+
 要点与坑：
 
-- **两级档案**：`profile_dir`（`configs/voice`，个人录音，`gitignore` 不入库）优先；
-  缺失/失效时回退 `default_profile_dir`（`configs/voice_default`，**入库**，仓库自带默认参考音）。
+- **两级档案**：`profile_dir`（`configs/voice`，个人录音库，`gitignore` 不入库）优先；
+  库里没有生效音色/指针失效时回退 `default_profile_dir`（`configs/voice_default`，**入库**，仓库自带默认参考音）。
   `reset_voice` 也是回退到这一级，所以「换回原来的声音」= 默认参考音，而不是 kokoro sid=57。
   `startup=builtin` 时两级都不用，只用配置里的 family/model_dir/sid。
+- **名字即目录名**：`sanitizeVoiceName` 去首尾空白、去掉 `/\:*?"<>|` 之类的非法字符、限 24 码点，
+  中文原样保留；空名/`.`/`..` 判非法（`clone_voice` 拿不到名字就不录，先问名字）。
+- **中文路径必须走 `u8path`**：`std::ofstream`/`std::ifstream` 接 `std::string` 时按 ANSI 解析，
+  `configs/voice/张三/voice_reference.wav` 会被写成乱码文件名（单测踩过）。
 - **录参考音期间必须抑制对话提交**：用户读参考句会被 ASR 识别成一句话，
   `main.cpp` 用 `bVoiceRecording` 把观测回调直接短路，否则克隆完会多出一轮「你好，我是娜娃」的回复。
 - **参考句必须由工具自己念**（`IDialogEngine::announce`）：早期版本让 LLM 在 plan 的 speak 步骤里念，

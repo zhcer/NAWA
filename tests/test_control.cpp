@@ -217,6 +217,81 @@ void testVoiceProfile() {
     return;
 }
 
+/**
+ * @fn testVoiceLibrary
+ * @brief 音色库：旧单档案迁移、多个音色互不覆盖、生效指针切换
+ * @return 无
+ */
+void testVoiceLibrary() {
+    std::filesystem::path pathLib = std::filesystem::temp_directory_path() / "nawa_voice_lib_test";
+    nawa::VoiceProfile stProfile;
+    std::vector<nawa::VoiceEntry> vecEntry;
+    std::string sErr;
+    std::string sName;
+    std::string sDir;
+    bool bPass = false;
+    std::error_code ecErr;
+    std::ofstream ofsRef;
+
+    std::filesystem::remove_all(pathLib, ecErr);
+    std::filesystem::create_directories(pathLib, ecErr);
+
+    // 旧版单档案（<库目录>/voice_profile.json）→ 迁移进库，且成为当前生效
+    stProfile.m_bValid = true;
+    stProfile.m_sReferenceAudio = (pathLib / "voice_reference.wav").u8string();
+    stProfile.m_sReferenceText = "你好，我是小红包";
+    stProfile.m_sModelDir = "models/tts/zipvoice";
+    ofsRef.open(stProfile.m_sReferenceAudio, std::ios::binary | std::ios::trunc);
+    ofsRef << "x";
+    ofsRef.close();
+    nawa::saveVoiceProfile(nawa::voiceProfilePath(pathLib.u8string()), stProfile, sErr);
+
+    sName = nawa::migrateLegacyVoiceProfile(pathLib.u8string(), "XiaoHongBao");
+    vecEntry = nawa::listVoiceLibrary(pathLib.u8string());
+    bPass = (sName == "XiaoHongBao") && (1 == vecEntry.size()) && (true == vecEntry[0].m_bActive) &&
+            (stProfile.m_sReferenceText == vecEntry[0].m_sReferenceText) &&
+            (false == std::filesystem::exists(pathLib / "voice_profile.json", ecErr));
+    std::printf("%s: legacy profile migrates into library and becomes active\n",
+                (true == bPass) ? "ok  " : "FAIL");
+
+    // 再存一个音色：两份都在，切换后只有一份 active
+    sDir = nawa::voiceDirOf(pathLib.u8string(), "张三");
+    stProfile.m_sReferenceAudio = (std::filesystem::u8path(sDir) / "voice_reference.wav").u8string();
+    stProfile.m_sReferenceText = "你好，我是张三";
+    stProfile.m_s64CreatedMs = 1;
+    std::filesystem::create_directories(std::filesystem::u8path(sDir), ecErr);
+    // 中文路径必须走 u8path：ofstream 收 std::string 时会按 ANSI 解析
+    ofsRef.open(std::filesystem::u8path(stProfile.m_sReferenceAudio),
+                std::ios::binary | std::ios::trunc);
+    ofsRef << "x";
+    ofsRef.close();
+    nawa::saveVoiceProfile(nawa::voiceProfilePath(sDir), stProfile, sErr);
+    bPass = nawa::saveActiveVoiceName(pathLib.u8string(), "张三");
+    vecEntry = nawa::listVoiceLibrary(pathLib.u8string());
+    bPass = bPass && (2 == vecEntry.size()) && ("张三" == nawa::loadActiveVoiceName(pathLib.u8string()));
+    for (const nawa::VoiceEntry& stItem : vecEntry) {
+        bPass = bPass && (stItem.m_bActive == ("张三" == stItem.m_sName));
+    }
+    std::printf("%s: two voices coexist and only the selected one is active\n",
+                (true == bPass) ? "ok  " : "FAIL");
+
+    // 删掉生效的音色：列表少一份且生效指针被清掉
+    bPass = nawa::removeVoiceFromLibrary(pathLib.u8string(), "张三");
+    vecEntry = nawa::listVoiceLibrary(pathLib.u8string());
+    bPass = bPass && (1 == vecEntry.size()) && (true == nawa::loadActiveVoiceName(pathLib.u8string()).empty());
+    std::printf("%s: removing the active voice clears the pointer\n",
+                (true == bPass) ? "ok  " : "FAIL");
+
+    // 名字规整：路径分隔符/点号不能带进目录名
+    bPass = ("张三" == nawa::sanitizeVoiceName(" 张三 ")) && (true == nawa::sanitizeVoiceName("..").empty()) &&
+            (std::string::npos == nawa::sanitizeVoiceName("../a/b").find('/'));
+    std::printf("%s: voice names are sanitized for directory use\n",
+                (true == bPass) ? "ok  " : "FAIL");
+
+    std::filesystem::remove_all(pathLib, ecErr);
+    return;
+}
+
 }  // namespace
 
 /**
@@ -233,6 +308,7 @@ int main() {
     testStatsJson();
     testCommandQueue();
     testVoiceProfile();
+    testVoiceLibrary();
     std::printf("control tests done\n");
     return s32Ret;
 }

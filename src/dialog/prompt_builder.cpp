@@ -69,17 +69,23 @@ std::string voiceToolsHintText(const std::string& sPromptText) {
     const std::string& sPrompt =
         sPromptText.empty() ? std::string(kClonePromptText) : sPromptText;
 
-    sRet += "- clone_voice: 录一段用户的声音，克隆成娜娃的新音色。用户明确要求"
-            "「学我说话 / 用我的声音说 / 换个像我一样的音色」时才用。\n"
-            "  用法：act=request_action，slots.action=\"clone_voice\"，plan 里放一个 tool 步骤 "
-            "{\"op\":\"tool\",\"name\":\"clone_voice\",\"args\":{}}。\n"
+    sRet += "- clone_voice: 录一段用户的声音，存成音色库里的一个音色（可以存很多人的）。"
+            "用户要求「录我的声音 / 克隆我的音色 / 换我的声音」时才用。\n"
+            "  流程：先问用户「这段声音叫什么名字？」，拿到名字之后才调用。"
+            "act=request_action，slots.action=\"clone_voice\"，plan 里放一个 tool 步骤 "
+            "{\"op\":\"tool\",\"name\":\"clone_voice\",\"args\":{\"name\":\"<名字>\"}}。\n"
+            "  args.name 必填：还没问到名字就先用 reply 问名字，不要调用工具。\n"
             "  参考句由系统自己播报并紧接着开始录音，不要在 reply 或 speak 步骤里念参考句"
             "「" + sPrompt + "」，也不要在录之前先让用户读。\n"
-            "  reply 只说一句开场，例如「我这就听您说」。\n";
-    sRet += "- reset_voice: 取消克隆音色，恢复默认声音。用户要求「换回原来的声音」时用，"
+            "  reply 只说一句简短开场，例如「好的，叫什么名字？」。\n";
+    sRet += "- list_voices: 列出音色库里已有的音色。用户问「有哪些音色 / 能换谁的声音」时用，"
+            "args 为空 {}。\n";
+    sRet += "- use_voice: 切换到音色库里已有的某个音色。用户说「用张三的声音 / 换成小李的」时用，"
+            "slots.action=\"use_voice\"，tool 步骤 args 给 {\"name\":\"<名字>\"}。\n";
+    sRet += "- reset_voice: 不用个人音色，回到默认声音。用户说「换回原来的声音」时用，"
             "slots.action=\"reset_voice\"，plan 里放一个 tool 步骤 "
             "{\"op\":\"tool\",\"name\":\"reset_voice\",\"args\":{}}。\n";
-    sRet += "这两个工具执行完会由系统自己播报结果，不要在 reply 里承诺结果。";
+    sRet += "这些工具执行完会由系统自己播报结果，不要在 reply 里承诺结果。";
     return sRet;
 }
 

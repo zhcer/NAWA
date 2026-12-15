@@ -1450,6 +1450,43 @@ std::string handleDialogPrompt(ControlContext& stCtx, const std::string& sUserTe
 }
 
 /**
+ * @fn handleVoiceAction
+ * @brief POST /api/voice/select|delete：音色库操作
+ * @param[in] stCtx 控制面上下文
+ * @param[in] sBody 请求体 {"name":"张三"}；name 为空表示回退默认音色（仅 select）
+ * @param[in] fnAction 具体操作
+ * @return JSON 文本
+ */
+std::string handleVoiceAction(ControlContext& stCtx, const std::string& sBody,
+                              const std::function<bool(const std::string&, std::string&)>& fnAction) {
+    nlohmann::json jIn = nlohmann::json::parse(sBody, nullptr, false);
+    nlohmann::json jOut;
+    std::string sErr;
+
+    do {
+        if (false == static_cast<bool>(fnAction)) {
+            jOut["ok"] = false;
+            jOut["error"] = "voice library unavailable";
+            break;
+        }
+        if (true == jIn.is_discarded() || false == jIn.is_object()) {
+            jOut["ok"] = false;
+            jOut["error"] = "invalid json body, expected {\"name\":\"...\"}";
+            break;
+        }
+        jOut["name"] = jIn.value("name", std::string());
+        jOut["ok"] = fnAction(jIn.value("name", std::string()), sErr);
+        if (false == jOut["ok"].get<bool>()) {
+            jOut["error"] = sErr.empty() ? "operation failed" : sErr;
+        } else if (true == static_cast<bool>(stCtx.m_fnVoiceList)) {
+            jOut["library"] = nlohmann::json::parse(stCtx.m_fnVoiceList(), nullptr, false);
+        }
+    } while (0);
+
+    return jOut.dump(2);
+}
+
+/**
  * @fn handleDialogInput
  * @brief POST /api/dialog/input：把文本当作一次用户输入投递到中枢
  * @param[in] stCtx 控制面上下文
@@ -1596,6 +1633,29 @@ void registerControlRoutes(httplib::Server& stServer, ControlContext& stCtx) {
     stServer.Post("/api/dialog/input",
                   [&stCtx](const httplib::Request& stReq, httplib::Response& stRes) {
                       stRes.set_content(handleDialogInput(stCtx, stReq.body), getContentType());
+                  });
+    stServer.Get("/api/voice/list",
+                 [&stCtx](const httplib::Request&, httplib::Response& stRes) {
+                     nlohmann::json jOut;
+
+                     if (false == static_cast<bool>(stCtx.m_fnVoiceList)) {
+                         jOut["ok"] = false;
+                         jOut["error"] = "voice library unavailable";
+                     } else {
+                         stRes.set_content(stCtx.m_fnVoiceList(), getContentType());
+                         return;
+                     }
+                     stRes.set_content(jOut.dump(), getContentType());
+                 });
+    stServer.Post("/api/voice/select",
+                  [&stCtx](const httplib::Request& stReq, httplib::Response& stRes) {
+                      stRes.set_content(handleVoiceAction(stCtx, stReq.body, stCtx.m_fnVoiceSelect),
+                                        getContentType());
+                  });
+    stServer.Post("/api/voice/delete",
+                  [&stCtx](const httplib::Request& stReq, httplib::Response& stRes) {
+                      stRes.set_content(handleVoiceAction(stCtx, stReq.body, stCtx.m_fnVoiceRemove),
+                                        getContentType());
                   });
     NAWA_LOGI("control: debug console routes registered (http://127.0.0.1:<port>/)");
     return;
