@@ -40,8 +40,8 @@ Windows + NVIDIA GPU 上的**实时 YOLO 推理框架**，使用 C++17 编写，
 apps/nawa_demo/     命令行示例：装配六层组件、主循环、退出流程
 include/nawa/       分层头文件（common/config/io/preprocess/model/postprocess/sched/pipeline/result/report/preview/control）
 src/                与 include 对应的实现
-configs/            配置样例（default.json = GPU + HTTP + COCO 80 类模型，
-                    stdout.json = CPU + JSONL，lan_preview.json = 局域网预览）
+configs/            template.json = 唯一模板（全部默认值，api_key 留空）
+                    nawa.json = 入口指针（写用哪份 profile）｜ local.json = 本地 profile（不入库）
 models/             模型与标签文件（不入库）
 scripts/            依赖拉取、CUDA DLL 分阶段拷贝、模型导出、mock 服务端、数值校验、一键编译
 third_party/        nlohmann/json 单头文件
@@ -210,36 +210,33 @@ python scripts/export_onnx.py --model yolo11n --imgsz 640 --out models/yolo11n.o
 
 ## 五、运行
 
-**不带任何参数即可启动**：程序会自动加载 `configs/default.json`（GPU 推理 + HTTP 上报 + 网页调试台 +
-MJPEG + RTP 全功能）。查找顺序为「当前目录 → exe 目录 → exe 上一级（仓库根）」下的
-`configs/default.json`，找不到再试同级的 `default.json`。
-
-> 🗣️ `configs/default.json` **不含 `interaction` 段**，所以零参数启动只有视觉链路。要跑多模态交互
-> （麦克风 + ASR + LLM + TTS）请用 `--config configs\local.json`（该文件被 gitignore，需自备 `llm.api_key`
-> 或设置 `NAWA_LLM_API_KEY`）；没有密钥时交互层会自动关闭并只打一条告警，进程继续跑视觉。
+**配置只有三份文件**：`template.json`（唯一模板，全部默认值）、`local.json`（你的 profile，不入库）、
+`nawa.json`（入口指针，只有一行 `{"config": "local.json"}`）。
 
 ```powershell
-.\build\nawa_demo.exe            # 全功能：GPU + HTTP 上报 + 预览 + 调试台
+# 首次使用：复制模板 → 填 llm.api_key（或设环境变量 NAWA_LLM_API_KEY）
+Copy-Item configs\template.json configs\local.json
+
+.\build\nawa_demo.exe            # 自动读 configs\nawa.json → 它指向的 profile
 start http://127.0.0.1:8081/     # 网页调试台（指标 / 切源 / 参数热改）
 ```
 
-有自定义配置时才需要显式指定：
+- **不带参数**：读 `configs/nawa.json`，按里面的 `config` 字段加载对应的 profile；
+  查找顺序为「当前目录 → exe 目录 → exe 上一级（仓库根）」。
+- **profile 不存在**：回退到 `configs/template.json` 并打一条告警（此时 `llm.api_key` 为空，
+  交互层自动关闭、只跑视觉链路，进程照常启动）。
+- **修默认值**：改 `configs/template.json` 一处即可；`local.json` 里只需保留你与默认不同的键
+  （例如只写 `llm.api_key` + `llm.proxy`），其余字段会落回 `config.h` 的默认值。
+- 想让不同场景用不同 profile：复制一份 `template.json` 为 `local.lan.json`（已 gitignore），
+  把 `configs/nawa.json` 的 `config` 改成它即可。
 
-```powershell
-python scripts/mock_server.py --port 8080            # 需要收 HTTP 上报时先起假服务端
-.\build\nawa_demo.exe --config configs\my_config.json
-
-# 本地调试：JSON Lines 输出到 stdout、CPU 后端
-.\build\nawa_demo.exe --config configs\stdout.json --backend cpu --seconds 10
-```
-
-启动日志第二行会打印实际加载的配置文件路径（`config: <path>`），无需猜测。
+启动日志会打印实际加载的文件与入口：`config: configs\local.json (entry configs\nawa.json)`。
 
 ### 命令行参数
 
 | 参数 | 说明 |
 |---|---|
-| `--config <file>` | 可选。不传则自动加载 `configs/default.json`（全功能 + COCO 80 类）；`stdout.json` = CPU + JSONL 兜底；`lan_preview.json` = 局域网预览 |
+| `--config <file>` | 可选。不传则自动加载 `configs/nawa.json`（入口指针）；也可以直接传 profile 或 `template.json` |
 | `--source <uri\|index>` | 覆盖数据源，如 `0` 或 `D:\video.mp4`（配合配置里 `"type":"file"`） |
 | `--backend cpu\|gpu` | 覆盖推理设备 |
 | `--report http\|stdout` | 覆盖上报方式 |
@@ -446,7 +443,7 @@ Video Processor MFT，单次协商要 **4.8 s** 且会把热重开的流弄死�
 ```powershell
 New-Item -ItemType Directory -Force C:\deps\parity | Out-Null
 $env:NAWA_DUMP_DIR = 'C:\deps\parity'
-.\build\nawa_demo.exe --config configs\stdout.json --backend cpu --frames 2
+.\build\nawa_demo.exe --config configs\template.json --report stdout --backend cpu --frames 2
 Remove-Item Env:NAWA_DUMP_DIR
 python scripts\verify_parity.py --dir C:\deps\parity
 ```

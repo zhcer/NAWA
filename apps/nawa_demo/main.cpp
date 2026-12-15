@@ -166,6 +166,78 @@ int32_t resolveInteractionPaths(nawa::AppConfig& stCfg,
 }
 
 /**
+ * @fn resolveConfigEntry
+ * @brief 把入口配置（指针文件）解析成真正的配置文件路径
+ * @param[in] sEntry 入口文件路径
+ * @param[in] vecRoots 候选根目录
+ * @param[out] sWarn 提示信息（回退模板时说明怎么补）
+ * @return 配置文件路径；入口不是指针时原样返回
+ * @details 入口形如 {"config": "local.json"}：相对路径以入口文件所在目录为基准，
+ *          找不到目标就回退到同目录的 template.json，保证「克隆即可跑」
+ */
+std::string resolveConfigEntry(const std::string& sEntry,
+                               const std::vector<std::filesystem::path>& vecRoots,
+                               std::string& sWarn) {
+    std::string sRet = sEntry;
+    std::ifstream ifsFile;
+    std::string sText;
+    nlohmann::json jDoc;
+    std::string sTarget;
+    std::filesystem::path pathEntry;
+    std::filesystem::path pathTarget;
+    std::error_code ecErr;
+    bool bFound = false;
+
+    do {
+        if (true == sEntry.empty()) {
+            break;
+        }
+        ifsFile.open(std::filesystem::u8path(sEntry), std::ios::binary);
+        if (false == ifsFile.is_open()) {
+            break;
+        }
+        sText.assign(std::istreambuf_iterator<char>(ifsFile), std::istreambuf_iterator<char>());
+        jDoc = nlohmann::json::parse(sText, nullptr, false);
+        if (true == jDoc.is_discarded() || false == jDoc.is_object() ||
+            false == jDoc.contains("config") || false == jDoc["config"].is_string()) {
+            break;
+        }
+        sTarget = jDoc["config"].get<std::string>();
+        if (true == sTarget.empty()) {
+            break;
+        }
+        pathEntry = std::filesystem::u8path(sEntry);
+        pathTarget = pathEntry.parent_path() / std::filesystem::u8path(sTarget);
+        if (true == std::filesystem::exists(pathTarget, ecErr)) {
+            sRet = pathTarget.u8string();
+            bFound = true;
+            break;
+        }
+        for (const auto& pathRoot : vecRoots) {
+            pathTarget = pathRoot / std::filesystem::u8path(sTarget);
+            if (true == std::filesystem::exists(pathTarget, ecErr)) {
+                sRet = pathTarget.u8string();
+                bFound = true;
+                break;
+            }
+        }
+        if (true == bFound) {
+            break;
+        }
+        // 目标不存在：回退模板，并告诉用户怎么补上自己的 profile
+        pathTarget = pathEntry.parent_path() / "template.json";
+        sWarn = "config entry '" + sTarget + "' not found; using template.json "
+                "(copy configs/template.json to configs/" + sTarget +
+                ", fill interaction.llm.api_key, then rerun)";
+        if (true == std::filesystem::exists(pathTarget, ecErr)) {
+            sRet = pathTarget.u8string();
+        }
+    } while (0);
+
+    return sRet;
+}
+
+/**
  * @fn resolveOutDir
  * @brief 把输出目录的相对路径挂到仓库根（含 configs\ 的那层）
  * @param[in] sInput 目录路径
@@ -200,7 +272,7 @@ std::string resolveOutDir(const std::string& sInput,
 }
 
 struct Args {
-    std::string m_sConfig;  // 空 = 自动加载 configs/default.json
+    std::string m_sConfig;  // 空 = 自动加载入口 configs/nawa.json
     std::string m_sSource;
     std::string m_sBackend;
     std::string m_sReport;
@@ -790,7 +862,8 @@ bool parseArgs(int argc, char** argv, Args& stArgs, std::string& sErr) {
                     "          [--tts-family <vits|kokoro|matcha|zipvoice>] [--tts-model-dir <dir>] 覆盖 tts 模型（听感 A/B）\n"
                     "          [--tts-sid N] [--tts-speed F] [--tts-ref <wav>] [--tts-ref-text <text>]\n"
                     "          [--clone <wav>] 音色克隆诊断：识别参考文本存档案，配 --tts/--tts-out 顺带试听\n"
-                    "  no args: auto-load configs/default.json (GPU + HTTP report + preview + RTP)\n"
+                    "  no args: auto-load configs/nawa.json -> the profile it names (see configs/nawa.json)\n"
+                    "  first  : copy configs/template.json to configs/local.json, fill interaction.llm.api_key\n"
                     "  chat   : nawa_demo --config configs/local.json --say \"你好 nawa\"\n");
                 std::exit(0);
             }
@@ -889,11 +962,12 @@ int main(int argc, char** argv) {
         std::vector<std::filesystem::path> vecRoots = {std::filesystem::current_path(), pathExeDir,
                                                        pathExeDir.parent_path()};
         std::string sConfigPath;
+        std::string sConfigEntry;
         std::vector<std::string> vecCandidates;
 
-        // 不传 --config 时自动加载默认配置：先找 configs/default.json，再找 exe 旁的 default.json
+        // 不传 --config 时自动加载入口配置：先找 configs/nawa.json，再找 exe 旁的 nawa.json
         if (true == stArgs.m_sConfig.empty()) {
-            vecCandidates = {"configs/default.json", "default.json"};
+            vecCandidates = {"configs/nawa.json", "nawa.json"};
         } else {
             vecCandidates = {stArgs.m_sConfig};
         }
@@ -915,7 +989,18 @@ int main(int argc, char** argv) {
             s32Ret = 1;
             break;
         }
-        NAWA_LOGI("config: %s", sConfigPath.c_str());
+        // 入口文件只是指针（{"config":"local.json"}），解析出真正的配置文件
+        sConfigEntry = sConfigPath;
+        sConfigPath = resolveConfigEntry(sConfigEntry, vecRoots, sErr);
+        if (false == sErr.empty()) {
+            NAWA_LOGW("%s", sErr.c_str());
+            sErr.clear();
+        }
+        if (true == sConfigEntry.empty() || sConfigEntry != sConfigPath) {
+            NAWA_LOGI("config: %s (entry %s)", sConfigPath.c_str(), sConfigEntry.c_str());
+        } else {
+            NAWA_LOGI("config: %s", sConfigPath.c_str());
+        }
 
         if (false == nawa::loadConfig(sConfigPath, stCfg, sErr)) {
             std::fprintf(stderr, "config error: %s\n", sErr.c_str());

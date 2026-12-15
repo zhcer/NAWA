@@ -142,7 +142,7 @@ include/nawa/ + src/
 tests/       test_core / test_thread_pool / test_control（无框架最小单测）
              test_state / test_segmenter / test_context_builder / test_turn_graph
 scripts/     build.cmd|ps1 / fetch_deps / stage_cuda_dlls / export_onnx / mock_server / rtp_probe / verify_parity
-configs/     default.json（全功能 + COCO 80 类）/ stdout.json（CPU + JSONL）/ lan_preview.json（局域网预览）
+configs/     template.json（唯一模板）/ nawa.json（入口指针，写用哪份 profile）/ local.json（本地 profile，不入库）
 models/      模型一律不入库，由 scripts/fetch_models.ps1 一键下载：
              yolo26n.onnx（COCO 80，官方 YOLO26 导出）/ coco80.names
              face_detection_yunet_2023mar.onnx（人脸）/ emotion-ferplus-8.onnx（情绪）
@@ -305,7 +305,7 @@ PreviewHub（单槽信箱：只保留最新快照，seq 单调递增，按 previ
 
 ```
 main()
- ├─ parseArgs：--config 可选（缺省自动找 configs/default.json）
+ ├─ parseArgs：--config 可选（缺省自动找入口 configs/nawa.json，再按其中的 config 字段加载 profile）
  ├─ CoInitializeEx(MTA) + SetConsoleCtrlHandler
  ├─ 解析路径：当前目录 → exe 目录 → exe 上一级（仓库根）
  ├─ loadConfig：默认值 → 文件 → 环境变量，校验后打印一行摘要
@@ -1921,8 +1921,20 @@ M0 把交互相关参数全部收敛进 `configs/*.json` 的 `interaction` 段�
 | `dialog.persona_append` | 不追加 | **追加**在内置/自定义人设之后，适合只微调一两句，不必抄整段 |
 | `dialog.intent_contract` | 用内置契约 | 覆盖输出契约；**字段约束必须与 `IntentValidator` 对齐**，否则模型输出会被校验丢弃，`/api/dialog/prompt` 会给出告警 |
 
-**密钥不入库**：`configs/local.json` 被 `.gitignore` 忽略；`configs/default.json` 的 `api_key` 留空，
+**密钥不入库**：`configs/local.json` 被 `.gitignore` 忽略；入库的 `configs/template.json` 的 `api_key` 留空，
 此时 `interaction.enabled` 自动降级为 `false` 并给出警告，进程仍可只跑视觉/推理链路。
+
+**配置的收敛形态（单一模板 + 入口指针）**：
+
+| 文件 | 入库 | 角色 |
+|---|---|---|
+| `configs/template.json` | ✅ | **唯一模板**：全部默认值（视觉 + 交互 + 音色），只缺 `llm.api_key` |
+| `configs/nawa.json` | ✅ | **入口指针**：`{"config": "local.json"}`，决定这次跑哪份 profile |
+| `configs/local.json` | ❌ gitignore | 复制自模板，填 `llm.api_key` / `llm.proxy`；其余键可删，缺省即落回 `config.h` |
+
+加载流程：不带 `--config` → 找 `configs/nawa.json` → 读 `config` 字段 → 相对入口目录解析出 profile →
+`loadConfig`（默认值 → JSON → 环境变量 → 命令行）。profile 不存在时回退 `template.json` 并告警，
+「克隆即可跑」不会被密钥缺失卡住；`--config <file>` 既可直接给 profile，也可直接给 `nawa.json`。
 
 **与理想结构的差异（M0 待补）**：`attention`（门控）、`tools`（工具白名单）、`state`（快照时效单独配置）、
 `audio.aec`、`asr.partial_*` 尚未落地，分别在 M2/M3 随对应模块引入。
@@ -2436,13 +2448,13 @@ Silero VAD（分段） → sherpa-onnx + SenseVoice-Small（final）
 | Kokoro int8 multi-lang v1_1 | 24 kHz | 103 | 1.2~1.8 s | ≈ 0.22 | 韵律最自然；`sid` 3~57 中文女声、58~102 中文男声 |
 | ZipVoice distill int8 | 24 kHz | 1（克隆） | 1.96 s | ≈ 0.8 | 零样本克隆，需要 5~10 s 参考音 + 对应文本 |
 
-**听感 A/B**（`configs/tts_ab.json`，同一句话）：
+**听感 A/B**（`configs\template.json`，同一句话）：
 
 ```powershell
-build\nawa_demo.exe --config configs\tts_ab.json --tts "<文本>" --tts-out out\ab_piper.wav `
+build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out out\ab_piper.wav `
     --tts-family vits --tts-model-dir models\tts\vits-piper-zh_CN-xiao_ya-medium-int8
-build\nawa_demo.exe --config configs\tts_ab.json --tts "<文本>" --tts-out out\ab_kokoro.wav --tts-sid 3
-build\nawa_demo.exe --config configs\tts_ab.json --tts "<文本>" --tts-out out\ab_zipvoice.wav `
+build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out out\ab_kokoro.wav --tts-sid 3
+build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out out\ab_zipvoice.wav `
     --tts-family zipvoice --tts-model-dir models\tts\sherpa-onnx-zipvoice-distill-int8-zh-en-emilia `
     --tts-ref out\ab_kokoro.wav --tts-ref-text "<参考音对应文本>"
 ```

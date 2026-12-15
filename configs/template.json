@@ -1,0 +1,173 @@
+{
+  "source": {
+    "type": "camera",
+    "index": 0,
+    "width": 1280,
+    "height": 720,
+    "fps": 30
+  },
+  "preprocess": { "input_width": 640, "input_height": 640, "pad_value": 114 },
+  "device": { "gpu_id": 0, "max_inflight_per_gpu": 2 },
+  "scheduler": {
+    "cpu_threads": 4,
+    "io_threads": 2,
+    "queue_capacity": 64,
+    "drop_policy": "block"
+  },
+  "models": [
+    {
+      "name": "yolo26n",
+      "path": "models/yolo26n.onnx",
+      "label_file": "models/coco80.names",
+      "input_width": 640,
+      "input_height": 640,
+      "output_layout": "end2end"
+    }
+  ],
+  "pipeline": {
+    "stages": [
+      {
+        "id": "det",
+        "type": "yolo_detect",
+        "inputs": [],
+        "model": "yolo26n",
+        "backend": "onnxruntime",
+        "device": "gpu",
+        "conf": 0.25,
+        "iou": 0.45,
+        "max_det": 300,
+        "every_n_frames": 1
+      },
+      { "id": "face", "type": "face_emotion", "inputs": [] },
+      { "id": "report", "type": "report", "inputs": ["det"] },
+      { "id": "pv", "type": "preview", "inputs": ["det"] }
+    ]
+  },
+  "preview": {
+    "enabled": true,
+    "width": 1280,
+    "height": 720,
+    "fps": 30,
+    "overlay": true,
+    "jpeg_quality": 70,
+    "http_port": 8081,
+    "rtp_enabled": false,
+    "rtp_host": "127.0.0.1",
+    "rtp_port": 5004,
+    "rtp_sdp_file": "stream.sdp",
+    "rtp_bitrate_kbps": 2500,
+    "rtp_gop_frames": 20,
+    "webrtc_enabled": false,
+    "webrtc_port": 8082
+  },
+  "report": {
+    "type": "stdout",
+    "stdout_verbose": false,
+    "stdout_every_n": 30,
+    "http": {
+      "url": "http://127.0.0.1:8080/api/v1/results",
+      "batch_max": 16,
+      "flush_interval_ms": 100,
+      "connect_timeout_ms": 1000,
+      "total_timeout_ms": 3000,
+      "max_retries": 2,
+      "retry_backoff_ms": 200,
+      "queue_capacity": 256,
+      "drop_policy": "drop_oldest",
+      "auth_bearer": "",
+      "fallback_file": ""
+    }
+  },
+  "logging": {
+    "level": "info",
+    "file_enabled": true,
+    "file_dir": "../logs",
+    "stats_interval_ms": 5000
+  },
+  "interaction": {
+    "enabled": true,
+    "llm": {
+      "base_url": "https://api.deepseek.com",
+      "model": "deepseek-chat",
+      "api_key": "",
+      "api_key_env": "NAWA_LLM_API_KEY",
+      "proxy": "",
+      "connect_timeout_ms": 8000,
+      "total_timeout_ms": 60000,
+      "temperature": 0.6,
+      "max_tokens": 512,
+      "response_format": "json_object",
+      "history_turns": 6
+    },
+    "audio": {
+      "enabled": true,
+      "device_index": -1,
+      "sample_rate": 16000,
+      "channels": 1
+    },
+    "vad": {
+      "model": "models/silero_vad.onnx",
+      "threshold": 0.5,
+      "min_silence_ms": 500,
+      "min_speech_ms": 250,
+      "max_segment_ms": 8000
+    },
+    "asr": {
+      "enabled": true,
+      "model": "models/sensevoice.int8.onnx",
+      "tokens": "models/sensevoice.tokens.txt",
+      "language": "auto",
+      "use_itn": true,
+      "threads": 2,
+      "provider": "cpu"
+    },
+    "face": {
+      "face_model": "models/face_detection_yunet_2023mar.onnx",
+      "input_size": 640,
+      "face_conf": 0.6,
+      "nms_threshold": 0.3,
+      "top_k": 50,
+      "emotion_model": "models/emotion-ferplus-8.onnx",
+      "every_n_frames": 3
+    },
+    "tts": {
+      "engine": "sherpa",
+      "family": "kokoro",
+      "model_dir": "models/tts/kokoro-int8-multi-lang-v1_1",
+      "provider": "cpu",
+      "num_threads": 2,
+      "sid": 57,
+      "speed": 0.95,
+      "silence_scale": 0.2,
+      "volume": 100
+    },
+    "dialog": {
+      "persona": "",
+      "persona_append": "语气温柔、礼貌、简洁，像一位细心的女秘书。",
+      "state_budget_tokens": 250,
+      "max_plan_steps": 4,
+      "min_confidence": 0.55,
+      "reply_max_chars": 200
+    },
+    "attention": {
+      "enabled": true,
+      "threshold": 0.55,
+      "exit_threshold": 0.4,
+      "cooldown_ms": 5000,
+      "conversation_window_ms": 30000,
+      "vad_ms_full": 500,
+      "weights": {
+        "vad": 0.6,
+        "name": 0.4,
+        "face": 0.15,
+        "emotion_jump": 0.05,
+        "conversation": 0.05,
+        "self_tts": -1.0
+      },
+      "wake_names": ["nawa", "nava", "娜瓦", "纳瓦", "那瓦", "那娃", "娜娃", "哪瓦", "呐瓦"]
+    },
+    "voice_clone": {
+      "enabled": true
+    }
+  }
+}

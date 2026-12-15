@@ -1,4 +1,4 @@
-@echo off
+﻿@echo off
 rem build.cmd — 一键编译：定位 vcvars、配置、构建、拷贝 CUDA 运行库并跑 ctest
 rem 创建：2026-12-06
 rem ===========================================================================
@@ -150,7 +150,7 @@ if not "%TEST_RC%"=="0" goto err_test
 
 echo.
 echo [build] OK  -^>  %BUILD_DIR%\nawa_demo.exe
-echo [build] next: %BUILD_DIR%\nawa_demo.exe --config configs\stdout.json --frames 10
+echo [build] next: %BUILD_DIR%\nawa_demo.exe --config configs\template.json --frames 10
 exit /b 0
 
 :err_vcvars
