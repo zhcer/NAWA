@@ -118,6 +118,16 @@ public:
     virtual void updateTtsConfig(const TtsConfig& stTts) = 0;
 
     /**
+     * @fn announce
+     * @brief 用当前音色播报一句话并等它说完
+     * @param[in] sText 文本
+     * @return 无
+     * @details 给工具回调用的同步播报入口：录音前先把参考句念给用户听，
+     *          否则用户会抢在录音前把句子读完。只在对话线程内调用
+     */
+    virtual void announce(const std::string& sText) = 0;
+
+    /**
      * @fn reset
      * @brief 清空历史对话
      * @return 无

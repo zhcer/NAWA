@@ -211,6 +211,14 @@ public:
     }
 
     /**
+     * @fn announce
+     * @brief 用当前音色同步播报一句话
+     * @param[in] sText 文本
+     * @return 无
+     */
+    void announce(const std::string& sText) override { speakText(sText); }
+
+    /**
      * @fn reset
      * @brief 清空历史
      * @return 无

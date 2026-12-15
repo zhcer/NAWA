@@ -25,14 +25,20 @@
 namespace nawa {
 namespace {
 
-/// 静音判定阈值（采样绝对值）：低于它视为没在说话
+/// 静音判定阈值（20 ms 窗 RMS 的基准值）：低于它视为没在说话
 constexpr float kSilenceThreshold = 0.008F;
+/// 录制期起音判定阈值（20 ms 窗 RMS）：够低才能不漏轻声，够高才能不被底噪触发提前收工
+constexpr double kOnsetRms = 0.005;
+/// 起音后多录一点余量（毫秒），保证截到 max_reference_seconds 时不缺尾音
+constexpr int32_t kOnsetMarginMs = 400;
 /// 去静音时保留的余量（毫秒）
 constexpr int32_t kTrimMarginMs = 120;
 /// 参考音下限：太短克隆出来不像（毫秒）；需 ≤ voice_clone.max_reference_seconds，否则永远判太短
 constexpr int32_t kMinReferenceMs = 800;
 /// ASR 送样本的分块大小（VAD 对窗口有要求，与 asr 探针一致）
 constexpr int32_t kAsrChunk = 512;
+/// 「还没找到起音」的位置标记
+const size_t kNoPos = static_cast<size_t>(-1);
 
 /**
  * @fn nowMs
@@ -184,6 +190,22 @@ bool readWavMono16(const std::string& sPath, std::vector<float>& vecSamples, int
 }
 
 /**
+ * @fn bufferPeak
+ * @brief 采样里的峰值幅度
+ * @param[in] vecSamples 采样
+ * @return 峰值（0..1）
+ * @details 录不出声时用它判断是「没收到数据」还是「收到了但太小声」
+ */
+float bufferPeak(const std::vector<float>& vecSamples) {
+    float f32Ret = 0.0F;
+
+    for (float f32Val : vecSamples) {
+        f32Ret = std::max(f32Ret, std::fabs(f32Val));
+    }
+    return f32Ret;
+}
+
+/**
  * @fn trimSilence
  * @brief 掐掉首尾静音，保留一点余量
  * @param[in] vecSamples 采样
@@ -193,6 +215,7 @@ bool readWavMono16(const std::string& sPath, std::vector<float>& vecSamples, int
  */
 std::vector<float> trimSilence(const std::vector<float>& vecSamples, int32_t s32Rate) {
     std::vector<float> vecRet;
+    std::vector<double> vecRms;
     size_t szWin = 0;
     size_t szBegin = 0;
     size_t szEnd = 0;
@@ -202,6 +225,8 @@ std::vector<float> trimSilence(const std::vector<float>& vecSamples, int32_t s32
     bool bFound = false;
     double f64Sum = 0.0;
     double f64Rms = 0.0;
+    double f64MaxRms = 0.0;
+    double f64Thresh = 0.0;
 
     do {
         if (true == vecSamples.empty() || 0 >= s32Rate) {
@@ -216,13 +241,23 @@ std::vector<float> trimSilence(const std::vector<float>& vecSamples, int32_t s32
                 f64Sum += static_cast<double>(vecSamples[szI]) * vecSamples[szI];
             }
             f64Rms = std::sqrt(f64Sum / static_cast<double>(szWin));
-            if (f64Rms > kSilenceThreshold) {
+            vecRms.push_back(f64Rms);
+            f64MaxRms = std::max(f64MaxRms, f64Rms);
+        }
+        // 阈值按整段的响度自适应：麦克风增益低的机器上固定阈值可能一个窗都过不了，
+        // 结果把正常朗读判成静音。整段最响处都低于半个阈值才认定没听到人声
+        if (f64MaxRms < static_cast<double>(kSilenceThreshold) * 0.5) {
+            break;
+        }
+        f64Thresh = std::max(static_cast<double>(kSilenceThreshold) * 0.25, f64MaxRms * 0.2);
+        for (size_t szIdx = 0; szIdx < vecRms.size(); ++szIdx) {
+            if (vecRms[szIdx] > f64Thresh) {
                 ++s32Run;
                 if (false == bFound && s32Run >= 3) {
-                    szBegin = szOff - 2 * szWin;
+                    szBegin = (szIdx - 2) * szWin;
                     bFound = true;
                 }
-                szEnd = szOff + szWin;
+                szEnd = (szIdx + 1) * szWin;
             } else {
                 s32Run = 0;
             }
@@ -289,9 +324,16 @@ public:
     VoiceCloneImpl(const VoiceCloneConfig& stClone, const AudioCaptureConfig& stAudio,
                    const VadConfig& stVad, const AsrConfig& stAsr)
         : m_stClone(stClone), m_stVad(stVad), m_stAsr(stAsr) {
+        size_t szNeed = 0;
+
         m_s32Rate = (0 < stAudio.m_s32SampleRate) ? stAudio.m_s32SampleRate : 16000;
         m_szTarget = static_cast<size_t>(m_s32Rate) *
                      static_cast<size_t>(std::max(1, stClone.m_s32RecordSeconds));
+        // 够一次参考音（含余量）就提前收工，不必等满 record_seconds
+        szNeed = static_cast<size_t>(static_cast<float>(m_s32Rate) *
+                                     (std::max(0.8F, stClone.m_f32MaxRefSeconds) + kOnsetMarginMs / 1000.0F));
+        m_szEnough = std::max(szNeed, static_cast<size_t>(m_s32Rate) * kMinReferenceMs / 1000);
+        m_szEnough = std::min(m_szEnough, m_szTarget);
     }
 
     /**
@@ -313,8 +355,14 @@ public:
 
         m_vecBuf.clear();
         m_vecBuf.reserve(m_szTarget);
+        m_szScan = 0;
+        m_szOnset = kNoPos;
+        m_szVoicedEnd = 0;
+        m_s32Run = 0;
         m_bDone = false;
         m_bRecording = true;
+        logMessage(LogLevel::NAWA_LOG_LEVEL_INFO, "[voice] recording start (target %.1fs)",
+                   static_cast<double>(m_szTarget) / static_cast<double>(m_s32Rate));
         return;
     }
 
@@ -341,6 +389,50 @@ public:
             // 录满就自动停：之后时钟继续走也不会再收，避免参考音越录越长
             m_bRecording = false;
             m_bDone = true;
+        } else {
+            scanSpeechLocked();
+        }
+        return;
+    }
+
+    /**
+     * @fn scanSpeechLocked
+     * @brief 边录边找起音，语音够长就提前结束
+     * @return 无
+     * @details 用户读完参考句就停，不必等满 record_seconds；也只有这里能知道「说话已经结束」，
+     *          否则晚开口的人会被窗口截断。调用方需已持有 m_muBuf
+     */
+    void scanSpeechLocked() {
+        const size_t szWin = std::max<size_t>(1, static_cast<size_t>(m_s32Rate) * 20 / 1000);
+        double f64Sum = 0.0;
+
+        while (m_szScan + szWin <= m_vecBuf.size() && false == m_bDone.load()) {
+            f64Sum = 0.0;
+            for (size_t szI = m_szScan; szI < m_szScan + szWin; ++szI) {
+                f64Sum += static_cast<double>(m_vecBuf[szI]) * m_vecBuf[szI];
+            }
+            if (std::sqrt(f64Sum / static_cast<double>(szWin)) > kOnsetRms) {
+                ++m_s32Run;
+                // 连续 3 窗（60 ms）才算起音，避免环境里的一下响声被当成开口
+                if (kNoPos == m_szOnset && m_s32Run >= 3) {
+                    m_szOnset = m_szScan - 2 * szWin;
+                    logMessage(LogLevel::NAWA_LOG_LEVEL_INFO, "[voice] speech onset at %.2fs",
+                               static_cast<double>(m_szOnset) / static_cast<double>(m_s32Rate));
+                }
+                if (kNoPos != m_szOnset) {
+                    m_szVoicedEnd = m_szScan + szWin;
+                }
+                if (kNoPos != m_szOnset && (m_szVoicedEnd - m_szOnset) >= m_szEnough) {
+                    logMessage(LogLevel::NAWA_LOG_LEVEL_INFO, "[voice] speech enough: %.2fs",
+                               static_cast<double>(m_szVoicedEnd - m_szOnset) /
+                                   static_cast<double>(m_s32Rate));
+                    m_bRecording = false;
+                    m_bDone = true;
+                }
+            } else {
+                m_s32Run = 0;
+            }
+            m_szScan += szWin;
         }
         return;
     }
@@ -381,8 +473,15 @@ public:
         }
         s64BeginMs = nowMs();
         vecTrimmed = trimSilence(vecBuf, m_s32Rate);
-        logMessage(LogLevel::NAWA_LOG_LEVEL_DEBUG, "[voice] record buffer %zu -> %zu samples",
-                   vecBuf.size(), vecTrimmed.size());
+        logMessage(LogLevel::NAWA_LOG_LEVEL_INFO,
+                   "[voice] record %.2fs peak=%.4f -> trimmed %.2fs", 
+                   static_cast<double>(vecBuf.size()) / static_cast<double>(m_s32Rate),
+                   bufferPeak(vecBuf),
+                   static_cast<double>(vecTrimmed.size()) / static_cast<double>(m_s32Rate));
+        if (true == vecBuf.empty()) {
+            stRet.m_sError = "没收到麦克风数据，检查音频采集是否被占用";
+            return stRet;
+        }
         if (vecTrimmed.size() < static_cast<size_t>(m_s32Rate) * kMinReferenceMs / 1000) {
             stRet.m_sError = "录音太短或没听到声音";
             return stRet;
@@ -600,6 +699,11 @@ private:
     AsrConfig m_stAsr;
     int32_t m_s32Rate = 16000;
     size_t m_szTarget = 0;
+    size_t m_szEnough = 0;
+    size_t m_szScan = 0;
+    size_t m_szOnset = kNoPos;
+    size_t m_szVoicedEnd = 0;
+    int32_t m_s32Run = 0;
     mutable std::mutex m_muBuf;
     std::vector<float> m_vecBuf;
     std::atomic<bool> m_bRecording{false};

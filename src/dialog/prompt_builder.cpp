@@ -29,9 +29,8 @@ const char* const kIntentContract =
     "其他情况填 null。\n"
     "没有可用工具时，不要使用 request_action，也不要输出 tool 步骤。";
 
-/// 音色克隆的默认参考句：够长、全是常用字，识别与克隆都稳
-const char* const kClonePromptText =
-    "你好，我是 nawa，很高兴认识你。今天天气不错，我们聊聊天吧。";
+/// 音色克隆的默认参考句：参考音只截前 1 秒，句子要短到一口气念完
+const char* const kClonePromptText = "你好，我是 nawa。";
 
 }  // namespace
 
@@ -69,10 +68,11 @@ std::string voiceToolsHintText(const std::string& sPromptText) {
 
     sRet += "- clone_voice: 录一段用户的声音，克隆成 nawa 的新音色。用户明确要求"
             "「学我说话 / 用我的声音说 / 换个像我一样的音色」时才用。\n"
-            "  用法：act=request_action，slots.action=\"clone_voice\"，plan 里先放一个 speak "
-            "步骤请用户原样朗读下面这句参考句，再放一个 tool 步骤 "
+            "  用法：act=request_action，slots.action=\"clone_voice\"，plan 里放一个 tool 步骤 "
             "{\"op\":\"tool\",\"name\":\"clone_voice\",\"args\":{}}。\n"
-            "  参考句：「" + sPrompt + "」\n";
+            "  参考句由系统自己播报并紧接着开始录音，不要在 reply 或 speak 步骤里念参考句"
+            "「" + sPrompt + "」，也不要在录之前先让用户读。\n"
+            "  reply 只说一句开场，例如「我这就听您说」。\n";
     sRet += "- reset_voice: 取消克隆音色，恢复默认声音。用户要求「换回原来的声音」时用，"
             "slots.action=\"reset_voice\"，plan 里放一个 tool 步骤 "
             "{\"op\":\"tool\",\"name\":\"reset_voice\",\"args\":{}}。\n";

@@ -39,6 +39,7 @@
 #include "nawa/dialog/intent.h"
 #include "nawa/dialog/itts.h"
 #include "nawa/dialog/ivoice_clone.h"
+#include "nawa/dialog/prompt_builder.h"
 #include "nawa/dialog/voice_profile.h"
 #include "nawa/dialog/speech_echo.h"
 #include "nawa/io/frame_source.h"
@@ -528,7 +529,14 @@ std::string handleVoiceTool(const std::string& sName, nawa::IVoiceCloneService* 
             break;
         }
         if ("clone_voice" == sName) {
+            const std::string& sCfgPrompt = stCfg.m_stInteraction.m_stVoiceClone.m_sPromptText;
+            const std::string sPrompt = sCfgPrompt.empty()
+                                            ? std::string(nawa::defaultClonePromptText())
+                                            : sCfgPrompt;
+
             s32RecordMs = std::max(1, stCfg.m_stInteraction.m_stVoiceClone.m_s32RecordSeconds) * 1000;
+            // 参考句由这里念：念完立刻开录，用户跟着念就正好落在录音窗口里
+            pDialog->announce("请跟着我说：" + sPrompt);
             bRecording = true;
             pClone->beginRecord();
             s64StartMs = nowMs();

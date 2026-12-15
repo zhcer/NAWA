@@ -2539,8 +2539,9 @@ build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out ou
 |---|---|---|
 | 意图判定 | `prompt_builder.cpp` `voiceToolsHintText` | `voice_clone.enabled` 时把 `clone_voice` / `reset_voice` 两个工具写进 system 的「可用工具」段，并附上引导朗读的参考句 |
 | 工具执行 | `dialog_engine.cpp` `runTools` | 播报完 reply 与 plan 里的 speak 步骤后，同步调用 `ToolHandler`；回调返回的文本紧接着播报（所以结果是系统说的，不是 LLM 编的） |
-| 录音 | `audio_track.cpp` `m_fnPcm` 旁路 | 采集线程把 16k PCM 直接送 `IVoiceCloneService::acceptPcm`，不干扰 ASR；录满 `record_seconds` 自动停 |
-| 参考文本 | `voice_clone.cpp` `transcribe` | 复用 SenseVoice（与 ASR 同一条链路），首尾静音按 0.008 阈值裁掉 |
+| 念参考句 | `IDialogEngine::announce` | 工具回调里**由系统自己念**「请跟着我说：<参考句>」，念完立刻开录；LLM 不再负责念参考句 |
+| 录音 | `audio_track.cpp` `m_fnPcm` 旁路 | 采集线程把 16k PCM 直接送 `IVoiceCloneService::acceptPcm`，不干扰 ASR；`scanSpeechLocked` 边录边找起音（20 ms 窗 RMS > 0.005 连续 3 窗），语音够 `max_reference_seconds + 0.4 s` 就提前收工，`record_seconds` 只是兜底上限 |
+| 参考文本 | `voice_clone.cpp` `transcribe` | 复用 SenseVoice（与 ASR 同一条链路），首尾静音按**自适应**阈值裁掉（窗 RMS 阈值 = max(0.002, 0.2 × 整段最大窗 RMS)，整段峰值低于 0.004 才算没听到人声） |
 | 档案 | `voice_profile.cpp` | `out/voice/voice_profile.json` + `voice_reference.wav`；启动时自动叠加，参考音丢了按无档案处理 |
 | 热替换 | `IDialogEngine::updateTtsConfig` | 置脏标志，下一回合开始前在对话线程重建 TTS（切到 `sherpa + zipvoice`） |
 
@@ -2550,8 +2551,10 @@ build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out ou
 "voice_clone": {
   "enabled": true,
   "model_dir": "models/tts/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia",
-  "profile_dir": "out/voice",
+  "profile_dir": "configs/voice",
   "record_seconds": 5,
+  "max_reference_seconds": 1.0,
+  "startup": "clone",
   "prompt_text": ""
 }
 ```
@@ -2560,9 +2563,13 @@ build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out ou
 
 - **录参考音期间必须抑制对话提交**：用户读参考句会被 ASR 识别成一句话，
   `main.cpp` 用 `bVoiceRecording` 把观测回调直接短路，否则克隆完会多出一轮「你好，我是 nawa」的回复。
-- **工具步骤必须排在播报之后**：先让用户听到「请跟读这句」，再开录，否则参考音里混进 TTS 自己的声音。
-- 参考句默认给了固定文本（`defaultClonePromptText`），引导 LLM 先念出来再录；
-  录音前先说话、录音时静音，这样参考音里只有用户本人。
+- **参考句必须由工具自己念**（`IDialogEngine::announce`）：早期版本让 LLM 在 plan 的 speak 步骤里念，
+  结果用户听到句子就跟着读完，等 TTS 播完再开录时窗口里只剩静音，每次都是「录音太短或没听到声音」。
+  现在 tool 自己 announce → 立刻 beginRecord，用户跟读正好落在窗口里。
+- 参考句要短：参考音只取前 `max_reference_seconds`（默认 1 s），
+  默认参考句是「你好，我是 nawa。」（6 音节能一口气念完）。
+- 录音失败要在日志里分清原因，`finishRecord` 打 `[voice] record <时长> peak=<峰值> -> trimmed <时长>`：
+  peak 接近 0 = 没收到数据/麦克风静音；peak 正常但 trimmed 为 0 = 阈值判成静音；`speech onset/speech enough` 记起音与提前收工点。
 - `reset_voice` 用启动时的 TTS 配置基线的副本（`stTtsBase`）恢复，不会残留 zipvoice 的路径。
 - 诊断：`nawa_demo --config configs\local.json --clone models\test_wavs\zh.wav --tts "试听文本" --tts-out out\x.wav`
   走「wav → 参考文本 → 档案 → 克隆音色合成」，不经过麦克风；之后 `--tts "<文本>"` 会自动沿用已有档案。
