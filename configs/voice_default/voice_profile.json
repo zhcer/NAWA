@@ -1,0 +1,6 @@
+{
+  "created_ms": 207228774,
+  "model_dir": "models/tts/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia",
+  "reference_audio": "voice_reference.wav",
+  "reference_text": "你好，我是那娃，很高兴认识你。"
+}
