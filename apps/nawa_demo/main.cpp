@@ -952,8 +952,15 @@ int main(int argc, char** argv) {
     std::vector<std::string> vecUtf8Args;
     std::vector<char*> vecArgv;
     int32_t s32ArgIdx = 0;
+    UINT u32OldOutputCp = 0;
 
     do {
+        // 控制台按 UTF-8 输出：源码与日志都是 UTF-8，控制台默认 GBK 会把中文打成乱码。
+        // 重定向到文件/管道时字节不变，不受影响；退出前还原，别把用户的窗口改脏
+        u32OldOutputCp = GetConsoleOutputCP();
+        if (0 < u32OldOutputCp && CP_UTF8 != u32OldOutputCp) {
+            SetConsoleOutputCP(CP_UTF8);
+        }
         // 命令行先统一成 UTF-8，避免中文参数在 GBK 控制台下把进程 abort
         vecUtf8Args.reserve(static_cast<size_t>(argc));
         for (s32ArgIdx = 0; s32ArgIdx < argc; ++s32ArgIdx) {
@@ -2071,6 +2078,9 @@ int main(int argc, char** argv) {
         CoUninitialize();
     }
     NAWA_LOGD("teardown: com released");
+    if (0 < u32OldOutputCp) {
+        SetConsoleOutputCP(u32OldOutputCp);  // 还原控制台代码页
+    }
 
     // 显式清理已经完成，直接结束进程：第三方运行时（Media Foundation /
     // ONNX Runtime）的 CRT 退出处理在部分环境下会死锁，跳过 CRT atexit。
