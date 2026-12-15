@@ -201,9 +201,12 @@
     },
     "voice_clone": {
       "enabled": true,
+      "model_dir": "models/tts/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia",
       "startup": "auto",
       "profile_dir": "configs/voice",
-      "max_reference_seconds": 1.0
+      "record_seconds": 5,
+      "max_reference_seconds": 1.0,
+      "prompt_text": "你好，我是 nawa。"
     }
   }
 }
