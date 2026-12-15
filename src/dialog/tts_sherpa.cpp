@@ -964,6 +964,7 @@ bool synthesizeToWav(const TtsConfig& stCfg, const std::string& sText,
     SherpaTts stTts;
     std::vector<float> vecSamples;
     int32_t s32Rate = 0;
+    std::error_code ecErr;
 
     do {
         if (false == stTts.init(stCfg, sErr)) {
@@ -973,6 +974,9 @@ bool synthesizeToWav(const TtsConfig& stCfg, const std::string& sText,
             sErr = "generate failed";
             break;
         }
+        // sherpa 的写 wav 不会建目录，out\ 这种刚克隆出来不存在的目录要先建好
+        std::filesystem::create_directories(
+            std::filesystem::u8path(sWavPath).parent_path(), ecErr);
         if (0 == SherpaOnnxWriteWave(vecSamples.data(), static_cast<int32_t>(vecSamples.size()),
                                      s32Rate, sWavPath.c_str())) {
             sErr = "write wav failed: " + sWavPath;

@@ -301,8 +301,14 @@ Invoke-Download `
     -MinBytes 500000
 
 # --- 4. sherpa-onnx 静态库（放 C:\deps，不入库；Debug/Release 两套 CRT） ---
+# 本地已装好就不用联网：Release + Debug 两套库与头文件都在才跳过（-Force 强制重下）
+$sherpaReady = (Test-Path (Join-Path $sherpaDir "include\sherpa-onnx\c-api\c-api.h")) -and
+               (Test-Path (Join-Path $sherpaDir "lib\sherpa-onnx-c-api.lib")) -and
+               (Test-Path (Join-Path $deps "sherpa-onnx-debug\lib\sherpa-onnx-c-api.lib"))
 if ($SkipSherpa -or $SkipAsr) {
     Write-Host "[skip ] sherpa-onnx (-SkipSherpa/-SkipAsr)"
+} elseif ($sherpaReady -and (-not $Force)) {
+    Write-Host ("[skip ] sherpa-onnx (+debug) already installed at " + $sherpaDir)
 } else {
     $asset = Invoke-GitHubAsset -Repo "k2-fsa/sherpa-onnx" -Pattern "*win-x64-static-MD-Release-lib.tar.bz2"
     $pkg = Join-Path $deps $asset.name
