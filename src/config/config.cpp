@@ -272,6 +272,7 @@ void parseInteraction(const Json& jNode, InteractionConfig& stCfg) {
         readValue(jClone, "enabled", stCfg.m_stVoiceClone.m_bEnabled);
         readValue(jClone, "model_dir", stCfg.m_stVoiceClone.m_sModelDir);
         readValue(jClone, "profile_dir", stCfg.m_stVoiceClone.m_sProfileDir);
+        readValue(jClone, "default_profile_dir", stCfg.m_stVoiceClone.m_sDefaultProfileDir);
         readValue(jClone, "record_seconds", stCfg.m_stVoiceClone.m_s32RecordSeconds);
         readValue(jClone, "max_reference_seconds", stCfg.m_stVoiceClone.m_f32MaxRefSeconds);
         readValue(jClone, "prompt_text", stCfg.m_stVoiceClone.m_sPromptText);
@@ -377,6 +378,7 @@ Json interactionToJson(const InteractionConfig& stCfg) {
     jRet["voice_clone"] = {{"enabled", stCfg.m_stVoiceClone.m_bEnabled},
                            {"model_dir", stCfg.m_stVoiceClone.m_sModelDir},
                            {"profile_dir", stCfg.m_stVoiceClone.m_sProfileDir},
+                           {"default_profile_dir", stCfg.m_stVoiceClone.m_sDefaultProfileDir},
                            {"record_seconds", stCfg.m_stVoiceClone.m_s32RecordSeconds},
                            {"max_reference_seconds", stCfg.m_stVoiceClone.m_f32MaxRefSeconds},
                            {"prompt_chars",

@@ -346,6 +346,24 @@ public:
     }
 
     /**
+     * @fn loadDefault
+     * @brief 读取仓库自带的默认档案
+     * @return 档案
+     */
+    VoiceProfile loadDefault() const override {
+        return loadVoiceProfile(defaultProfilePath());
+    }
+
+    /**
+     * @fn defaultProfilePath
+     * @brief 仓库自带默认档案的路径
+     * @return 路径
+     */
+    std::string defaultProfilePath() const override {
+        return voiceProfilePath(m_stClone.m_sDefaultProfileDir);
+    }
+
+    /**
      * @fn beginRecord
      * @brief 开始录制
      * @return 无

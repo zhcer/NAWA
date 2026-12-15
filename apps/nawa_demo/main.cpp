@@ -567,10 +567,18 @@ std::string handleVoiceTool(const std::string& sName, nawa::IVoiceCloneService* 
             NAWA_LOGI("voice clone applied: %s", stRes.m_stProfile.m_sReferenceText.c_str());
             sRet = "好了，我记住你的声音了，接下来就用你的音色说话。";
         } else if ("reset_voice" == sName) {
+            nawa::VoiceProfile stDefault = pClone->loadDefault();
+
             pClone->clearProfile();
-            pDialog->updateTtsConfig(stTtsBase);
-            stCfg.m_stInteraction.m_stTts = stTtsBase;
-            NAWA_LOGI("voice clone reset: back to default voice");
+            // 删掉个人档案后回到「默认音色」：有仓库自带的默认参考音就用它，没有才回配置里的内置音色
+            stTts = stTtsBase;
+            if (true == stDefault.m_bValid) {
+                nawa::applyCloneVoiceConfig(stTts, stDefault);
+            }
+            pDialog->updateTtsConfig(stTts);
+            stCfg.m_stInteraction.m_stTts = stTts;
+            NAWA_LOGI("voice clone reset: back to default voice (shipped_default=%s)",
+                      (true == stDefault.m_bValid) ? "yes" : "no");
             sRet = "好的，我换回原来的声音了。";
         }
     } while (0);
@@ -1075,6 +1083,10 @@ int main(int argc, char** argv) {
                 nawa::VoiceProfile stProfile = nawa::loadVoiceProfile(
                     nawa::voiceProfilePath(stCfg.m_stInteraction.m_stVoiceClone.m_sProfileDir));
 
+                if (false == stProfile.m_bValid) {
+                    stProfile = nawa::loadVoiceProfile(nawa::voiceProfilePath(
+                        stCfg.m_stInteraction.m_stVoiceClone.m_sDefaultProfileDir));
+                }
                 if (true == stProfile.m_bValid) {
                     nawa::applyCloneVoiceConfig(stTts, stProfile);
                 }
@@ -1222,6 +1234,14 @@ int main(int argc, char** argv) {
                 "builtin" != stCfg.m_stInteraction.m_stVoiceClone.m_sStartupVoice) {
                 nawa::VoiceProfile stProfile = upVoiceClone->loadSaved();
 
+                // 个人档案缺失/失效 → 退回仓库自带的默认参考音（configs/voice_default）
+                if (false == stProfile.m_bValid) {
+                    stProfile = upVoiceClone->loadDefault();
+                    if (true == stProfile.m_bValid) {
+                        NAWA_LOGI("voice: no personal profile, using shipped default (%s)",
+                                  upVoiceClone->defaultProfilePath().c_str());
+                    }
+                }
                 if (true == stProfile.m_bValid) {
                     nawa::applyCloneVoiceConfig(stCfg.m_stInteraction.m_stTts, stProfile);
                     NAWA_LOGI("voice: startup=clone, profile applied (ref=%s, audio=%s)",

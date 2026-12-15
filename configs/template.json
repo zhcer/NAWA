@@ -204,6 +204,7 @@
       "model_dir": "models/tts/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia",
       "startup": "auto",
       "profile_dir": "configs/voice",
+      "default_profile_dir": "configs/voice_default",
       "record_seconds": 5,
       "max_reference_seconds": 1.0,
       "prompt_text": "你好，我是娜娃，很高兴认识你。"

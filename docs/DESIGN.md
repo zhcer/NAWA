@@ -2552,6 +2552,7 @@ build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out ou
   "enabled": true,
   "model_dir": "models/tts/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia",
   "profile_dir": "configs/voice",
+  "default_profile_dir": "configs/voice_default",
   "record_seconds": 5,
   "max_reference_seconds": 1.0,
   "startup": "clone",
@@ -2561,6 +2562,10 @@ build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out ou
 
 要点与坑：
 
+- **两级档案**：`profile_dir`（`configs/voice`，个人录音，`gitignore` 不入库）优先；
+  缺失/失效时回退 `default_profile_dir`（`configs/voice_default`，**入库**，仓库自带默认参考音）。
+  `reset_voice` 也是回退到这一级，所以「换回原来的声音」= 默认参考音，而不是 kokoro sid=57。
+  `startup=builtin` 时两级都不用，只用配置里的 family/model_dir/sid。
 - **录参考音期间必须抑制对话提交**：用户读参考句会被 ASR 识别成一句话，
   `main.cpp` 用 `bVoiceRecording` 把观测回调直接短路，否则克隆完会多出一轮「你好，我是娜娃」的回复。
 - **参考句必须由工具自己念**（`IDialogEngine::announce`）：早期版本让 LLM 在 plan 的 speak 步骤里念，

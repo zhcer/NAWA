@@ -50,6 +50,21 @@ public:
     virtual VoiceProfile loadSaved() const = 0;
 
     /**
+     * @fn loadDefault
+     * @brief 读取仓库自带的默认音色档案
+     * @return 档案；未配置默认档案或参考音丢失时 m_bValid = false
+     * @details 个人档案缺失时的回退：新克隆仓库开箱就带一份默认参考音
+     */
+    virtual VoiceProfile loadDefault() const = 0;
+
+    /**
+     * @fn defaultProfilePath
+     * @brief 仓库自带默认档案的路径
+     * @return 路径；未配置时为空串
+     */
+    virtual std::string defaultProfilePath() const = 0;
+
+    /**
      * @fn beginRecord
      * @brief 开始录制（清空缓冲，准备接收 acceptPcm）
      * @return 无
