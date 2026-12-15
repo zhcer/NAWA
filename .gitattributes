@@ -1,0 +1,3 @@
+# 模型资产按原始字节处理：lexicon/tokens 被 CRLF 化后 sherpa 解析会失败
+# （windows 上 core.autocrlf=true 会把文本文件的行尾改写）
+models/** -text

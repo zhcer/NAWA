@@ -6,8 +6,9 @@
 #        .\scripts\fetch_models.ps1 -Proxy ""        # 强制直连
 #        .\scripts\fetch_models.ps1 -Force           # 重新下载/导出
 #        .\scripts\fetch_models.ps1 -Check           # 只检查，不下载
-#        .\scripts\fetch_models.ps1 -SkipAsr -SkipYolo
-# @note  模型一律不入库（体积/许可），本脚本是唯一的模型来源。
+#        .\scripts\fetch_models.ps1 -SkipAsr -SkipYolo -SkipTts
+# @note  小模型与切片随仓库提供（开箱即用），本脚本负责「拼装切片 + 补齐缺失的下载项」。
+#        超 100MB 的权重按 80MB 切成 *.part1..N 入库，克隆后本地拼装并校验 SHA256（无需联网）。
 #        目标布局：
 #          models\coco80.names                      (随 git 提供，脚本不下载)
 #          models\yolo26n.onnx                      (官方 .pt 导出)
@@ -48,6 +49,32 @@ $exportVenv = Join-Path $deps "nawa-export-venv"
 # SenseVoice int8 权重的原始大小与摘要（切片拼装后必须完全一致）
 $SenseVoiceSize = 239233841
 $SenseVoiceSha256 = "C71F0CE00BEC95B07744E116345E33D8CBBE08CEF896382CF907BF4B51A2CD51"
+
+# 切片入库的 TTS 权重：克隆后本地拼装（无需联网），拼完删除切片（-KeepParts 可保留）
+# 单文件超 Gitee 100MB 上限的两个 onnx 才需要切片，其余直接入库
+$TtsSlices = @(
+    @{ Target = "tts\kokoro-int8-multi-lang-v1_1\model.int8.onnx";
+       Parts = @("tts\kokoro-int8-multi-lang-v1_1\model.int8.onnx.part1",
+                 "tts\kokoro-int8-multi-lang-v1_1\model.int8.onnx.part2");
+       Size = 114203914;
+       Sha256 = "05D793700B0B507F760C183C0E39BDD6A97B43D32FDC7BF7B54A5179F1B11222" },
+    @{ Target = "tts\sherpa-onnx-zipvoice-distill-int8-zh-en-emilia\decoder.int8.onnx";
+       Parts = @("tts\sherpa-onnx-zipvoice-distill-int8-zh-en-emilia\decoder.int8.onnx.part1",
+                 "tts\sherpa-onnx-zipvoice-distill-int8-zh-en-emilia\decoder.int8.onnx.part2");
+       Size = 124657100;
+       Sha256 = "3CC2E08A96610D7EA1B227398E97CDBBE0414499741D3AEC0B8113DB2A2AB251" }
+)
+
+# 首片路径 -> 目标名（-Check 用它判断「切片在本地」）
+$SliceFirstPart = @{}
+$SlicePartsOf = @{}
+$SlicePartsOf["sensevoice.int8.onnx"] = @("sensevoice.int8.onnx.part1",
+        "sensevoice.int8.onnx.part2", "sensevoice.int8.onnx.part3")
+$SliceFirstPart["sensevoice.int8.onnx"] = "sensevoice.int8.onnx.part1"
+foreach ($slice in $TtsSlices) {
+    $SlicePartsOf[$slice.Target] = $slice.Parts
+    $SliceFirstPart[$slice.Target] = $slice.Parts[0]
+}
 
 # 还原目标清单：文件名必须与之一致
 $expectFiles = @(
@@ -93,8 +120,8 @@ if ($Check) {
         $path = Join-Path $models $name
         if (Test-Path $path) {
             "{0,-38} OK      {1,12:N0} bytes" -f $name, (Get-Item $path).Length | Write-Host
-        } elseif (($name -eq "sensevoice.int8.onnx") -and
-                  (Test-Path (Join-Path $models "sensevoice.int8.onnx.part1"))) {
+        } elseif ($SliceFirstPart.ContainsKey($name) -and
+                  (Test-Path (Join-Path $models $SliceFirstPart[$name]))) {
             "{0,-38} MISSING (切片在本地，去掉 -Check 会自动拼装)" -f $name | Write-Host
             $missing += 1
         } else {
@@ -143,6 +170,58 @@ function Invoke-Download {
     }
     Move-Item -Force $part $OutFile
     Write-Host ("[ ok  ] {0} ({1:N0} bytes)" -f $name, (Get-Item $OutFile).Length)
+}
+
+# 切片拼装：拼完校验大小与 SHA256，校验通过才删除切片（-KeepParts 可保留）
+function Join-Slices {
+    param([string]$Target, [string[]]$Parts, [int64]$Size, [string]$Sha256, [string]$Label)
+
+    $outStream = [System.IO.File]::Create($Target)
+    try {
+        foreach ($part in $Parts) {
+            $inStream = [System.IO.File]::OpenRead($part)
+            try { $inStream.CopyTo($outStream) } finally { $inStream.Dispose() }
+            Write-Host ("[join ]   + " + (Split-Path -Leaf $part))
+        }
+    } finally {
+        $outStream.Dispose()
+    }
+    $len = (Get-Item $Target).Length
+    $hash = (Get-FileHash $Target -Algorithm SHA256).Hash
+    if ($len -ne $Size -or $hash -ne $Sha256) {
+        Remove-Item $Target -Force
+        throw ("slice assembly failed: " + $Label + " size=" + $len + " sha256=" + $hash)
+    }
+    Write-Host ("[ok  ] {0} ({1:N0} bytes, sha256 校验通过)" -f $Label, $len)
+
+    if (-not $KeepParts) {
+        foreach ($part in $Parts) { Remove-Item $part -Force }
+        Write-Host ("[clean] 已删除切片（-KeepParts 可保留）：" + (Split-Path -Leaf $Label))
+        $relParts = @()
+        foreach ($part in $Parts) {
+            $relParts += ("models/" + ($part.Replace($models + "\", "").Replace("\", "/")))
+        }
+        if ($models -eq (Join-Path $root "models")) {
+            Set-SkipWorktree -RelPaths $relParts
+        }
+    }
+}
+
+# 给刚删除的切片打 skip-worktree，让 git status 保持干净；未入库的切片跳过（不会报错中断）
+function Set-SkipWorktree {
+    param([string[]]$RelPaths)
+
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    & git -C $root update-index --skip-worktree @RelPaths 2>$null | Out-Null
+    $ok = ($LASTEXITCODE -eq 0)
+    $ErrorActionPreference = $prev
+    if ($ok) {
+        Write-Host "[clean] 已对切片设置 skip-worktree，git status 不会显示删除"
+        Write-Host ("[clean] 需要恢复切片：git update-index --no-skip-worktree " + ($RelPaths -join " ") + " ; git checkout -- models/")
+    } else {
+        Write-Host "[clean] 切片尚未入库，跳过 skip-worktree"
+    }
 }
 
 function Invoke-GitHubAsset {
@@ -320,9 +399,7 @@ if ($SkipAsr) {
         Write-Host "[clean] 已删除切片 part1..3（-KeepParts 可保留）"
         # 切片是入库文件，删除后让 git status 保持干净；恢复方法写进提示
         if ($models -eq (Join-Path $root "models")) {
-            & git -C $root update-index --skip-worktree @relParts 2>$null
-            Write-Host "[clean] 已对这些路径设置 skip-worktree，git status 不会显示删除"
-            Write-Host ("[clean] 需要恢复切片：git update-index --no-skip-worktree " + ($relParts -join " ") + " ; git checkout -- models/")
+            Set-SkipWorktree -RelPaths $relParts
         }
     }
 } else {
@@ -349,23 +426,50 @@ if ($SkipAsr) {
     Remove-Item $asrTmp -Recurse -Force
 }
 
-# --- 4. TTS 模型：kokoro（主选）/ piper（最轻）/ zipvoice（音色克隆） ---
+# --- 4. TTS 模型：kokoro（默认音色）/ piper（最轻）/ zipvoice（音色克隆） ---
+# 小文件（kekoro 的 voices.bin / lexicon、zipvoice 的 encoder / vocos、piper 整个目录）随仓库提供，
+# 超 100MB 的 model.int8.onnx 与 decoder.int8.onnx 按 80MB 切成 *.part1..2 入库，这里本地拼装
 $ttsRoot = Join-Path $models "tts"
 if ($SkipTts) {
     Write-Host "[skip ] tts models (-SkipTts)"
 } else {
     if (-not (Test-Path $ttsRoot)) { New-Item -ItemType Directory -Path $ttsRoot | Out-Null }
+
+    # 4a. 切片拼装（仓库自带切片，无需联网）
+    foreach ($slice in $TtsSlices) {
+        $target = Join-Path $models $slice.Target
+        if ((Test-Path $target) -and (-not $Force)) {
+            Write-Host ("[skip ] " + $slice.Target + " (已拼装)")
+            continue
+        }
+        $parts = @()
+        $missingParts = @()
+        foreach ($p in $slice.Parts) {
+            $full = Join-Path $models $p
+            $parts += $full
+            if (-not (Test-Path $full)) { $missingParts += $p }
+        }
+        if ($missingParts.Count -gt 0) {
+            Write-Host ("[warn ] 缺切片，跳过拼装: " + ($missingParts -join ", "))
+            continue
+        }
+        Write-Host ("[join ] " + $slice.Target)
+        Join-Slices -Target $target -Parts $parts -Size $slice.Size -Sha256 $slice.Sha256 `
+            -Label $slice.Target
+    }
+
+    # 4b. 缺主文件才联网下载（切片齐了就不用下，实现「克隆即可跑」）
     $ttsPkgs = @(
-        @{ Name = "kokoro-int8-multi-lang-v1_1";
+        @{ Name = "kokoro-int8-multi-lang-v1_1"; Key = "model.int8.onnx";
            File = "kokoro-int8-multi-lang-v1_1.tar.bz2"; Min = 100000000 },
-        @{ Name = "vits-piper-zh_CN-xiao_ya-medium-int8";
+        @{ Name = "vits-piper-zh_CN-xiao_ya-medium-int8"; Key = "zh_CN-xiao_ya-medium.onnx";
            File = "vits-piper-zh_CN-xiao_ya-medium-int8.tar.bz2"; Min = 10000000 },
-        @{ Name = "sherpa-onnx-zipvoice-distill-int8-zh-en-emilia";
+        @{ Name = "sherpa-onnx-zipvoice-distill-int8-zh-en-emilia"; Key = "decoder.int8.onnx";
            File = "sherpa-onnx-zipvoice-distill-int8-zh-en-emilia.tar.bz2"; Min = 100000000 }
     )
     foreach ($pkg in $ttsPkgs) {
         $dir = Join-Path $ttsRoot $pkg.Name
-        if ((Test-Path $dir) -and (-not $Force)) {
+        if ((Test-Path (Join-Path $dir $pkg.Key)) -and (-not $Force)) {
             Write-Host ("[skip ] tts\" + $pkg.Name)
             continue
         }

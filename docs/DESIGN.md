@@ -2506,23 +2506,21 @@ build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out ou
 | ASR | `models/sensevoice.int8.onnx.part1..3` + `sensevoice.tokens.txt` | ~228 MB | ✅ 切片入库（脚本本地拼装并校验 SHA256） | sherpa-onnx 模型库 |
 | 流式 ASR（可选） | 另行下载 zipformer 模型 | ~70~220 MB | ❌ fetch | sherpa-onnx 模型库 |
 | 目标检测 | `models/yolo26n.onnx`（已有） | 9.4 MB | ✅ 已入 | Ultralytics 导出（见 11.6） |
-| TTS（最轻） | `models/tts/vits-piper-zh_CN-xiao_ya-medium-int8/` | 20 MB | ❌ fetch（`-SkipTts` 可跳过） | sherpa-onnx tts-models release |
-| TTS（主选） | `models/tts/kokoro-int8-multi-lang-v1_1/` | 167 MB（onnx 109 MB + voices 51 MB） | ❌ fetch | sherpa-onnx tts-models release |
-| TTS（音色克隆） | `models/tts/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia/` | 285 MB（含 `vocos_24khz.onnx` 52 MB） | ❌ fetch | sherpa-onnx tts-models + vocoder-models release |
+| TTS（默认音色） | `models/tts/kokoro-int8-multi-lang-v1_1/`（`model.int8.onnx.part1..2` + `voices.bin` + `lexicon-zh.txt` + 3 个 fst + `tokens.txt`） | 162 MB | ✅ 切片入库（`model.int8.onnx` 109 MB 超单文件上限） | sherpa-onnx tts-models release |
+| TTS（音色克隆） | `models/tts/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia/`（`decoder.int8.onnx.part1..2` + `encoder.int8.onnx` + `vocos_24khz.onnx` + `lexicon.txt` + `tokens.txt`） | 178 MB | ✅ 切片入库（`decoder.int8.onnx` 119 MB 超上限） | sherpa-onnx tts-models + vocoder-models release |
+| TTS（最轻，备选） | `models/tts/vits-piper-zh_CN-xiao_ya-medium-int8/` | 20 MB | ✅ 已入 | sherpa-onnx tts-models release |
 
-**策略**
+**策略（开箱即用：clone 之后不需要联网）**
 
-1. **≤ 2 MB 的模型入 git**，保证 `clone` 后即可运行、结果可复现；
-   > 需在 `.gitignore` 的 `models/*.onnx` 通配下为这三个文件加白名单。
-2. **> 2 MB 的模型交给 `scripts/fetch_deps`**，按 config 里的路径按需下载到本地 `models/`；
-   开发阶段可手工下载，**不要求上传**。
-3. 每个下载条目必须记录：URL、sha256、体积、许可。`fetch_deps` 校验 sha256 后再解包。
-
-```powershell
-# 目标形态（fetch_deps 新增子命令）
-scripts\fetch_deps.cmd models --set interaction   # 下载 VAD + ASR（约 230 MB）
-scripts\fetch_deps.cmd models --set vision        # 下载 YuNet + ferplus（约 1.5 MB）
-```
+1. **单文件 ≤ 100 MB 的模型直接入库**；SenseVoice 与两个 TTS 大权重按 80 MB 切成
+   `*.part1..N` 入库，拼装产物（`*.onnx`）由 `.gitignore` 排除。
+2. **克隆后一条命令还原**：`scripts\fetch_models.ps1` 负责拼装切片（校验大小 + SHA256）
+   并补齐缺失项；切片齐全时完全不联网（`-Check` 可只看缺什么）。
+3. 下载条目必须记录：URL、sha256、体积。拼装表在 `fetch_models.ps1` 的 `$TtsSlices` / `$SenseVoiceSha256`。
+4. **模型文本资产禁止行尾转换**：`.gitattributes` 里 `models/** -text`
+   （`lexicon.txt` / `tokens.txt` 被 CRLF 化后 sherpa 解析会失败）。
+5. 不入库的附属目录：`models/tts/**/espeak-ng-data/`、`models/tts/**/dict/`、`lexicon-{gb,us}-en.txt`
+   —— sherpa-onnx v2 已不用它们（实测不装也能跑，省 ~40 MB）。
 
 ### 11.5 运行位置与资源预算
 
