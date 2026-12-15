@@ -2495,8 +2495,22 @@ build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out ou
 | ASR final | 50~180 ms | SenseVoice int8，`threads=2` |
 | 门控打分 | < 1 ms | 纯算术 |
 | LLM | 450~820 ms | DeepSeek，含网络往返 |
-| **TTS 首句合成** | **0.97~1.24 s（6~13 字）/ 2.21 s（26 字）** | zipvoice RTF≈0.85（生成几乎不比实时快），与首句字数成正比 |
+| **TTS 首句合成** | **0.62 s（首句 16 字，参考音 1 s）/ 1.24 s（参考音 3.25 s）** | zipvoice 每句重算参考音，时长随参考音长度与句长走 |
 | TTS 模型加载 | kokoro 1.5~3.5 s / zipvoice 3.6~4.1 s | **已挪到启动阶段** + `warmup`，不再压在首句上 |
+
+**参考音长度（`voice_clone.max_reference_seconds`，默认 1.0 s）** 是 zipvoice 最大的性能旋钮：
+`sherpa` 每次 `generate` 都会重采样 + 重算参考音的 mel 特征（`Creating a resampler` 那条日志），
+且解码器要背 `prompt_feat_len` 的上下文。同一句 16 字：
+
+| 参考音 | 合成耗时 | 1 字探针（每句固定成本） |
+|---|---|---|
+| 1.0 s | 617 ms | 190 ms |
+| 2.0 s | 743 ms | 285 ms |
+| 3.25 s | 1255 ms | 390 ms |
+
+代价是音色像度下降；`voice_clone` 录到后先按 20 ms 窗 RMS 找「连续 60 ms 有声」的起音点，
+再截到 `max_reference_seconds`，并**对裁剪后的音频重新做 ASR 当 `reference_text`**（保证文本与音频一致）。
+覆盖 `voice_reference.wav` 前会留一份 `.bak`。
 
 所以典型值：**说完到出声 ≈ 2.1~3.0 s**，其中首句合成占约一半、LLM 占约 1/4、VAD 尾静音占约 1/5。
 

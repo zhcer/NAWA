@@ -220,6 +220,7 @@ struct VoiceCloneConfig {
     std::string m_sModelDir = "models/tts/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia";
     std::string m_sProfileDir = "configs/voice";  // 录音与档案目录（不放 out\：那是构建产物目录）
     int32_t m_s32RecordSeconds = 5;           // 录制时长：参考音越短越不容易撞 zipvoice 的长度约束
+    float m_f32MaxRefSeconds = 1.0F;          // 参考音最长保留多少秒：zipvoice 每句都要重算参考音，越长越慢
     std::string m_sPromptText;                // 引导用户朗读的参考句；空表示用内置
     std::string m_sStartupVoice = "auto";     // 启动音色：auto=有档案用档案 | clone=强制档案 | builtin=只用配置里的音色
 };

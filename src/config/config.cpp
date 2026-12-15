@@ -273,6 +273,7 @@ void parseInteraction(const Json& jNode, InteractionConfig& stCfg) {
         readValue(jClone, "model_dir", stCfg.m_stVoiceClone.m_sModelDir);
         readValue(jClone, "profile_dir", stCfg.m_stVoiceClone.m_sProfileDir);
         readValue(jClone, "record_seconds", stCfg.m_stVoiceClone.m_s32RecordSeconds);
+        readValue(jClone, "max_reference_seconds", stCfg.m_stVoiceClone.m_f32MaxRefSeconds);
         readValue(jClone, "prompt_text", stCfg.m_stVoiceClone.m_sPromptText);
         readValue(jClone, "startup", stCfg.m_stVoiceClone.m_sStartupVoice);
     }
@@ -377,6 +378,7 @@ Json interactionToJson(const InteractionConfig& stCfg) {
                            {"model_dir", stCfg.m_stVoiceClone.m_sModelDir},
                            {"profile_dir", stCfg.m_stVoiceClone.m_sProfileDir},
                            {"record_seconds", stCfg.m_stVoiceClone.m_s32RecordSeconds},
+                           {"max_reference_seconds", stCfg.m_stVoiceClone.m_f32MaxRefSeconds},
                            {"prompt_chars",
                             static_cast<int32_t>(stCfg.m_stVoiceClone.m_sPromptText.size())},
                            {"startup", stCfg.m_stVoiceClone.m_sStartupVoice}};

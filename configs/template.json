@@ -202,7 +202,8 @@
     "voice_clone": {
       "enabled": true,
       "startup": "auto",
-      "profile_dir": "configs/voice"
+      "profile_dir": "configs/voice",
+      "max_reference_seconds": 1.0
     }
   }
 }

@@ -29,8 +29,8 @@ namespace {
 constexpr float kSilenceThreshold = 0.008F;
 /// 去静音时保留的余量（毫秒）
 constexpr int32_t kTrimMarginMs = 120;
-/// 参考音下限：太短克隆出来不像（毫秒）
-constexpr int32_t kMinReferenceMs = 1200;
+/// 参考音下限：太短克隆出来不像（毫秒）；需 ≤ voice_clone.max_reference_seconds，否则永远判太短
+constexpr int32_t kMinReferenceMs = 800;
 /// ASR 送样本的分块大小（VAD 对窗口有要求，与 asr 探针一致）
 constexpr int32_t kAsrChunk = 512;
 
@@ -193,22 +193,38 @@ bool readWavMono16(const std::string& sPath, std::vector<float>& vecSamples, int
  */
 std::vector<float> trimSilence(const std::vector<float>& vecSamples, int32_t s32Rate) {
     std::vector<float> vecRet;
+    size_t szWin = 0;
     size_t szBegin = 0;
     size_t szEnd = 0;
     size_t szMargin = 0;
+    size_t szOff = 0;
+    int32_t s32Run = 0;
     bool bFound = false;
+    double f64Sum = 0.0;
+    double f64Rms = 0.0;
 
     do {
         if (true == vecSamples.empty() || 0 >= s32Rate) {
             break;
         }
-        for (size_t szI = 0; szI < vecSamples.size(); ++szI) {
-            if (std::fabs(vecSamples[szI]) > kSilenceThreshold) {
-                if (false == bFound) {
-                    szBegin = szI;
+        // 用 20 ms 窗的 RMS 判定有声段，并要求连续 3 窗（60 ms）才算起音：
+        // 只按单点幅度阈值会被开头的点击/喷麦带偏，导致起点落在静音上
+        szWin = std::max<size_t>(1, static_cast<size_t>(s32Rate) * 20 / 1000);
+        for (szOff = 0; szOff + szWin <= vecSamples.size(); szOff += szWin) {
+            f64Sum = 0.0;
+            for (size_t szI = szOff; szI < szOff + szWin; ++szI) {
+                f64Sum += static_cast<double>(vecSamples[szI]) * vecSamples[szI];
+            }
+            f64Rms = std::sqrt(f64Sum / static_cast<double>(szWin));
+            if (f64Rms > kSilenceThreshold) {
+                ++s32Run;
+                if (false == bFound && s32Run >= 3) {
+                    szBegin = szOff - 2 * szWin;
                     bFound = true;
                 }
-                szEnd = szI;
+                szEnd = szOff + szWin;
+            } else {
+                s32Run = 0;
             }
         }
         if (false == bFound) {
@@ -216,9 +232,40 @@ std::vector<float> trimSilence(const std::vector<float>& vecSamples, int32_t s32
         }
         szMargin = static_cast<size_t>(s32Rate) * kTrimMarginMs / 1000;
         szBegin = (szBegin > szMargin) ? (szBegin - szMargin) : 0;
-        szEnd = std::min(vecSamples.size(), szEnd + szMargin + 1);
+        szEnd = std::min(vecSamples.size(), szEnd + szMargin);
         vecRet.assign(vecSamples.begin() + static_cast<ptrdiff_t>(szBegin),
                       vecSamples.begin() + static_cast<ptrdiff_t>(szEnd));
+    } while (0);
+
+    return vecRet;
+}
+
+/**
+ * @fn capLength
+ * @brief 把参考音裁到最长 s32MaxSeconds 秒
+ * @param[in] vecSamples 采样
+ * @param[in] s32Rate 采样率
+ * @param[in] s32MaxSeconds 上限（秒）；<=0 表示不限
+ * @return 结果采样
+ * @details sherpa 的 zipvoice 每次 generate 都会重采样 + 重算参考音的 mel 特征，
+ *          成本随参考音长度增长（3.25 s 参考音 ≈ 每句多 0.4 s），故按配置截断
+ */
+std::vector<float> capLength(const std::vector<float>& vecSamples, int32_t s32Rate,
+                             float f32MaxSeconds) {
+    std::vector<float> vecRet;
+
+    do {
+        if (true == vecSamples.empty() || 0 >= s32Rate || 0.0F >= f32MaxSeconds) {
+            vecRet = vecSamples;
+            break;
+        }
+        const size_t szMax = static_cast<size_t>(static_cast<float>(s32Rate) * f32MaxSeconds);
+
+        if (vecSamples.size() > szMax) {
+            vecRet.assign(vecSamples.begin(), vecSamples.begin() + static_cast<ptrdiff_t>(szMax));
+        } else {
+            vecRet = vecSamples;
+        }
     } while (0);
 
     return vecRet;
@@ -340,6 +387,13 @@ public:
             stRet.m_sError = "录音太短或没听到声音";
             return stRet;
         }
+        // 只留前 N 秒：sherpa 的 zipvoice 每次 generate 都会重算参考音特征，越长越慢
+        vecTrimmed = capLength(vecTrimmed, m_s32Rate, m_stClone.m_f32MaxRefSeconds);
+        if (vecTrimmed.size() < static_cast<size_t>(m_s32Rate) * kMinReferenceMs / 1000) {
+            stRet.m_sError = "参考音有效部分太短（不足 0.8 秒），请离麦克风近一点再说一遍";
+            return stRet;
+        }
+        backupReference();
         if (false == writeWavMono16(referencePath(), vecTrimmed, m_s32Rate, sErr)) {
             stRet.m_sError = sErr;
             return stRet;
@@ -375,8 +429,19 @@ public:
             stRet.m_sError = "wav 里没有有效语音";
             return stRet;
         }
+        vecSamples = capLength(vecSamples, s32Rate, m_stClone.m_f32MaxRefSeconds);
+        if (vecSamples.size() < static_cast<size_t>(s32Rate) * kMinReferenceMs / 1000) {
+            stRet.m_sError = "参考音有效部分太短（不足 0.8 秒）";
+            return stRet;
+        }
+        // 落盘到档案目录，保证档案里的参考音与 reference_text 是同一段（裁剪后重新识别）
+        backupReference();
+        if (false == writeWavMono16(referencePath(), vecSamples, s32Rate, sErr)) {
+            stRet.m_sError = sErr;
+            return stRet;
+        }
         stRet.m_s32Samples = static_cast<int32_t>(vecSamples.size());
-        return finishFromSamples(sWavPath, vecSamples, s64BeginMs, stRet);
+        return finishFromSamples(referencePath(), vecSamples, s64BeginMs, stRet);
     }
 
     /**
@@ -419,6 +484,27 @@ public:
                        .u8string();
         }
         return sRet;
+    }
+
+    /**
+     * @fn backupReference
+     * @brief 覆盖参考音前先留一份 .bak，录坏了还能捞回上一版
+     * @return 无
+     */
+    void backupReference() {
+        std::error_code ecErr;
+        std::string sPath = referencePath();
+
+        if (true == sPath.empty()) {
+            return;
+        }
+        if (false == std::filesystem::exists(std::filesystem::u8path(sPath), ecErr)) {
+            return;
+        }
+        std::filesystem::copy_file(std::filesystem::u8path(sPath),
+                                   std::filesystem::u8path(sPath + ".bak"),
+                                   std::filesystem::copy_options::overwrite_existing, ecErr);
+        return;
     }
 
 private:
@@ -538,6 +624,10 @@ std::unique_ptr<IVoiceCloneService> createVoiceCloneService(const VoiceCloneConf
     std::unique_ptr<IVoiceCloneService> upRet;
 
     upRet = std::make_unique<VoiceCloneImpl>(stClone, stAudio, stVad, stAsr);
+    logMessage(LogLevel::NAWA_LOG_LEVEL_DEBUG,
+               "[voice] clone service: record=%ds max_ref=%.2fs profile_dir=%s",
+               stClone.m_s32RecordSeconds, static_cast<double>(stClone.m_f32MaxRefSeconds),
+               stClone.m_sProfileDir.c_str());
     return upRet;
 }
 
