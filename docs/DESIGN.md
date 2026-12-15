@@ -2407,6 +2407,27 @@ Silero VAD（分段） → sherpa-onnx + SenseVoice-Small（final）
   还必须给 `vocos_24khz.onnx`（见 11.4），否则 `SherpaOnnxCreateOfflineTts` 报
   「Errors in config」。
 
+**默认音色：温柔女声（Kokoro `sid=57` = zf_099，`speed=0.95`）**
+
+`config.h` 的 `TtsConfig` 默认值 + `configs/local.json` 都指向这一条：
+`family=kokoro` / `model_dir=models/tts/kokoro-int8-multi-lang-v1_1` / `sid=57` / `speed=0.95`。
+配合人设追加 `dialog.persona_append="语气温柔、礼貌、简洁，像一位细心的女秘书。"`。
+
+选型不是凭感觉：把 Kokoro 中文女声（`sid 3~57`）用同一句念一遍，
+量**基频中位数**（温柔偏低）、**基频标准差**（起伏小=不冲）、**能量标准差**与
+**频谱重心**（低=音色暗、柔），再结合语速（慢=稳）打分：
+
+| sid | 说话人 | 基频中位 | 基频 std | 能量 std | 重心 | 时值 | 听感定位 |
+|---|---|---|---|---|---|---|---|
+| **57** | zf_099 | **182 Hz** | **36.9** | 0.037 | **1068 Hz** | 4.22 s | **默认**：最低音 + 最稳 + 最暗，温柔沉稳，偏知性 |
+| 45 | zf_078 | 218 Hz | 47.2 | 0.034 | 1135 Hz | 4.35 s | 备选：同样偏暖，音高更年轻一点 |
+| 12 | zf_018 | 240 Hz | **35.3** | 0.029 | 1431 Hz | 4.19 s | 备选：音高最平，清亮型 |
+| 9  | zf_007 | 201 Hz | 43.0 | 0.037 | 1083 Hz | 4.24 s | 备选：低沉柔和 |
+| 24 | zf_039 | 216 Hz | 43.0 | 0.030 | 1577 Hz | 4.33 s | 备选：节奏最慢，但音色偏亮 |
+
+候选试听：`out\voices\cand_sid{57,45,12,24,9}.wav`（同一句、`speed=0.95`）；
+换音色只改 `tts.sid` 即可，`--tts-sid N` 可临时试听。
+
 **实测（RTX 5070 Ti 机器，CPU int8，2 线程，单句 95 字中文）**
 
 | 模型 | 采样率 | 说话人 | 生成耗时 | RTF | 备注 |
