@@ -92,6 +92,8 @@ constexpr DWORD kMaxNativeTypes = 128;
 constexpr size_t kInvalidIndex = static_cast<size_t>(-1);
 // 相机释放后驱动真正停流所需时间（实测本机 USB 相机约 4~4.5 s）
 constexpr int32_t kDeviceSettleMs = 4500;
+/// 连续读不到样本多久后尝试重开设备（毫秒）
+constexpr int32_t kReopenAfterFailMs = 2000;
 
 /**
  * @fn getElapsedMs
@@ -345,6 +347,10 @@ public:
 
         if (false == bRet && false == bKeepOpen) {
             close();
+        } else if (true == bRet) {
+            m_stOpenCfg = stCfg;
+            m_bHasOpenCfg = true;
+            m_bFailPending = false;
         }
         return bRet;
     }
@@ -384,11 +390,21 @@ public:
                                              0, nullptr, &u32Flags, &s64Ts, &spSample);
             if (FAILED(hResult)) {
                 if (false == m_bErrorReported) {
-                    NAWA_LOGW("mf: ReadSample failed 0x%08x", static_cast<unsigned>(hResult));
+                    NAWA_LOGW("mf: ReadSample failed 0x%08x（设备可能被其它程序占用，或驱动还没放开）",
+                              static_cast<unsigned>(hResult));
                     m_bErrorReported = true;
+                }
+                if (false == m_bFailPending) {
+                    m_bFailPending = true;
+                    m_tpFirstFail = std::chrono::steady_clock::now();
+                }
+                // 起流失败（0xc00d3704 等）不会自己恢复：等一会儿仍读不到样本就重开设备
+                if (true == tryReopen()) {
+                    break;
                 }
                 break;
             }
+            m_bFailPending = false;
             if (0 != (u32Flags & MF_SOURCE_READERF_ENDOFSTREAM)) {
                 m_bEof = true;
                 break;
@@ -467,6 +483,37 @@ public:
         } while (0);
 
         return spRet;
+    }
+
+    /**
+     * @fn tryReopen
+     * @brief 长时间读不到样本时重开设备
+     * @return true 已重开
+     * @details 典型场景：上一个进程刚退出、驱动还没放开设备，或别的程序短暂占用摄像头。
+     *          这类失败（0xc00d3704）不会自己好，只能重开一次。
+     */
+    bool tryReopen() {
+        bool bRet = false;
+        std::string sErr;
+
+        do {
+            if (true == m_bFileMode || false == m_bHasOpenCfg) {
+                break;
+            }
+            if (getElapsedMs(m_tpFirstFail) < static_cast<double>(kReopenAfterFailMs)) {
+                break;
+            }
+            NAWA_LOGW("mf: 连续 %d ms 读不到样本，重开设备", kReopenAfterFailMs);
+            m_tpFirstFail = std::chrono::steady_clock::now();
+            if (false == open(m_stOpenCfg, sErr)) {
+                NAWA_LOGW("mf: reopen failed: %s", sErr.c_str());
+                break;
+            }
+            NAWA_LOGI("mf: device reopened");
+            bRet = true;
+        } while (0);
+
+        return bRet;
     }
 
     /**
@@ -910,6 +957,10 @@ private:
     bool m_bMfStarted = false;
     bool m_bEof = false;
     bool m_bErrorReported = false;
+    bool m_bFailPending = false;                                      ///< 正在连续读不到样本
+    bool m_bHasOpenCfg = false;                                       ///< m_stOpenCfg 有效（重开用）
+    SourceConfig m_stOpenCfg;                                         ///< 上次成功打开时的配置
+    std::chrono::steady_clock::time_point m_tpFirstFail{};            ///< 本轮首次读失败的时刻
     int32_t m_s32Width = 0;
     int32_t m_s32Height = 0;
     int32_t m_s32Stride = 0;

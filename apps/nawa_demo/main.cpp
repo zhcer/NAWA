@@ -1077,6 +1077,8 @@ int main(int argc, char** argv) {
     size_t szLimit = 0;
     nawa::TimePoint tpStart;
     nawa::TimePoint tpLastStat;
+    nawa::TimePoint tpLastNoFrameWarn;
+    bool bNoFrameWarned = false;
     nawa::FrameHandle spFrame;
     nawa::PipelineContextPtr spCtx;
     nawa::ThreadPoolStats stPoolStats;
@@ -2148,8 +2150,23 @@ int main(int argc, char** argv) {
                 if (true == upSource->isEof()) {
                     break;
                 }
+                // 拿不到帧（相机被别的程序占用 / 起流失败）时，别让现象只留在日志里：
+                // 画面没了会连带「看不见人」「没人脸状态」，隔 5 s 提醒一次
+                if (nawa::now() - tpLastNoFrameWarn >= std::chrono::seconds(5)) {
+                    tpLastNoFrameWarn = nawa::now();
+                    bNoFrameWarned = true;
+                    NAWA_LOGW("no frame from source (%s): camera busy or stream failed, "
+                              "vision state will be missing",
+                              upSource->getStreamId().c_str());
+                    stStats.setSourceState("stalled", "no frame from source");
+                }
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 continue;
+            }
+            if (true == bNoFrameWarned) {
+                bNoFrameWarned = false;
+                stStats.setSourceState("ok", "");
+                NAWA_LOGI("frames are back from source (%s)", upSource->getStreamId().c_str());
             }
             ++u64Captured;
             stStats.onFrameCaptured();

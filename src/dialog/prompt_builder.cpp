@@ -113,7 +113,10 @@ std::string buildSystemPrompt(const PromptInput& stIn) {
     if (false == stIn.m_sStateBlock.empty()) {
         sRet += "以下是此刻观测到的用户状态，仅作参考，不要逐字复述：\n";
         sRet += stIn.m_sStateBlock;
-        sRet += "\n\n";
+        sRet += "\n字段含义：present/face 是摄像头此刻的结果——face=\"visible\" 就是看得到人；"
+                "face=\"none\" 是画面正常但没检测到人脸；状态里没有 face（出现在 missing 里）"
+                "说明这一帧画面没拿到（摄像头没开/被别的程序占着），被问到就直说画面没过来、"
+                "请对方检查摄像头，不要说「看不见你」。\n\n";
     }
     if (false == stIn.m_sToolsHint.empty()) {
         sRet += "可用工具：\n";

@@ -431,6 +431,12 @@ g_bStop（Ctrl+C / --seconds N / --frames N）
 | # | 线程 | 创建者 | 数量 | 主要工作 | 阻塞点 | 关闭方式 |
 |---|---|---|---|---|---|---|
 | 1 | 主线程（采集循环） | 进程 | 1 | 读相机、背压、提交上下文、执行切源命令、1 Hz 打点 | `IMFSourceReader::ReadSample` | `g_bStop` 后走退出流程 |
+> **相机起流失败会连带「看不见人」**：IMFSourceReader::ReadSample 失败（典型  xc00d3704：设备被别的程序占着/驱动没放开）
+> 只打一条 WARN，之后永久拿不到帧 → person.present/person.face_visible 过期进 missing →
+> LLM 只能答「没拿到画面」。现在：eadNext 里连续 2 s 读不到样本就 open() 重开一次（kReopenAfterFailMs），
+> 采集循环每 5 s 打 
+o frame from source ... 并把 source state 标成 stalled；
+> 系统提示里也写明「状态没有 face = 画面没过来，要说画面没过来而不是看不见你」。
 | 2 | 工作线程（调度层） | `ThreadPool` 构造 | `scheduler.cpu_threads`（默认 4） | 执行阶段：预处理 → 推理 → 后处理 / 预览发布 / 上报入队 | 队列条件变量；推理后端串行段 | `ThreadPool::shutdown()` join |
 | 3 | 上报发送线程 | `HttpReporter` 构造 | 1 | 聚合批次、WinHTTP POST、重试退避、兜底落盘 | 队列条件变量；网络超时 | 析构：`m_bStop` + `join` |
 | 4 | HTTP 服务线程池 | `MjpegSink::start`（httplib） | 由 httplib 决定 | 处理 `/`、`/api/*`、`/stream`、`/snapshot.jpg` | socket 读写 | `Server::stop()` |
@@ -2585,6 +2591,11 @@ configs/voice/
 
 要点与坑：
 
+- **尾音「破音」**：zipvoice 的输出常常收在仍有幅度的地方（实测句尾 20 ms 峰值 0.02~0.13，几乎没有尾静音），
+  `WasapiRender::play()` 直接 `Stop()` 就是从非零幅度跳到 0 的硬边，听感是「啪」一下。
+  生成的 wav 本身无削波、ASR 也能完整识别整句，所以不是内容被截断。
+  修法：`play()` 里对每个句子首尾各加 **10 ms 淡入淡出**（`applyFade`，常量 `kFadeMs`）。
+  调 `tts.silence_scale`（0.2→0.8）能略降低概率但不稳定（生成有随机性），最终靠淡出兜底。
 - **两级档案**：`profile_dir`（`configs/voice`，个人录音库，`gitignore` 不入库）优先；
   库里没有生效音色/指针失效时回退 `default_profile_dir`（`configs/voice_default`，**入库**，仓库自带默认参考音）。
   `reset_voice` 也是回退到这一级，所以「换回原来的声音」= 默认参考音，而不是 kokoro sid=57。

@@ -47,6 +47,8 @@ namespace {
 constexpr int32_t kPollIntervalMs = 5;
 /// 缓冲排空后额外等待时长：设备侧还有一拍数据在途
 constexpr int32_t kDrainGraceMs = 50;
+/// 播放前给首尾做的淡入淡出时长（毫秒）
+constexpr int32_t kFadeMs = 10;
 
 #ifdef _DEBUG
 
@@ -401,6 +403,7 @@ public:
                 sErr = "IAudioClient::GetBufferSize failed";
                 break;
             }
+            m_s32SampleRate = s32SampleRate;
             bRet = true;
         } while (0);
 
@@ -442,6 +445,32 @@ public:
     }
 
     /**
+     * @fn applyFade
+     * @brief 给整段采样加淡入淡出
+     * @param[inout] vecPcm 采样
+     * @param[in] s32Frames 淡入/淡出各占多少采样
+     * @return 无
+     */
+    static void applyFade(std::vector<int16_t>& vecPcm, int32_t s32Frames) {
+        const int32_t s32Total = static_cast<int32_t>(vecPcm.size());
+
+        if (0 >= s32Frames || s32Total <= 2 * s32Frames) {
+            return;
+        }
+        for (int32_t s32I = 0; s32I < s32Frames; ++s32I) {
+            const double d64In = static_cast<double>(s32I) / static_cast<double>(s32Frames);
+            const double d64Out = static_cast<double>(s32Frames - 1 - s32I) /
+                                  static_cast<double>(s32Frames);
+
+            vecPcm[static_cast<size_t>(s32I)] = static_cast<int16_t>(
+                static_cast<double>(vecPcm[static_cast<size_t>(s32I)]) * d64In);
+            vecPcm[static_cast<size_t>(s32Total - s32Frames + s32I)] = static_cast<int16_t>(
+                static_cast<double>(vecPcm[static_cast<size_t>(s32Total - s32Frames + s32I)]) * d64Out);
+        }
+        return;
+    }
+
+    /**
      * @fn play
      * @brief 播放一段 float 采样，阻塞到播完或被停止位打断
      * @param[in] pSamples 采样（mono，[-1,1]）
@@ -473,6 +502,9 @@ public:
                 vecPcm[szI] = static_cast<int16_t>(
                     std::lround(std::max(-1.0F, std::min(1.0F, pSamples[szI] * f32Gain)) * 32767.0F));
             }
+            // 首尾各拉一个很短的淡入淡出：TTS 波形偶尔收在还有幅度的位置（或被硬切），
+            // 直接从非零幅度跳到 0 会听成「啪」的一下破音
+            applyFade(vecPcm, static_cast<int32_t>(m_s32SampleRate * kFadeMs / 1000));
             // 先把音频预填进缓冲再 Start。
             // 之前这里是「整块缓冲灌静音再 Start」，等于每句前面白等一个缓冲长度（≈1 s），
             // 这也是「一句话说很久」的主要来源之一
@@ -550,6 +582,7 @@ private:
     IAudioClient* m_pClient = nullptr;
     IAudioRenderClient* m_pRender = nullptr;
     UINT32 m_u32BufferFrames = 0;
+    int32_t m_s32SampleRate = 24000;
     bool m_bComReady = false;
 };
 
