@@ -2562,13 +2562,13 @@ build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out ou
 要点与坑：
 
 - **录参考音期间必须抑制对话提交**：用户读参考句会被 ASR 识别成一句话，
-  `main.cpp` 用 `bVoiceRecording` 把观测回调直接短路，否则克隆完会多出一轮「你好，我是 nawa」的回复。
+  `main.cpp` 用 `bVoiceRecording` 把观测回调直接短路，否则克隆完会多出一轮「你好，我是娜娃」的回复。
 - **参考句必须由工具自己念**（`IDialogEngine::announce`）：早期版本让 LLM 在 plan 的 speak 步骤里念，
   结果用户听到句子就跟着读完，等 TTS 播完再开录时窗口里只剩静音，每次都是「录音太短或没听到声音」。
   现在 tool 自己 announce → 立刻 beginRecord，用户跟读正好落在窗口里。
 - 参考句不能太短：参考音只取前 `max_reference_seconds`（默认 1 s），但裁剪后不足 0.8 s 判失败。
-  默认「你好，我是 nawa，很高兴认识你。」（约 2 s 语速；录到 1.4 s 语音就提前收工）。
-  早先缩到「你好，我是 nawa。」只有 0.74 s，结果每次都差一点被判太短。
+  默认「你好，我是娜娃，很高兴认识你。」（约 2 s 语速；录到 1.4 s 语音就提前收工）。
+  早先缩到「你好，我是娜娃。」只有 0.74 s，结果每次都差一点被判太短。
 - **上一句的回声会打断下一句**：reply 播完紧接着播参考句时，reply 的 ASR 回声要 0.6~1.5 s 才回来，
   此时 `currentSpeech()` 已经是参考句 → 不相似 → 误判用户插话 → 参考句被 `interrupt()` 掐掉（用户听不到要念什么）。
   两处修：`IDialogEngine::recentSpeech()` 返回最近几句播报文本，回声比对取最相似的那句；

@@ -879,7 +879,7 @@ bool parseArgs(int argc, char** argv, Args& stArgs, std::string& sErr) {
                     "          [--clone <wav>] 音色克隆诊断：识别参考文本存档案，配 --tts/--tts-out 顺带试听\n"
                     "  no args: auto-load configs/nawa.json -> the profile it names (see configs/nawa.json)\n"
                     "  first  : copy configs/template.json to configs/local.json, fill interaction.llm.api_key\n"
-                    "  chat   : nawa_demo --config configs/local.json --say \"你好 nawa\"\n");
+                    "  chat   : nawa_demo --config configs/local.json --say \"你好 娜娃\"\n");
                 std::exit(0);
             }
             sErr = "unknown argument: " + sArg;

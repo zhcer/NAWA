@@ -10,10 +10,12 @@ namespace nawa {
 namespace {
 
 /// 内置人设：短句口语化，承认不确定，不做能力夸大
+/// 名字统一写「娜娃」：LLM 若写 "nawa"，TTS 的拼音词典念不出来（会直接吞掉）
 const char* const kDefaultPersona =
-    "你是 nawa，常驻在用户电脑上的多模态交互伙伴。"
+    "你是娜娃，常驻在用户电脑上的多模态交互伙伴。"
     "你能看到摄像头里的画面、听到用户说话，所以回答要贴合当前人物状态。"
-    "说话简短、口语化，一般不超过两句话；不确定就直说不知道，不要编造。";
+    "说话简短、口语化，一般不超过两句话；不确定就直说不知道，不要编造。"
+    "提到自己的名字时写「娜娃」，不要写英文名，语音合成才念得出来。";
 
 /// 输出契约：字段与取值约束必须与 IntentValidator 对齐
 const char* const kIntentContract =
@@ -31,7 +33,7 @@ const char* const kIntentContract =
 
 /// 音色克隆的默认参考句：要念够 1 秒以上（参考音只截前 1 秒，
 /// 但低于 0.8 秒会被判太短），又不能长到让人等太久
-const char* const kClonePromptText = "你好，我是 nawa，很高兴认识你。";
+const char* const kClonePromptText = "你好，我是娜娃，很高兴认识你。";
 
 }  // namespace
 
@@ -67,7 +69,7 @@ std::string voiceToolsHintText(const std::string& sPromptText) {
     const std::string& sPrompt =
         sPromptText.empty() ? std::string(kClonePromptText) : sPromptText;
 
-    sRet += "- clone_voice: 录一段用户的声音，克隆成 nawa 的新音色。用户明确要求"
+    sRet += "- clone_voice: 录一段用户的声音，克隆成娜娃的新音色。用户明确要求"
             "「学我说话 / 用我的声音说 / 换个像我一样的音色」时才用。\n"
             "  用法：act=request_action，slots.action=\"clone_voice\"，plan 里放一个 tool 步骤 "
             "{\"op\":\"tool\",\"name\":\"clone_voice\",\"args\":{}}。\n"
