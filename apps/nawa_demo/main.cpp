@@ -511,12 +511,16 @@ int32_t runTtsOnce(const nawa::TtsConfig& stTts, const std::string& sText,
  * @param[inout] stCfg 全局配置（保持 TTS 段同步，控制面能看到当前配置）
  * @param[in] stTtsBase 克隆前的 TTS 配置（reset_voice 恢复用）
  * @param[inout] bRecording 录制标志（采集侧与门控侧共享）
+ * @param[inout] s64RecStartMs 参考句播报起点（ASR 段落落在窗口内的要丢）
+ * @param[inout] s64RecEndMs 参考音录制终点
  * @return 要接着播报的话；空表示不说话
  * @details 在对话线程同步执行：录音期间阻塞，期间到达的语音观测会被丢弃
  */
 std::string handleVoiceTool(const std::string& sName, nawa::IVoiceCloneService* pClone,
                             nawa::IDialogEngine* pDialog, nawa::AppConfig& stCfg,
-                            const nawa::TtsConfig& stTtsBase, std::atomic<bool>& bRecording) {
+                            const nawa::TtsConfig& stTtsBase, std::atomic<bool>& bRecording,
+                            std::atomic<int64_t>& s64RecStartMs,
+                            std::atomic<int64_t>& s64RecEndMs) {
     std::string sRet;
     nawa::VoiceCloneResult stRes;
     nawa::TtsConfig stTts;
@@ -535,9 +539,11 @@ std::string handleVoiceTool(const std::string& sName, nawa::IVoiceCloneService* 
                                             : sCfgPrompt;
 
             s32RecordMs = std::max(1, stCfg.m_stInteraction.m_stVoiceClone.m_s32RecordSeconds) * 1000;
+            // 念参考句之前就置位：这条 TTS 也可能被上一句的回声误打断
+            bRecording = true;
+            s64RecStartMs = nowMs();
             // 参考句由这里念：念完立刻开录，用户跟着念就正好落在录音窗口里
             pDialog->announce("请跟着我说：" + sPrompt);
-            bRecording = true;
             pClone->beginRecord();
             s64StartMs = nowMs();
             // 多留 10s 余量：等的是「录满」，不是「等够时长」
@@ -547,6 +553,7 @@ std::string handleVoiceTool(const std::string& sName, nawa::IVoiceCloneService* 
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
             }
             bRecording = false;
+            s64RecEndMs = nowMs();
             stRes = pClone->finishRecord();
             if (false == stRes.m_bOk) {
                 NAWA_LOGW("voice clone failed: %s", stRes.m_sError.c_str());
@@ -924,6 +931,8 @@ int main(int argc, char** argv) {
     std::unique_ptr<nawa::IVoiceCloneService> upVoiceClone;
     nawa::TtsConfig stTtsBase;  // 克隆音色叠加前的 TTS 配置（reset_voice 用）
     std::atomic<bool> bVoiceRecording{false};  // 录制参考音期间抑制对话提交
+    std::atomic<int64_t> s64VoiceRecStartMs{0};  // 参考句播报起点：之后开口的语音段属于跟读
+    std::atomic<int64_t> s64VoiceRecEndMs{0};    // 参考音录制终点
     nawa::PerceptionCache stPerception;
     nawa::DialogStatus stDialogStatus;
     std::atomic<int64_t> s64LastTurnEndMs{0};
@@ -1277,13 +1286,43 @@ int main(int argc, char** argv) {
             upOrch->setHandler(
                 nawa::EMsgKind::NAWA_MSG_EVENT, "asr.final",
                 [&upState, &upOrch, &u64UtteranceSeq, &stPerception,
-                 &stCfg, &upDialog](const nawa::OrchestratorMessage& stMsg) {
+                 &stCfg, &upDialog, &bVoiceRecording, &s64VoiceRecStartMs,
+                 &s64VoiceRecEndMs](const nawa::OrchestratorMessage& stMsg) {
                     nlohmann::json jPayload =
                         nlohmann::json::parse(stMsg.m_sPayload, nullptr, false);
                     std::string sText;
 
                     if (true == jPayload.is_discarded() || nullptr == upState.get()) {
                         return;
+                    }
+                    // 念参考句 + 录参考音这段期间，进来的识别文本要么是自己的回声，
+                    // 要么是用户在跟读参考句，都不该触发打断或新回合
+                    if (true == bVoiceRecording.load()) {
+                        NAWA_LOGI("asr dropped (voice clone in progress): %s",
+                                  jPayload.value("text", std::string()).c_str());
+                        return;
+                    }
+                    // 录音结束后 VAD 才收尾的那一段（跟读 + 自己的回声混在一起）同样要丢：
+                    // 用段落的时间跨度与录音窗口求交集，而不是只看到达时刻
+                    {
+                        const int64_t s64RecStart = s64VoiceRecStartMs.load();
+                        const int64_t s64RecEnd = s64VoiceRecEndMs.load();
+
+                        if (0 < s64RecStart && 0 < s64RecEnd) {
+                            const int32_t s32Rate = (0 < stCfg.m_stInteraction.m_stAudio.m_s32SampleRate)
+                                                        ? stCfg.m_stInteraction.m_stAudio.m_s32SampleRate
+                                                        : 16000;
+                            const int64_t s64Samples = jPayload.value("samples", 0);
+                            const int64_t s64End =
+                                (0 < stMsg.m_s64TsMs) ? stMsg.m_s64TsMs : nowMs();
+                            const int64_t s64Begin = s64End - s64Samples * 1000 / s32Rate;
+
+                            if (s64Begin <= s64RecEnd && s64End >= s64RecStart) {
+                                NAWA_LOGI("asr dropped (voice clone window): %s",
+                                          jPayload.value("text", std::string()).c_str());
+                                return;
+                            }
+                        }
                     }
                     // 半双工下的自回声 vs 用户插话判别：
                     // 播报中收到的识别文本，与正在播报的内容相似 -> 丢；不相似 -> 用户在打断。
@@ -1308,7 +1347,24 @@ int main(int argc, char** argv) {
                         if ((true == bTtsActive || (0 < s64TtsEndMs &&
                                                     s64Now - s64TtsEndMs < kSelfEchoGuardMs)) &&
                             nullptr != upDialog.get()) {
-                            sSpoken = upDialog->currentSpeech();
+                            // 上一句的回声常在下一句已经开播后才回来（reply 播完接着播工具提示），
+                            // 只比对「当前这句」会把回声当成用户插话，把那句提示打断
+                            const std::string sRec = jPayload.value("text", std::string());
+                            std::vector<std::string> vecSpoken =
+                                upDialog->recentSpeech(kSelfEchoGuardMs * 2);
+                            float f32Best = -1.0F;
+
+                            for (const std::string& sItem : vecSpoken) {
+                                float f32Sim = nawa::textSimilarity(sRec, sItem);
+
+                                if (f32Sim > f32Best) {
+                                    f32Best = f32Sim;
+                                    sSpoken = sItem;
+                                }
+                            }
+                            if (true == sSpoken.empty()) {
+                                sSpoken = upDialog->currentSpeech();
+                            }
                         }
                         // 播报中 / 播报刚结束：都要先证明「这段真的是用户在说话」。
                         // ASR 对自己的播放会幻觉出通顺短句（实测"你想问我什么？"），
@@ -1611,11 +1667,13 @@ int main(int argc, char** argv) {
             if (nullptr != upVoiceClone.get() &&
                 true == stCfg.m_stInteraction.m_stVoiceClone.m_bEnabled) {
                 upDialog->setToolHandler(
-                    [&upVoiceClone, &upDialog, &stCfg, &stTtsBase, &bVoiceRecording](
+                    [&upVoiceClone, &upDialog, &stCfg, &stTtsBase, &bVoiceRecording,
+                     &s64VoiceRecStartMs, &s64VoiceRecEndMs](
                         const std::string& sName, const std::string& sArgsJson) -> std::string {
                         (void)sArgsJson;
                         return handleVoiceTool(sName, upVoiceClone.get(), upDialog.get(), stCfg,
-                                               stTtsBase, bVoiceRecording);
+                                               stTtsBase, bVoiceRecording, s64VoiceRecStartMs,
+                                               s64VoiceRecEndMs);
                     });
             }
             // 播报状态 → 门控 self_tts 否决；同时作为 ASR 丢弃窗口的起点

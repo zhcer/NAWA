@@ -41,6 +41,27 @@ struct TurnJob {
 };
 
 /**
+ * @struct SpokenText
+ * @brief 一句已经/正在播报的文本及其时间
+ */
+struct SpokenText {
+    std::string m_sText;
+    int64_t m_s64StartMs = 0;
+    int64_t m_s64EndMs = 0;
+};
+
+/**
+ * @fn steadyMs
+ * @brief 单调时钟毫秒
+ * @return 毫秒
+ */
+int64_t steadyMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+/**
  * @class DialogEngineImpl
  * @brief 对话执行器实现
  */
@@ -266,6 +287,26 @@ public:
     }
 
     /**
+     * @fn recentSpeech
+     * @brief 取最近播报过的若干句文本
+     * @param[in] s64WithinMs 时间窗（毫秒）
+     * @return 文本列表（时间正序）
+     */
+    std::vector<std::string> recentSpeech(int64_t s64WithinMs) const override {
+        std::vector<std::string> vecRet;
+        std::lock_guard<std::mutex> stLock(m_muTts);
+
+        const int64_t s64Now = steadyMs();
+        for (const SpokenText& stItem : m_vecSpoken) {
+            if (s64Now - stItem.m_s64EndMs <= s64WithinMs ||
+                s64Now - stItem.m_s64StartMs <= s64WithinMs) {
+                vecRet.push_back(stItem.m_sText);
+            }
+        }
+        return vecRet;
+    }
+
+    /**
      * @fn previewPrompt
      * @brief 按当前配置与历史装配一份「若此刻提交这条输入」会发出的消息序列
      * @param[in] stSnap 状态快照
@@ -424,13 +465,29 @@ private:
         }
         {
             std::lock_guard<std::mutex> stLock(m_muTts);
+            SpokenText stSpoken;
 
             m_sLastSpeech = sText;
+            stSpoken.m_sText = sText;
+            stSpoken.m_s64StartMs = steadyMs();
+            stSpoken.m_s64EndMs = stSpoken.m_s64StartMs;
+            m_vecSpoken.push_back(stSpoken);
+            // 只留最近几句：够盖住「上一句的回声在下一句开播后才回来」即可
+            if (m_vecSpoken.size() > 8) {
+                m_vecSpoken.erase(m_vecSpoken.begin());
+            }
         }
         // 播报前通知：门控据此把 self_tts 置为否决，避免自己的声音触发新回合
         notifyTtsState(true);
         m_upTts->speak(sText);
         notifyTtsState(false);
+        {
+            std::lock_guard<std::mutex> stLock(m_muTts);
+
+            if (false == m_vecSpoken.empty()) {
+                m_vecSpoken.back().m_s64EndMs = steadyMs();
+            }
+        }
         return;
     }
 
@@ -677,6 +734,7 @@ private:
     ToolHandler m_fnTool;
     mutable std::mutex m_muTts;
     std::string m_sLastSpeech;
+    std::vector<SpokenText> m_vecSpoken;  ///< 最近播报历史，判别自回声用；受 m_muTts 保护
     std::unique_ptr<std::thread> m_upWorker;
     std::atomic<bool> m_bStop{false};
     std::atomic<bool> m_bRunning{false};

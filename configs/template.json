@@ -206,7 +206,7 @@
       "profile_dir": "configs/voice",
       "record_seconds": 5,
       "max_reference_seconds": 1.0,
-      "prompt_text": "你好，我是 nawa。"
+      "prompt_text": "你好，我是 nawa，很高兴认识你。"
     }
   }
 }

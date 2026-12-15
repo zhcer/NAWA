@@ -29,8 +29,9 @@ const char* const kIntentContract =
     "其他情况填 null。\n"
     "没有可用工具时，不要使用 request_action，也不要输出 tool 步骤。";
 
-/// 音色克隆的默认参考句：参考音只截前 1 秒，句子要短到一口气念完
-const char* const kClonePromptText = "你好，我是 nawa。";
+/// 音色克隆的默认参考句：要念够 1 秒以上（参考音只截前 1 秒，
+/// 但低于 0.8 秒会被判太短），又不能长到让人等太久
+const char* const kClonePromptText = "你好，我是 nawa，很高兴认识你。";
 
 }  // namespace
 

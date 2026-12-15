@@ -2566,8 +2566,15 @@ build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out ou
 - **参考句必须由工具自己念**（`IDialogEngine::announce`）：早期版本让 LLM 在 plan 的 speak 步骤里念，
   结果用户听到句子就跟着读完，等 TTS 播完再开录时窗口里只剩静音，每次都是「录音太短或没听到声音」。
   现在 tool 自己 announce → 立刻 beginRecord，用户跟读正好落在窗口里。
-- 参考句要短：参考音只取前 `max_reference_seconds`（默认 1 s），
-  默认参考句是「你好，我是 nawa。」（6 音节能一口气念完）。
+- 参考句不能太短：参考音只取前 `max_reference_seconds`（默认 1 s），但裁剪后不足 0.8 s 判失败。
+  默认「你好，我是 nawa，很高兴认识你。」（约 2 s 语速；录到 1.4 s 语音就提前收工）。
+  早先缩到「你好，我是 nawa。」只有 0.74 s，结果每次都差一点被判太短。
+- **上一句的回声会打断下一句**：reply 播完紧接着播参考句时，reply 的 ASR 回声要 0.6~1.5 s 才回来，
+  此时 `currentSpeech()` 已经是参考句 → 不相似 → 误判用户插话 → 参考句被 `interrupt()` 掐掉（用户听不到要念什么）。
+  两处修：`IDialogEngine::recentSpeech()` 返回最近几句播报文本，回声比对取最相似的那句；
+  念参考句 + 录音整段 `bVoiceRecording` 置位，ASR 侧直接丢。
+- **跟读那一段会在录音结束后才收尾**：VAD 要等尾静音，用户读的参考句 + 自己的回声会合成一个长段晚到。
+  `s64VoiceRecStartMs/s64VoiceRecEndMs` 记下窗口，ASR 段落的时间跨度与窗口有交集就丢（不看到达时刻）。
 - 录音失败要在日志里分清原因，`finishRecord` 打 `[voice] record <时长> peak=<峰值> -> trimmed <时长>`：
   peak 接近 0 = 没收到数据/麦克风静音；peak 正常但 trimmed 为 0 = 阈值判成静音；`speech onset/speech enough` 记起音与提前收工点。
 - `reset_voice` 用启动时的 TTS 配置基线的副本（`stTtsBase`）恢复，不会残留 zipvoice 的路径。

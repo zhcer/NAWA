@@ -158,6 +158,16 @@ public:
     virtual std::string currentSpeech() const = 0;
 
     /**
+     * @fn recentSpeech
+     * @brief 取最近播报过的若干句文本
+     * @param[in] s64WithinMs 只保留这段时间内播报过的句子
+     * @return 文本列表（时间正序）
+     * @details 一句播报的 ASR 回声常常在下一句已经开播时才返回，
+     *          只拿「当前正在播的这句」比对会把上一句的回声误判成用户插话
+     */
+    virtual std::vector<std::string> recentSpeech(int64_t s64WithinMs) const = 0;
+
+    /**
      * @fn previewPrompt
      * @brief 按当前配置与历史装配一份「若此刻提交这条输入」会发出的消息序列
      * @param[in] stSnap 状态快照
