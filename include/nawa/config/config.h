@@ -200,6 +200,11 @@ struct TtsConfig {
 };
 
 struct DialogConfig {
+    std::string m_sPromptFile;
+    std::string m_sLoadedPromptFile;
+    std::vector<std::string> m_vecPromptFileFields;
+    std::string m_sConversation;
+    std::string m_sMemoryContract;
     std::string m_sPersona;          // 空表示使用内置人设
     std::string m_sPersonaAppend;    // 追加在内置/自定义人设之后，用于小范围微调
     std::string m_sIntentContract;   // 空表示使用内置输出契约；改这里必须与 IntentValidator 对齐
@@ -250,7 +255,17 @@ struct AttentionConfig {
     std::vector<std::string> m_vecWakeNames;  ///< 唤醒词（小写匹配，含 ASR 常见同音误识）
 };
 
+/// 本地长期记忆选项。
+struct MemoryConfig {
+    bool m_bEnabled = true;
+    bool m_bAutoLearn = true;
+    bool m_bCloudContext = true;
+    std::string m_sPath = "data/memory/nawa.db";
+    int32_t m_s32RecallLimit = 8;
+};
+
 struct InteractionConfig {
+    MemoryConfig m_stMemory;
     bool m_bEnabled = true;
     LlmConfig m_stLlm;
     AudioCaptureConfig m_stAudio;

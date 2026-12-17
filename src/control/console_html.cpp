@@ -114,6 +114,22 @@ button.mini{padding:1px 7px;font-size:11px}
 .dialog-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0}
 #dialog-input{width:100%;padding:8px;margin:8px 0}
 @media(max-width:760px){#pane-dialog{grid-template-columns:100%;grid-template-rows:26% 1fr}.dialog-pair{grid-template-columns:1fr}}
+#pane-memory{grid-template-columns:minmax(0,1fr);gap:8px}
+#pane-memory .card{padding:14px;gap:10px}
+#pane-memory form,#memory-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#memory-value{flex:1;min-width:150px}
+#memory-status{color:var(--dim)}
+#memory-list{display:grid;gap:6px;overflow:auto;min-height:60px}
+.memory-row{display:grid;grid-template-columns:minmax(12ch,22%) minmax(0,1fr) auto;gap:10px;
+  align-items:center;padding:8px;background:#15202c;border-radius:6px}
+.memory-row span{overflow-wrap:anywhere}
+.memory-row small{display:block;color:var(--dim)}
+#memory-db{border:1px solid var(--line);border-radius:6px;padding:8px;min-width:0}
+#memory-db summary{cursor:pointer;color:var(--acc)}
+#memory-db-data{overflow:auto;max-height:260px;margin:8px 0 0}
+#memory-db-path{overflow-wrap:anywhere}
+#log-batch{flex-wrap:wrap;gap:6px}
+#log-batch-status{overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -131,6 +147,7 @@ button.mini{padding:1px 7px;font-size:11px}
 <nav>
   <div class="tab" data-tab="monitor" onclick="switchTab('monitor')">采集与调参</div>
   <div class="tab" data-tab="dialog" onclick="switchTab('dialog')">对话调试</div>
+  <div class="tab" data-tab="memory" onclick="switchTab('memory')">长期记忆</div>
   <div class="tab" data-tab="logs" onclick="switchTab('logs')">日志文件</div>
 </nav>
 
@@ -227,6 +244,35 @@ button.mini{padding:1px 7px;font-size:11px}
   </section>
 </main>
 
+<main id="pane-memory">
+  <section class="card">
+    <h2>长期记忆</h2>
+    <div id="memory-status" role="status"></div>
+    <form id="memory-form">
+      <select id="memory-category" aria-label="类别">
+        <option>基础信息</option><option>兴趣偏好</option><option>交流习惯</option>
+        <option>人物关系</option><option>重要事件</option><option>情景记忆</option>
+      </select>
+      <input id="memory-key" type="text" maxlength="100" required placeholder="名称" aria-label="名称">
+      <input id="memory-value" type="text" maxlength="150" required placeholder="内容" aria-label="内容">
+      <label><input type="checkbox" id="memory-shared" checked> 允许提供给对话模型</label>
+      <button type="submit">保存</button><button type="button" id="memory-new">新建</button>
+    </form>
+    <div id="memory-actions">
+      <input id="memory-search" type="search" placeholder="搜索记忆" aria-label="搜索记忆">
+      <button id="memory-refresh">刷新</button>
+      <button id="memory-backup">备份</button>
+      <select id="memory-backups" aria-label="选择备份"></select>
+      <button id="memory-restore">恢复</button>
+      <button id="memory-clear">清空</button>
+    </div>
+    <details id="memory-db"><summary>查看 SQLite 数据库</summary>
+      <div id="memory-db-path" class="kv"></div>
+      <pre id="memory-db-data"></pre>
+    </details>
+    <div id="memory-list"></div>
+  </section>
+</main>
 <main id="pane-dialog">
   <section class="card">
     <h2>最近 20 轮 <button id="turn-live">跟随最新</button></h2>
@@ -242,6 +288,8 @@ button.mini{padding:1px 7px;font-size:11px}
     </div>
     <details id="dialog-ab">
       <summary>提示词 A/B 对比</summary>
+      <div class="kv" id="ab-source">载入当前提示词后显示配置来源</div>
+      <div class="kv">A/B 编辑仅用于本页测试。修改提示词文件后重启程序即可生效。</div>
       <button id="ab-preview">载入当前提示词</button> <button id="ab-turn">载入所选回合</button>
       <div id="ab-note"></div>
       <details><summary>两组共用的历史</summary><pre id="ab-history"></pre></details>
@@ -260,6 +308,12 @@ button.mini{padding:1px 7px;font-size:11px}
     <h2>日志文件</h2>
     <div class="kv" id="logDir" style="margin-bottom:4px"></div>
     <div class="row"><button class="mini" id="btnLogRefresh">刷新</button><span class="kv" id="logCount"></span></div>
+    <div class="row" id="log-batch">
+      <label><input id="log-select-all" type="checkbox"> 全选</label>
+      <button id="log-download-selected" disabled>下载 ZIP</button>
+      <button id="log-delete-selected" disabled>批量删除</button>
+    </div>
+    <div id="log-batch-status" class="kv" role="status"></div>
     <div id="logList"></div>
   </section>
   <div class="split v" id="split-logs"></div>
@@ -290,8 +344,107 @@ function switchTab(name) {
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
   document.querySelectorAll('main').forEach((m) => m.classList.toggle('active', m.id === 'pane-' + name));
   if (name === 'dialog') refreshTurns();
+  if (name === 'memory') refreshMemories();
   if (name === 'logs') loadLogFiles();
 }
+let memoryEntries = [], memoryId = 0, memoryBusy = false;
+function memoryMessage(text) { $('memory-status').textContent = text; }
+function editMemory(entry, usePending = false) {
+  memoryId = entry?.id || 0;
+  $('memory-category').value = entry?.category || '基础信息';
+  $('memory-key').value = entry?.key || '';
+  $('memory-value').value = usePending ? entry.pending : (entry?.value || '');
+  $('memory-shared').checked = entry ? Boolean(entry.shared) : true;
+  $('memory-key').focus();
+}
+function drawMemories() {
+  const query = $('memory-search').value.toLowerCase().trim();
+  const frag = document.createDocumentFragment();
+  for (const entry of memoryEntries) {
+    if (![entry.category,entry.key,entry.value,entry.pending].some(v => v.toLowerCase().includes(query))) continue;
+    const row = document.createElement('div'), title = document.createElement('span');
+    const text = document.createElement('span'), meta = document.createElement('small');
+    const actions = document.createElement('div');
+    row.className = 'memory-row';
+    title.textContent = entry.category + ' · ' + entry.key;
+    text.textContent = entry.value;
+    meta.textContent = (entry.source === 'explicit' ? '明确保存' : '模型提取') +
+      (entry.shared ? ' · 可供模型使用' : ' · 仅本机查看') +
+      (entry.pending ? ' · 待确认 ' + entry.pending : '');
+    text.append(meta);
+    const edit = document.createElement('button'), remove = document.createElement('button');
+    edit.textContent = '编辑';
+    edit.onclick = () => editMemory(entry);
+    remove.textContent = '删除';
+    remove.onclick = () => { if (confirm('删除「' + entry.key + '」？')) saveMemory({op:'delete',id:entry.id}); };
+    actions.append(edit,remove);
+    if (entry.pending) {
+      const accept = document.createElement('button');
+      accept.textContent = '采用候选';
+      accept.onclick = () => editMemory(entry,true);
+      actions.append(accept);
+    }
+    row.append(title,text,actions);
+    frag.append(row);
+  }
+  $('memory-list').replaceChildren(frag);
+}
+async function refreshMemories() {
+  try {
+    const data = await getJson('/api/memory');
+    if (!data.ok) throw Error(data.error);
+    memoryEntries = data.entries;
+    const db = data.database;
+    $('memory-db-path').textContent = db.path + ' · SQLite 版本号 ' + db.version + ' · 表 ' + db.table;
+    $('memory-db-data').textContent = JSON.stringify(memoryEntries.map(row => ({
+      id:row.id, user_id:db.user_id, category:row.category, key:row.key, value:row.value,
+      pending:row.pending, source:row.source, updated_at:row.updated_at, shared:Number(row.shared)
+    })),null,2);
+    const chosen = $('memory-backups').value;
+    $('memory-backups').replaceChildren(...data.backups.sort().reverse().map(id =>
+      new Option(new Date(Number(id)).toLocaleString(),id)));
+    if (data.backups.includes(chosen)) $('memory-backups').value = chosen;
+    $('memory-restore').disabled = !data.backups.length;
+    const learned = data.last_learning;
+    memoryMessage(memoryEntries.length + ' 条记忆 · 云端上下文' + (data.cloud_context ? '已启用' : '已关闭')
+      + (learned ? ' · 最近学习 ' + learned.key + ' · ' + learned.outcome : ''));
+    drawMemories();
+  } catch (e) {
+    memoryEntries = [];
+    $('memory-db-path').textContent = '';
+    $('memory-db-data').textContent = '';
+    drawMemories();
+    memoryMessage(e.message);
+  }
+}
+async function saveMemory(body) {
+  if (memoryBusy) return;
+  memoryBusy = true;
+  try {
+    const data = await getJson('/api/memory',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
+    });
+    if (!data.ok) throw Error(data.error);
+    if (body.op !== 'backup') editMemory(null);
+    await refreshMemories();
+  } catch (e) { memoryMessage(e.message); }
+  finally { memoryBusy = false; }
+}
+$('memory-form').onsubmit = e => {
+  e.preventDefault();
+  saveMemory({op:'save',id:memoryId,category:$('memory-category').value,key:$('memory-key').value,
+    value:$('memory-value').value,shared:$('memory-shared').checked});
+};
+$('memory-new').onclick = () => editMemory(null);
+$('memory-search').oninput = drawMemories;
+$('memory-refresh').onclick = refreshMemories;
+$('memory-backup').onclick = () => saveMemory({op:'backup'});
+$('memory-restore').onclick = () => {
+  if (confirm('用该备份覆盖当前长期记忆？')) saveMemory({op:'restore',backup:$('memory-backups').value,confirm:true});
+};
+$('memory-clear').onclick = () => {
+  if (confirm('清空当前长期记忆？已有备份会保留。')) saveMemory({op:'clear',confirm:true});
+};
 let dialogTurns = [], selectedTurn = null, following = true, fetchingTurns = false;
 let abHistory = [];
 const prettyDialog = value => JSON.stringify(value,null,2);
@@ -306,7 +459,8 @@ function displayTurn(turn) {
   $('turn-reply').textContent = turn.user + '\n娜娃  ' + (turn.reply || (turn.error ? '请求失败' : '保持安静'));
   $('turn-reply').style.whiteSpace = 'pre-wrap';
   $('turn-alert').textContent = turn.error || turn.warnings.join(' · ');
-  $('turn-request').textContent = turn.messages.length ? messageText(turn.messages) : (turn.state_block || '');
+  $('turn-request').textContent = turn.messages.length ? messageText(turn.messages) :
+    (turn.source === 'memory' ? '本轮由本地记忆直接回答。' : (turn.state_block || ''));
   $('turn-raw').textContent = turn.raw;
   const {messages,raw,user,ts_ms,id,llm_ms,tts_ms,tool_ms,...intent} = turn;
   $('turn-intent').textContent = prettyDialog(intent);
@@ -351,6 +505,16 @@ $('ab-preview').onclick = async () => {
   try {
     const r = await getJson('/api/dialog/prompt');
     if (!r.preview?.length) throw Error(r.error || '无提示词');
+    const info = r.effective || {};
+    const labels = {builtin:'内置默认',prompt_file:'提示词文件',inline:'当前配置覆盖',none:'未设置'};
+    const fields = [
+      ['人设',info.persona_source],['人设追加',info.persona_append_source],
+      ['对话规则',info.conversation_source],['回复协议',info.contract_source],
+      ['记忆协议',info.memory_contract_source],['工具说明',info.tools_source]
+    ];
+    $('ab-source').textContent = [info.prompt_file || '未加载外部提示词文件',
+      ...fields.filter(([,source]) => source).map(([name,source]) => name+' · '+(labels[source] || source))
+    ].join('  |  ');
     loadComparison(r.preview,'当前预览',$('dialog-input').value);
   } catch(e) { $('ab-note').textContent = e.message; }
 };
@@ -452,6 +616,135 @@ function humanSize(n) {
   if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
   return (n / 1048576).toFixed(2) + ' MB';
 }
+let availableLogs = [], logBatchBusy = false;
+const selectedLogs = new Set();
+function updateLogSelection() {
+  const selected = availableLogs.filter(f => selectedLogs.has(f.name));
+  const all = $('log-select-all');
+  all.disabled = logBatchBusy || !availableLogs.length;
+  all.checked = Boolean(availableLogs.length && selected.length === availableLogs.length);
+  all.indeterminate = Boolean(selected.length && !all.checked);
+  $('log-download-selected').disabled = logBatchBusy || !selected.length;
+  $('log-delete-selected').disabled = logBatchBusy || !selected.some(f => !f.current);
+  $('logCount').textContent = availableLogs.length + ' 个文件 · 已选 ' + selected.length + ' 个';
+  return selected;
+}
+
+$('log-select-all').onchange = e => {
+  selectedLogs.clear();
+  if (e.target.checked) availableLogs.forEach(f => selectedLogs.add(f.name));
+  $('logList').querySelectorAll('input[type=checkbox]').forEach(box => {
+    box.checked = selectedLogs.has(box.dataset.name);
+  });
+  updateLogSelection();
+};
+
+// ZIP 的 STORE 格式保留日志原始字节。UTF-8 标志支持中文文件名。
+const crcTable = Uint32Array.from({length:256}, (_, n) => {
+  for (let i=0;i<8;i++) n = (n >>> 1) ^ ((n & 1) ? 0xedb88320 : 0);
+  return n >>> 0;
+});
+function makeLogZip(files) {
+  const chunks = [], directory = [], encoder = new TextEncoder();
+  let offset = 0, directorySize = 0;
+  for (const file of files) {
+    const name = encoder.encode(file.name);
+    let crc = 0xffffffff;
+    for (const byte of file.bytes) crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 255];
+    crc ^= 0xffffffff;
+    const local = new Uint8Array(30 + name.length), a = new DataView(local.buffer);
+    a.setUint32(0,0x04034b50,true);
+    a.setUint16(4,20,true);
+    a.setUint16(6,0x800,true);
+    a.setUint16(12,33,true);
+    a.setUint32(14,crc,true);
+    a.setUint32(18,file.bytes.length,true);
+    a.setUint32(22,file.bytes.length,true);
+    a.setUint16(26,name.length,true);
+    local.set(name,30);
+    const entry = new Uint8Array(46 + name.length), b = new DataView(entry.buffer);
+    b.setUint32(0,0x02014b50,true);
+    b.setUint16(4,20,true);
+    entry.set(local.subarray(4,30),6);
+    b.setUint32(42,offset,true);
+    entry.set(name,46);
+    directory.push(entry);
+    chunks.push(local,file.bytes);
+    offset += local.length + file.bytes.length;
+    directorySize += entry.length;
+  }
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0,0x06054b50,true);
+  end.setUint16(8,files.length,true);
+  end.setUint16(10,files.length,true);
+  end.setUint32(12,directorySize,true);
+  end.setUint32(16,offset,true);
+  return new Blob([...chunks,...directory,end.buffer],{type:'application/zip'});
+}
+
+async function runLogBatch(remove) {
+  if (logBatchBusy) return;
+  const chosen = updateLogSelection();
+  const files = remove ? chosen.filter(f => !f.current) : chosen;
+  if (!files.length) return;
+  if (remove && !confirm('删除选中的 ' + files.length + ' 个历史日志？当前日志会保留。')) return;
+  const limit = 128 * 1024 * 1024;
+  const status = $('log-batch-status');
+  if (!remove && (files.length > 65535 || files.reduce((n,f) => n + f.size,0) > limit)) {
+    status.textContent = '所选日志超过单次打包上限，请分批下载（128 MiB）。';
+    return;
+  }
+  logBatchBusy = true;
+  updateLogSelection();
+  const failures = [], downloaded = [];
+  let totalBytes = 0, done = 0;
+  try {
+    for (const f of files) {
+      const url = '/api/logfile?name=' + encodeURIComponent(f.name);
+      try {
+        if (remove) {
+          const result = await getJson(url,{method:'DELETE'});
+          if (!result.ok) throw Error(result.error || '删除失败');
+          selectedLogs.delete(f.name);
+          if (curLogName === f.name) {
+            curLogName = '';
+            $('logViewName').textContent = '';
+            $('logView').textContent = '（已删除）';
+          }
+        } else {
+          const response = await fetch(url + '&download=1');
+          if (!response.ok) throw Error('HTTP ' + response.status);
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          totalBytes += bytes.length;
+          if (totalBytes > limit) throw Error('日志增长后超过打包上限');
+          downloaded.push({name:f.name,bytes});
+        }
+        done++;
+      } catch (e) { failures.push(f.name + '（' + e.message + '）'); }
+      status.textContent = '已处理 ' + (done + failures.length) + ' / ' + files.length;
+    }
+    if (!remove && downloaded.length) {
+      const url = URL.createObjectURL(makeLogZip(downloaded));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'nawa-logs.zip';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url),30000);
+    }
+    status.textContent = (remove ? '已删除 ' : '已打包 ') + done + ' 个' +
+      (remove && chosen.length > files.length ? ' · 已跳过当前日志' : '') +
+      (failures.length ? ' · 失败 ' + failures.join('、') : '');
+    if (remove) await loadLogFiles();
+  } catch (e) {
+    status.textContent = '批量操作失败 · ' + e.message;
+  } finally {
+    logBatchBusy = false;
+    updateLogSelection();
+  }
+}
+$('log-download-selected').onclick = () => runLogBatch(false);
+$('log-delete-selected').onclick = () => runLogBatch(true);
+
 async function loadLogFiles() {
   try {
     const r = await getJson('/api/logfiles');
@@ -459,7 +752,10 @@ async function loadLogFiles() {
     const list = $('logList');
     list.innerHTML = '';
     const files = (r.files || []).slice().sort((a, b) => (a.name < b.name ? 1 : -1));
-    $('logCount').textContent = files.length + ' 个文件';
+    availableLogs = files;
+    const existing = new Set(files.map(f => f.name));
+    for (const name of selectedLogs) if (!existing.has(name)) selectedLogs.delete(name);
+    updateLogSelection();
     if (files.length === 0) {
       list.innerHTML = '<div class="kv">暂无日志文件</div>';
       return;
@@ -467,6 +763,17 @@ async function loadLogFiles() {
     files.forEach((f) => {
       const row = document.createElement('div');
       row.className = 'fitem';
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.dataset.name = f.name;
+      check.checked = selectedLogs.has(f.name);
+      check.setAttribute('aria-label','选择 ' + f.name);
+      check.onchange = () => {
+        if (check.checked) selectedLogs.add(f.name);
+        else selectedLogs.delete(f.name);
+        updateLogSelection();
+      };
+      row.appendChild(check);
       const nm = document.createElement('span');
       nm.className = 'nm';
       nm.textContent = f.name;

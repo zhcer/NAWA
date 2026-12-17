@@ -197,6 +197,9 @@ public:
     /// 最近完成的回合，按时间倒序，JSON 数组。
     virtual std::string traces() const = 0;
 
+    virtual bool hasLocalMemory() const = 0;
+    virtual std::string manageMemory(const std::string& sRequest) = 0;
+
     /// 独立请求模型并校验结果，不触发执行、播报或记忆写入。
     virtual std::string simulate(const std::vector<ChatMessage>& vecMessages) const = 0;
 };

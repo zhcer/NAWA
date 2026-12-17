@@ -166,7 +166,15 @@
       "silence_scale": 0.2,
       "volume": 100
     },
+    "memory": {
+      "enabled": true,
+      "database_path": "data/memory/nawa.db",
+      "auto_learn": true,
+      "cloud_context": true,
+      "recall_limit": 8
+    },
     "dialog": {
+      "prompt_file": "dialog_prompt.json",
       "persona": "",
       "persona_append": "自然、细心，随对话调整语气，避免客服式措辞。",
       "state_budget_tokens": 250,

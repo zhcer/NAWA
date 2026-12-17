@@ -1177,6 +1177,8 @@ int main(int argc, char** argv) {
         // 交互层模型路径与视觉流水线一致地做相对路径解析（从 build\ 启动也能找到 models\）
         if (true == stCfg.m_stInteraction.m_bEnabled) {
             resolveInteractionPaths(stCfg, vecRoots);
+            stCfg.m_stInteraction.m_stMemory.m_sPath =
+                resolveOutDir(stCfg.m_stInteraction.m_stMemory.m_sPath, vecRoots);
         }
         // 音色档案目录是产出物：相对路径挂到仓库根，避免从 build\ 启动时写到 build\out 里
         if (true == stCfg.m_stInteraction.m_stVoiceClone.m_bEnabled) {

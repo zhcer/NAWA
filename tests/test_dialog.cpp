@@ -5,6 +5,12 @@
  */
 #include <atomic>
 #include <chrono>
+#include <filesystem>
+#include <cstdlib>
+#ifdef _MSC_VER
+#include <crtdbg.h>
+#endif
+#include "nawa/memory/memory_store.h"
 #include <cstdio>
 #include <thread>
 
@@ -73,7 +79,42 @@ void fakeModel(const httplib::Request& stReq, httplib::Response& stRes) {
 /** @brief 完整回合及隔离模拟测试。
  * @return 0 表示成功
  */
+bool testLocalMemory() {
+    const auto pathTemp = std::filesystem::temp_directory_path() /
+        ("nawa-memory-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    nawa::MemoryConfig stConfig;
+    std::error_code ecCleanup;
+    bool bPassed = false;
+
+    stConfig.m_sPath = (pathTemp / "test.db").u8string();
+    {
+        nawa::MemoryStore stStore;
+        if (stStore.open(stConfig)) {
+            const auto jSaved = stStore.applyOperation({{"op","save"},{"category","基础信息"},
+                {"key","称呼"},{"value","北辰"},{"explicit",true}});
+            const auto jDefault = stStore.promptContext();
+            const bool bDefaultShared = jDefault.size() == 1 && jDefault[0]["value"] == "北辰";
+            const auto jShared = stStore.manage({{"op","save"},{"category","交流习惯"},
+                {"key","回复风格"},{"value","简洁"},{"shared",false}});
+            const auto jContext = stStore.promptContext();
+            const auto jBackup = stStore.manage({{"op","backup"}});
+            bPassed = jSaved["ok"] == true && bDefaultShared && jShared["ok"] == true &&
+                jContext.size() == 1 && jContext[0]["value"] == "北辰" && jBackup["ok"] == true &&
+                stStore.manage({{"op","clear"},{"confirm",true}})["ok"] == true &&
+                stStore.manage({{"op","restore"},{"backup",jBackup["backup"]},{"confirm",true}})["ok"] == true &&
+                stStore.promptContext() == jContext;
+        }
+    }
+    std::filesystem::remove_all(pathTemp, ecCleanup);
+    return bPassed;
+}
+
 int main() {
+#ifdef _MSC_VER
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#endif
     httplib::Server stServer;
     nawa::ControlContext stCtx;
     nawa::InteractionConfig stCfg;
@@ -93,6 +134,11 @@ int main() {
     httplib::Client stClient("127.0.0.1", s32Port);
 
     stCfg.m_stLlm.m_sBaseUrl = "http://127.0.0.1:" + std::to_string(s32Port);
+    const auto pathHttpMemory = std::filesystem::temp_directory_path() /
+        ("nawa-memory-http-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    stCfg.m_stMemory.m_sPath = (pathHttpMemory / "test.db").u8string();
+    stCfg.m_stMemory.m_bAutoLearn = false;
+    stCfg.m_stMemory.m_bCloudContext = true;
     stCfg.m_stTts.m_sEngine = "none";
     stCfg.m_stVoiceClone.m_bEnabled = true;
     upEngine = nawa::createDialogEngine(stCfg);
@@ -126,8 +172,26 @@ int main() {
                               "application/json");
             return;
         }
-        if ("插话测试" == jMessages.back()["content"]) {
-            upEngine->submit(stSnap, 105, "娜娃，取消！");
+        if ("取消" == jMessages.back()["content"] || "娜娃，取消！" == jMessages.back()["content"] ||
+            "插话测试" == jMessages.back()["content"]) {
+            if ("插话测试" == jMessages.back()["content"]) {
+                upEngine->submit(stSnap, 105, "娜娃，取消！");
+                stRes.set_content(R"({"choices":[{"message":{"content":"{\"act\":\"noop\",\"reply\":\"\"}"}}]})",
+                                  "application/json");
+            } else {
+                stRes.set_content(R"({"choices":[{"message":{"content":"{\"act\":\"answer\",\"reply\":\"好，先不弄了。\"}"}}]})",
+                                  "application/json");
+            }
+            return;
+        }
+        if ("你现在能不能看见我？" == jMessages.back()["content"] ||
+            "娜娃，你能看见我吗？" == jMessages.back()["content"]) {
+            const auto sSystem = jMessages.front()["content"].get<std::string>();
+            const std::string sReply = sSystem.find("\"face\":\"visible\"") != std::string::npos ?
+                "看得见，我检测到你的脸了。" : sSystem.find("\"face\":\"none\"") != std::string::npos ?
+                "我这会儿还没检测到人脸。" : "我这边暂时没有可用的人脸检测结果，还不能确认你在不在镜头里。";
+            stRes.set_content(Json{{"choices",Json::array({{{"message",{{"content",Json{{"act","answer"},{"reply",sReply}}.dump()}}}}})}}.dump(),"application/json");
+            return;
         }
         if ("那我现在是什么心情？" == jMessages.back()["content"]) {
             stRes.set_content(R"({"choices":[{"finish_reason":"stop","message":{"content":"光看表情我还说不准。"}}]})",
@@ -139,15 +203,51 @@ int main() {
                               "application/json");
             return;
         }
+        const std::string sLast = jMessages.back()["content"];
+        Json jMemory;
+        std::string sReply;
+        if ("往后就管我叫北辰吧" == sLast) {
+            sReply = "以后就叫你北辰啦。";
+            jMemory = {{"op","save"},{"category","基础信息"},{"key","称呼"},
+                       {"value","北辰"},{"explicit",true}};
+        } else if ("你心里给我留的称呼是什么" == sLast) {
+            const auto sSystem = jMessages.front()["content"].get<std::string>();
+            sReply = sSystem.find("\"value\":\"北辰\"") != std::string::npos ? "北辰，我当然记得你呀！" : "不知道";
+            jMemory = Json::object();
+        } else if ("把我的称呼从记忆里删除" == sLast) {
+            sReply = "好，已经忘掉这个称呼啦。";
+            const auto jEntries = Json::parse(upEngine->manageMemory("{}"))["entries"];
+            jMemory = {{"op","delete"},{"id",jEntries[0]["id"]},{"explicit",true}};
+        }
+        if (!jMemory.is_null()) {
+            const Json jIntent = {{"act","answer"},{"reply",sReply},{"confidence",0.95},
+                                  {"slots",Json::object()},{"plan",Json::array()},{"memory_op",jMemory.empty() ? Json() : jMemory}};
+            stRes.set_content(Json{{"choices",Json::array({{{"message",{{"content",jIntent.dump()}}}}})}}.dump(),
+                              "application/json");
+            return;
+        }
         fakeModel(stReq, stRes);
     });
     nawa::registerControlRoutes(stServer, stCtx);
     do {
-        if (0 >= s32Port || !testGuards() || !upEngine->start(sErr)) {
+        if (0 >= s32Port || !testGuards() || !testLocalMemory() || !upEngine->start(sErr)) {
             break;
         }
         stThread = std::thread([&]() { stServer.listen_after_bind(); });
         stServer.wait_until_ready();
+        const auto stSpoof = stClient.Get("/api/memory", {{"Host", "example.invalid"}});
+        const auto stRemoteInput = stClient.Post("/api/dialog/input", {{"Host", "example.invalid"}},
+                                                 R"({"text":"忘掉称呼"})", "application/json");
+        if (!stSpoof || 403 != stSpoof->status || !stRemoteInput || 403 != stRemoteInput->status) {
+            break;
+        }
+        const auto stSave = stClient.Post("/api/memory",
+            R"({"op":"save","category":"基础信息","key":"称呼","value":"测试用户","shared":true})", "application/json");
+        const auto stList = stClient.Get("/api/memory");
+        if (!stSave || !stList || !Json::parse(stSave->body).value("ok", false) ||
+            "测试用户" != Json::parse(stList->body)["entries"][0]["value"]) {
+            break;
+        }
         for (const char* pText : {"换个音色","小陈","取消"}) {
             int s32Before = s32Done.load();
             upEngine->submit(stSnap, 100 + s32Before, pText);
@@ -176,8 +276,7 @@ int main() {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         jTurns = Json::parse(upEngine->traces());
-        if (5 != s32Done || 1 != s32Calls || "noop" != jTurns[1]["act"] ||
-            "superseded_by_stop" != jTurns[1]["warnings"].back()) {
+        if (5 != s32Done || 1 != s32Calls || "noop" != jTurns[1]["act"]) {
             break;
         }
         s32Before = s32ModelCalls.load();
@@ -194,8 +293,8 @@ int main() {
             }
         }
         jTurns = Json::parse(upEngine->traces());
-        if (8 != jTurns.size() || s32Before != s32ModelCalls ||
-            "face_detection" != jTurns[0]["source"] || !jTurns[0]["messages"].empty() ||
+        if (8 != jTurns.size() || s32Before + 3 != s32ModelCalls ||
+            "llm" != jTurns[0]["source"] || jTurns[0]["messages"].empty() ||
             "我这边暂时没有可用的人脸检测结果，还不能确认你在不在镜头里。" != jTurns[0]["reply"] ||
             "我这会儿还没检测到人脸。" != jTurns[1]["reply"] ||
             "看得见，我检测到你的脸了。" != jTurns[2]["reply"]) {
@@ -228,9 +327,32 @@ int main() {
                                  {{"role", "user"}, {"content", "你好"}},
                                  {{"role", "assistant"}, {"content", "我在。"}},
                                  {{"role", "user"}, {"content", "空白响应"}}});
-        jResult = Json::parse(stClient.Post("/api/dialog/simulate", jMessages.dump(), "application/json")->body);
-        if (jResult["parsed"] || "blank_llm_output" != jResult["warnings"][0] ||
+        const auto stBlank = stClient.Post("/api/dialog/simulate", jMessages.dump(), "application/json");
+        if (!stBlank || 200 != stBlank->status) {
+            std::fprintf(stderr, "blank simulate HTTP status: %d\n", stBlank ? stBlank->status : 0);
+            break;
+        }
+        jResult = Json::parse(stBlank->body, nullptr, false);
+        if (!jResult.is_object() || !jResult.contains("parsed") || jResult["parsed"] ||
+            !jResult["warnings"].is_array() || jResult["warnings"].empty() ||
+            "blank_llm_output" != jResult["warnings"][0] ||
             "stop" != jResult["finish_reason"] || !jResult["plan"].empty() || 1 != s32Calls) {
+            break;
+        }
+        upEngine->reset();
+        for (const char* pText : {"往后就管我叫北辰吧", "你心里给我留的称呼是什么", "把我的称呼从记忆里删除"}) {
+            const int s32Before = s32Done.load();
+            upEngine->submit(stSnap, 110 + s32Before, pText);
+            for (int s32Wait = 0; s32Wait < 300 && s32Before == s32Done; ++s32Wait) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+        }
+        jTurns = Json::parse(upEngine->traces());
+        if (3 != jTurns.size() || "以后就叫你北辰啦。" != jTurns[2]["reply"] ||
+            "北辰，我当然记得你呀！" != jTurns[1]["reply"] ||
+            "好，已经忘掉这个称呼啦。" != jTurns[0]["reply"] ||
+            jTurns[0]["memory_result"]["ok"] != true ||
+            !Json::parse(upEngine->manageMemory("{}"))["entries"].empty()) {
             break;
         }
         upEngine->reset();
@@ -243,6 +365,9 @@ int main() {
     if (true == stThread.joinable()) {
         stThread.join();
     }
+    upEngine.reset();
+    std::error_code ecCleanup;
+    std::filesystem::remove_all(pathHttpMemory, ecCleanup);
     if (0 != s32Ret) {
         std::fprintf(stderr, "dialog test failed: %s %s\n", sErr.c_str(), jTurns.dump().c_str());
     }

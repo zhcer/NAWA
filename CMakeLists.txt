@@ -10,6 +10,19 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 if(MSVC)
+  if(CMAKE_GENERATOR MATCHES "^Ninja")
+    # Read the compiler's UTF-8 include prefix without the system ANSI conversion
+    # used by some CMake/MSVC combinations on localized Windows.
+    set(_nawa_probe_dir "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles")
+    file(WRITE "${_nawa_probe_dir}/nawa_include_probe.h" "")
+    file(WRITE "${_nawa_probe_dir}/nawa_include_probe.cpp" "#include \"nawa_include_probe.h\"\n")
+    execute_process(COMMAND "${CMAKE_CXX_COMPILER}" /nologo /showIncludes /Zs /TP
+                            "${_nawa_probe_dir}/nawa_include_probe.cpp"
+                    OUTPUT_VARIABLE _nawa_include_output ENCODING UTF-8)
+    if(_nawa_include_output MATCHES "(^|\n)([^\r\n]*:)[ \t]+[A-Za-z]:[^\r\n]*nawa_include_probe[.]h")
+      set(CMAKE_CL_SHOWINCLUDES_PREFIX "${CMAKE_MATCH_2}")
+    endif()
+  endif()
   add_compile_options(/utf-8 /W3 /EHsc)
   add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
@@ -57,6 +70,7 @@ set(NAWA_CORE_SOURCES
   src/dialog/attention_gate.cpp
   src/dialog/speech_echo.cpp
   src/dialog/dialog_engine.cpp
+  src/memory/memory_store.cpp
   src/audio/wasapi_capture.cpp
   src/audio/asr_sherpa.cpp
   src/audio/audio_track.cpp
@@ -80,7 +94,7 @@ target_include_directories(nawa_core PUBLIC
 
 if(WIN32)
   target_link_libraries(nawa_core PUBLIC
-    mf mfplat mfreadwrite mfuuid ole32 shlwapi winhttp windowscodecs ws2_32 sapi)
+    mf mfplat mfreadwrite mfuuid ole32 shlwapi winhttp windowscodecs ws2_32 sapi winsqlite3)
 endif()
 
 if(NAWA_WITH_PREVIEW)

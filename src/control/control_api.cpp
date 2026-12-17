@@ -1432,15 +1432,28 @@ std::string handleDialogPrompt(ControlContext& stCtx, const std::string& sUserTe
         if (nullptr != stCtx.m_pInteractionCfg) {
             const DialogConfig& stDlg = stCtx.m_pInteractionCfg->m_stDialog;
 
+            const auto sourceOf = [&stDlg](const char* pField, const std::string& sValue) {
+                if (sValue.empty()) {
+                    return "builtin";
+                }
+                const auto& vecFields = stDlg.m_vecPromptFileFields;
+                return std::find(vecFields.begin(), vecFields.end(), pField) != vecFields.end() ?
+                    "prompt_file" : "inline";
+            };
             jRoot["effective"] = {
-                {"persona_source", stDlg.m_sPersona.empty() ? "builtin" : "config"},
+                {"prompt_file", stDlg.m_sLoadedPromptFile},
+                {"persona_source", sourceOf("persona", stDlg.m_sPersona)},
+                {"persona_append_source", stDlg.m_sPersonaAppend.empty() ? "none" :
+                    sourceOf("persona_append", stDlg.m_sPersonaAppend)},
+                {"conversation_source", sourceOf("conversation", stDlg.m_sConversation)},
+                {"contract_source", sourceOf("intent_contract", stDlg.m_sIntentContract)},
+                {"memory_contract_source", sourceOf("memory_contract", stDlg.m_sMemoryContract)},
+                {"tools_source", sourceOf("tools_hint", stDlg.m_sToolsHint)},
                 {"persona_chars", static_cast<int32_t>(stDlg.m_sPersona.size())},
-                {"persona_append_chars", static_cast<int32_t>(stDlg.m_sPersonaAppend.size())},
-                {"contract_source", stDlg.m_sIntentContract.empty() ? "builtin" : "config"}};
-            if (false == stDlg.m_sIntentContract.empty()) {
+                {"persona_append_chars", static_cast<int32_t>(stDlg.m_sPersonaAppend.size())}};
+            if (std::string("inline") == sourceOf("intent_contract", stDlg.m_sIntentContract)) {
                 jRoot["warnings"] = nlohmann::json::array(
-                    {"intent_contract 已被配置覆盖：字段约束必须与 IntentValidator 保持一致，"
-                     "否则校验会丢弃模型输出"});
+                    {"当前配置覆盖了输出协议，请保留 C++ 解析依赖的字段。"});
             }
         }
         jRoot["ok"] = true;
@@ -1535,7 +1548,49 @@ std::string handleDialogInput(ControlContext& stCtx, const std::string& sBody) {
  * @param[in] stCtx 控制面上下文
  * @return 无
  */
+namespace {
+/// 只接受本机直接请求，校验 Host 防止浏览器 DNS 重绑定。
+bool allowMemoryAccess(const httplib::Request& stReq) {
+    auto sHost = stReq.get_header_value("Host");
+    const auto sOrigin = stReq.get_header_value("Origin");
+    const auto sSuffix = ":" + std::to_string(stReq.local_port);
+    bool bLocal = stReq.remote_addr == "127.0.0.1" || stReq.remote_addr == "::1" ||
+        stReq.remote_addr == "::ffff:127.0.0.1";
+    bool bTrusted = sHost == "localhost" || sHost == "127.0.0.1" || sHost == "[::1]" ||
+        sHost == "localhost" + sSuffix || sHost == "127.0.0.1" + sSuffix || sHost == "[::1]" + sSuffix;
+    return bLocal && bTrusted && (sOrigin.empty() || sOrigin == "http://" + sHost);
+}
+bool blockRemoteMemoryData(const ControlContext& stCtx, const httplib::Request& stReq,
+                           httplib::Response& stRes) {
+    const bool bBlock = stCtx.m_pDialog && stCtx.m_pDialog->hasLocalMemory() && !allowMemoryAccess(stReq);
+    if (bBlock) {
+        stRes.status = 403;
+        stRes.set_content("{\"error\":\"启用长期记忆时，此数据只能从本机查看\"}", getContentType());
+    }
+    return bBlock;
+}
+}  // namespace
+
 void registerControlRoutes(httplib::Server& stServer, ControlContext& stCtx) {
+    const auto fnMemory = [&stCtx](const httplib::Request& stReq, httplib::Response& stRes) {
+        stRes.set_header("Cache-Control", "no-store");
+        if (!allowMemoryAccess(stReq)) {
+            stRes.status = 403;
+            stRes.set_content("{\"ok\":false,\"error\":\"长期记忆只能通过本机回环地址访问\"}", getContentType());
+        } else if (nullptr == stCtx.m_pDialog) {
+            stRes.status = 503;
+            stRes.set_content("{\"ok\":false,\"error\":\"对话未启用\"}", getContentType());
+        } else if (stReq.method == "POST" && (stReq.body.size() > 4096 ||
+                   0 != stReq.get_header_value("Content-Type").find("application/json"))) {
+            stRes.status = 400;
+            stRes.set_content("{\"ok\":false,\"error\":\"请求必须是 JSON\"}", getContentType());
+        } else {
+            stRes.set_content(stCtx.m_pDialog->manageMemory(stReq.method == "GET" ? "{}" : stReq.body),
+                              getContentType());
+        }
+    };
+    stServer.Get("/api/memory", fnMemory);
+    stServer.Post("/api/memory", fnMemory);
     stServer.Get("/", [](const httplib::Request&, httplib::Response& stRes) {
         stRes.set_content(getConsoleHtml(), "text/html; charset=utf-8");
     });
@@ -1560,13 +1615,20 @@ void registerControlRoutes(httplib::Server& stServer, ControlContext& stCtx) {
                       stRes.set_content(handlePostSource(stCtx, stReq.body), getContentType());
                   });
     stServer.Get("/api/logs", [&stCtx](const httplib::Request& stReq, httplib::Response& stRes) {
-        stRes.set_content(handleLogs(stReq), getContentType());
+        if (!blockRemoteMemoryData(stCtx, stReq, stRes)) {
+            stRes.set_content(handleLogs(stReq), getContentType());
+        }
     });
-    stServer.Get("/api/logfiles", [](const httplib::Request&, httplib::Response& stRes) {
-        stRes.set_content(handleLogFiles(), getContentType());
+    stServer.Get("/api/logfiles", [&stCtx](const httplib::Request& stReq, httplib::Response& stRes) {
+        if (!blockRemoteMemoryData(stCtx, stReq, stRes)) {
+            stRes.set_content(handleLogFiles(), getContentType());
+        }
     });
     stServer.Get("/api/logfile",
-                 [](const httplib::Request& stReq, httplib::Response& stRes) {
+                 [&stCtx](const httplib::Request& stReq, httplib::Response& stRes) {
+                     if (blockRemoteMemoryData(stCtx, stReq, stRes)) {
+                         return;
+                     }
                      std::string sBody;
                      std::string sName;
                      bool bDownload = false;
@@ -1584,13 +1646,25 @@ void registerControlRoutes(httplib::Server& stServer, ControlContext& stCtx) {
                      }
                  });
     stServer.Delete("/api/logfile",
-                    [](const httplib::Request& stReq, httplib::Response& stRes) {
-                        stRes.set_content(handleLogFileDelete(stReq), getContentType());
+                    [&stCtx](const httplib::Request& stReq, httplib::Response& stRes) {
+                        if (!blockRemoteMemoryData(stCtx, stReq, stRes)) {
+                            stRes.set_content(handleLogFileDelete(stReq), getContentType());
+                        }
                     });
-    stServer.Get("/api/dialog/state", [&stCtx](const httplib::Request&, httplib::Response& stRes) {
+    stServer.Get("/api/dialog/state", [&stCtx](const httplib::Request& stReq, httplib::Response& stRes) {
+        if (stCtx.m_pDialog && stCtx.m_pDialog->hasLocalMemory() && !allowMemoryAccess(stReq)) {
+            stRes.status = 403;
+            stRes.set_content("{\"error\":\"启用长期记忆时，对话状态只能从本机查看\"}", getContentType());
+            return;
+        }
         stRes.set_content(handleDialogState(stCtx), getContentType());
     });
-    stServer.Get("/api/dialog/traces", [&stCtx](const httplib::Request&, httplib::Response& stRes) {
+    stServer.Get("/api/dialog/traces", [&stCtx](const httplib::Request& stReq, httplib::Response& stRes) {
+        if (stCtx.m_pDialog && stCtx.m_pDialog->hasLocalMemory() && !allowMemoryAccess(stReq)) {
+            stRes.status = 403;
+            stRes.set_content("{\"error\":\"启用长期记忆时，对话原文只能从本机查看\"}", getContentType());
+            return;
+        }
         stRes.set_header("Cache-Control", "no-store");
         stRes.set_content(nullptr == stCtx.m_pDialog ? "{\"error\":\"interaction disabled\"}"
                                                      : stCtx.m_pDialog->traces(), getContentType());
@@ -1637,6 +1711,12 @@ void registerControlRoutes(httplib::Server& stServer, ControlContext& stCtx) {
     });
     stServer.Get("/api/dialog/prompt",
                  [&stCtx](const httplib::Request& stReq, httplib::Response& stRes) {
+                     if (stCtx.m_pDialog && stCtx.m_pDialog->hasLocalMemory() && !allowMemoryAccess(stReq)) {
+                         stRes.status = 403;
+                         stRes.set_content("{\"error\":\"启用长期记忆时，提示词只能从本机查看\"}", getContentType());
+                         return;
+                     }
+                     stRes.set_header("Cache-Control", "no-store");
                      std::string sText = stReq.has_param("text")
                                              ? stReq.get_param_value("text")
                                              : std::string();
@@ -1659,6 +1739,11 @@ void registerControlRoutes(httplib::Server& stServer, ControlContext& stCtx) {
     });
     stServer.Get("/api/graph/node",
                  [&stCtx](const httplib::Request& stReq, httplib::Response& stRes) {
+                     if (stCtx.m_pDialog && stCtx.m_pDialog->hasLocalMemory() && !allowMemoryAccess(stReq)) {
+                         stRes.status = 403;
+                         stRes.set_content("{\"error\":\"启用长期记忆时，节点详情只能从本机查看\"}", getContentType());
+                         return;
+                     }
                      std::string sId = stReq.has_param("id") ? stReq.get_param_value("id")
                                                              : std::string();
 
@@ -1677,7 +1762,9 @@ void registerControlRoutes(httplib::Server& stServer, ControlContext& stCtx) {
                  });
     stServer.Post("/api/dialog/input",
                   [&stCtx](const httplib::Request& stReq, httplib::Response& stRes) {
-                      stRes.set_content(handleDialogInput(stCtx, stReq.body), getContentType());
+                      if (!blockRemoteMemoryData(stCtx, stReq, stRes)) {
+                          stRes.set_content(handleDialogInput(stCtx, stReq.body), getContentType());
+                      }
                   });
     stServer.Get("/api/voice/list",
                  [&stCtx](const httplib::Request&, httplib::Response& stRes) {

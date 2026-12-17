@@ -8,6 +8,7 @@
 
 #include <cstdlib>
 #include <fstream>
+#include <filesystem>
 #include <sstream>
 
 #include "nlohmann/json.hpp"
@@ -196,6 +197,14 @@ void parseLlm(const Json& jNode, LlmConfig& stCfg) {
  * @return 无
  */
 void parseInteraction(const Json& jNode, InteractionConfig& stCfg) {
+    if (jNode.contains("memory") && jNode["memory"].is_object()) {
+        const Json& jMemory = jNode["memory"];
+        readValue(jMemory, "enabled", stCfg.m_stMemory.m_bEnabled);
+        readValue(jMemory, "auto_learn", stCfg.m_stMemory.m_bAutoLearn);
+        readValue(jMemory, "cloud_context", stCfg.m_stMemory.m_bCloudContext);
+        readValue(jMemory, "database_path", stCfg.m_stMemory.m_sPath);
+        readValue(jMemory, "recall_limit", stCfg.m_stMemory.m_s32RecallLimit);
+    }
     Json jEmpty = Json::object();
 
     readValue(jNode, "enabled", stCfg.m_bEnabled);
@@ -257,6 +266,9 @@ void parseInteraction(const Json& jNode, InteractionConfig& stCfg) {
         readValue(jNode["tts"], "reference_text", stCfg.m_stTts.m_sReferenceText);
     }
     if (jNode.contains("dialog")) {
+        readValue(jNode["dialog"], "prompt_file", stCfg.m_stDialog.m_sPromptFile);
+        readValue(jNode["dialog"], "conversation", stCfg.m_stDialog.m_sConversation);
+        readValue(jNode["dialog"], "memory_contract", stCfg.m_stDialog.m_sMemoryContract);
         readValue(jNode["dialog"], "persona", stCfg.m_stDialog.m_sPersona);
         readValue(jNode["dialog"], "persona_append", stCfg.m_stDialog.m_sPersonaAppend);
         readValue(jNode["dialog"], "intent_contract", stCfg.m_stDialog.m_sIntentContract);
@@ -509,6 +521,57 @@ bool loadConfig(const std::string& sPath, AppConfig& stOut, std::string& sErr) {
         }
         if (jRoot.contains("interaction")) {
             parseInteraction(jRoot["interaction"], stOut.m_stInteraction);
+        }
+        DialogConfig& stDialog = stOut.m_stInteraction.m_stDialog;
+        const bool bExplicit = !stDialog.m_sPromptFile.empty();
+        const auto pathPrompt = std::filesystem::u8path(sPath).parent_path() /
+            std::filesystem::u8path(bExplicit ? stDialog.m_sPromptFile : "dialog_prompt.json");
+        std::error_code ecPrompt;
+        if (bExplicit || std::filesystem::exists(pathPrompt, ecPrompt)) {
+            std::ifstream ifsPrompt(pathPrompt, std::ios::binary);
+            const Json jPrompt = ifsPrompt ? Json::parse(ifsPrompt, nullptr, false) : Json();
+            if (!jPrompt.is_object()) {
+                sErr = "cannot read dialog prompt JSON: " + pathPrompt.u8string();
+                break;
+            }
+            stDialog.m_sLoadedPromptFile = std::filesystem::absolute(pathPrompt).lexically_normal().u8string();
+            const std::pair<const char*, std::string*> arrFields[] = {
+                {"persona", &stDialog.m_sPersona}, {"persona_append", &stDialog.m_sPersonaAppend},
+                {"conversation", &stDialog.m_sConversation}, {"intent_contract", &stDialog.m_sIntentContract},
+                {"memory_contract", &stDialog.m_sMemoryContract}, {"tools_hint", &stDialog.m_sToolsHint}
+            };
+            bool bValid = true;
+            for (const auto& stField : arrFields) {
+                if (!jPrompt.contains(stField.first)) {
+                    continue;
+                }
+                const Json& jValue = jPrompt[stField.first];
+                std::string sText;
+                if (jValue.is_string()) {
+                    sText = jValue.get<std::string>();
+                } else if (jValue.is_array()) {
+                    for (const auto& jLine : jValue) {
+                        if (!jLine.is_string()) {
+                            bValid = false;
+                            break;
+                        }
+                        sText += jLine.get<std::string>() + '\n';
+                    }
+                } else {
+                    bValid = false;
+                }
+                if (!bValid) {
+                    sErr = std::string("invalid dialog prompt field: ") + stField.first;
+                    break;
+                }
+                if (stField.second->empty() && !sText.empty()) {
+                    stDialog.m_vecPromptFileFields.emplace_back(stField.first);
+                    *stField.second = std::move(sText);
+                }
+            }
+            if (!bValid) {
+                break;
+            }
         }
         bRet = true;
     } while (0);

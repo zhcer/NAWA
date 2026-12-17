@@ -26,6 +26,7 @@
 #include "nawa/dialog/intent_validator.h"
 #include "nawa/dialog/itts.h"
 #include "nawa/dialog/prompt_builder.h"
+#include "nawa/memory/memory_store.h"
 
 namespace nawa {
 namespace {
@@ -40,77 +41,6 @@ struct TurnJob {
     std::string m_sUserText;
     uint64_t m_u64ActionEpoch = 0;
 };
-
-/** @brief 去掉语音转写标点和句首唤醒词，供固定短句匹配。
- * @param[in] sUser 识别文本
- * @return 规范化短句
- */
-std::string normalizeShortUtterance(const std::string& sUser) {
-    std::string sText = sUser;
-    const char* const arrMarks[] = {" ", "。", "！", "，", "？", "!", ".", ",", "?"};
-
-    for (const char* pMark : arrMarks) {
-        for (size_t szPos = sText.find(pMark); std::string::npos != szPos; szPos = sText.find(pMark)) {
-            sText.erase(szPos, std::char_traits<char>::length(pMark));
-        }
-    }
-    if (0 == sText.find("娜娃")) {
-        sText.erase(0, std::char_traits<char>::length("娜娃"));
-    }
-    return sText;
-}
-
-/** @brief 匹配独立停止指令。
- * @param[in] sUser 识别文本
- * @return 0 普通，1 取消，2 静默
- */
-int32_t stopKind(const std::string& sUser) {
-    std::string sText = normalizeShortUtterance(sUser);
-    int32_t s32Kind = 0;
-
-    if ("别说话" == sText || "别说话了" == sText || "安静" == sText ||
-        "先别说话" == sText || "不用回答" == sText || "保持安静" == sText) {
-        s32Kind = 2;
-    } else if ("算了" == sText || "取消" == sText || "不用了" == sText ||
-               "先不换了" == sText || "算了算了" == sText || "不换了" == sText ||
-               "别换了" == sText || "算了先不换了" == sText || "取消操作" == sText) {
-        s32Kind = 1;
-    }
-    return s32Kind;
-}
-
-/** @brief 只对完整的可见性问句使用本轮人脸检测快照。
- * @param[in] stJob 回合输入
- * @return 本地应答，空值表示交给模型
- */
-std::string visibilityReply(const TurnJob& stJob) {
-    std::string sText = normalizeShortUtterance(stJob.m_sUserText);
-    std::string sReply;
-    size_t szNow = sText.find("现在");
-    const StateValue* pFace = nullptr;
-
-    if (std::string::npos != szNow) {
-        sText.erase(szNow, std::char_traits<char>::length("现在"));
-    }
-    if (0 == sText.find("你")) {
-        sText.erase(0, std::char_traits<char>::length("你"));
-    }
-
-    if ("能看见我吗" == sText || "能看到我吗" == sText || "看得见我吗" == sText ||
-        "看得到我吗" == sText || "看得见我么" == sText || "能不能看见我" == sText ||
-        "能不能看到我" == sText || "看见我了吗" == sText || "看到我了吗" == sText ||
-        "看不见我吗" == sText || "看不到我吗" == sText || "现看不见我吗" == sText) {
-        pFace = findStateValue(stJob.m_stSnap, "person.face_visible");
-        if (nullptr == pFace || false == pFace->m_bValid) {
-            sReply = "我这边暂时没有可用的人脸检测结果，还不能确认你在不在镜头里。";
-        } else if (true == pFace->m_bBool) {
-            sReply = "看得见，我检测到你的脸了。";
-        } else {
-            sReply = "我这会儿还没检测到人脸。";
-        }
-    }
-    return sReply;
-}
 
 /**
  * @struct SpokenText
@@ -186,6 +116,9 @@ public:
             m_stValidatorCfg.m_szReplyMaxChars =
                 static_cast<size_t>(std::max(16, m_stCfg.m_stDialog.m_s32ReplyMaxChars));
             m_stTurnCfg.m_s32BudgetTokens = m_stCfg.m_stDialog.m_s32StateBudgetTokens;
+            if (m_stCfg.m_stMemory.m_bEnabled && !m_stLongMemory.open(m_stCfg.m_stMemory)) {
+                logMessage(LogLevel::NAWA_LOG_LEVEL_WARN, "[memory] cannot open local database");
+            }
             m_bStop = false;
             m_bRunning = true;
             m_upWorker = std::make_unique<std::thread>(&DialogEngineImpl::workerLoop, this);
@@ -238,10 +171,6 @@ public:
                 std::lock_guard<std::mutex> stLock(m_muJob);
                 // 忙碌时排队而不是丢弃：用户插话（barge-in）被打断的回合刚结束，
                 // 这句话必须被处理，否则表现为「插话被吞」。队列有上限保护。
-                if (0 != stopKind(sUserText)) {
-                    ++m_u64ActionEpoch;
-                    m_deqJobs.clear();
-                }
                 stJob.m_u64ActionEpoch = m_u64ActionEpoch.load();
                 if (m_deqJobs.size() >= kMaxPendingJobs) {
                     bRet = false;
@@ -397,6 +326,27 @@ public:
     /** @brief 复制最近回合，序列化在锁外完成。
      * @return JSON 数组
      */
+    bool hasLocalMemory() const override {
+        return m_stCfg.m_stMemory.m_bEnabled;
+    }
+
+    std::string manageMemory(const std::string& sRequest) override {
+        const auto jRequest = nlohmann::json::parse(sRequest, nullptr, false);
+        nlohmann::json jResult = {{"ok", false}, {"error", "记忆请求格式无效"}};
+        if (jRequest.is_object()) {
+            try {
+                jResult = m_stLongMemory.manage(jRequest);
+            } catch (const nlohmann::json::exception&) {
+                // 管理端参数格式错误，保留默认错误提示。
+            }
+        }
+        if (true == jResult.value("ok", false) && jRequest.value("op", "list") != "list" &&
+            jRequest.value("op", "list") != "backup") {
+            reset();
+        }
+        return jResult.dump();
+    }
+
     std::string traces() const override {
         std::deque<nlohmann::json> deqCopy;
 
@@ -423,7 +373,7 @@ public:
         if (nullptr != upClient && false == vecMessages.empty()) {
             stResp = upClient->chat(stReq);
             if (true == stResp.m_bOk) {
-                stResult = decide(stResp, vecMessages.back().m_sContent);
+                stResult = decide(stResp);
             }
         } else {
             stResp.m_sError = "LLM unavailable";
@@ -453,12 +403,19 @@ public:
                 stPrompt.m_sMemory = m_jMemory.dump();
             }
         }
+        stPrompt.m_sConversation = m_stCfg.m_stDialog.m_sConversation;
+        stPrompt.m_sMemoryContract = m_stCfg.m_stDialog.m_sMemoryContract;
         stPrompt.m_sPersona = m_stCfg.m_stDialog.m_sPersona;
         stPrompt.m_sPersonaAppend = m_stCfg.m_stDialog.m_sPersonaAppend;
         stPrompt.m_sContract = m_stCfg.m_stDialog.m_sIntentContract;
         stPrompt.m_sToolsHint = toolsHint();
         stPrompt.m_sStateBlock = renderPersonStateBlock(stSnap, s64NowMs, m_stTurnCfg);
         stPrompt.m_vecHistory = std::move(vecHistory);
+        const auto jRecall = m_stLongMemory.promptContext();
+        if (!jRecall.empty()) {
+            stPrompt.m_sLongTermMemory = jRecall.dump();
+        }
+        stPrompt.m_bMemoryOperations = m_stLongMemory.available();
         stPrompt.m_sUserText = sUserText;
         return buildChatMessages(stPrompt);
     }
@@ -622,15 +579,12 @@ private:
     }
 
     /**
-     * @brief 正式回合与模拟请求共享校验。明确取消时，即使模型误判也不执行。
+     * @brief 正式回合与模拟请求共享格式校验。
      * @param[in] stResp 模型响应
-     * @param[in] sUser 当前发言
      * @return 最终意图
      */
-    IntentResult decide(const ChatResponse& stResp, const std::string& sUser) const {
+    IntentResult decide(const ChatResponse& stResp) const {
         IntentResult stRet = validateIntent(stResp.m_sContent, m_stValidatorCfg);
-        int32_t s32Kind = stopKind(sUser);
-        bool bQuiet = 2 == s32Kind;
         const std::string& sRaw = stResp.m_sContent;
         size_t szFirst = sRaw.find_first_not_of(" \r\n\t");
         size_t szLast = sRaw.find_last_not_of(" \r\n\t");
@@ -641,12 +595,7 @@ private:
             stRet.m_vecWarnings.assign(1, "blank_llm_output");
         }
 
-        if (0 != s32Kind) {
-            stRet.m_stIntent = Intent();
-            stRet.m_stIntent.m_enAct = bQuiet ? EIntentAct::NAWA_ACT_NOOP : EIntentAct::NAWA_ACT_ANSWER;
-            stRet.m_stIntent.m_sReply = bQuiet ? "" : "好，先不弄了。";
-            stRet.m_vecWarnings.push_back("explicit_stop");
-        } else if (false == stRet.m_bOk) {
+        if (false == stRet.m_bOk) {
             if ("stop" == stResp.m_sFinishReason && std::string::npos != szFirst) {
                 sText = sRaw.substr(szFirst, szLast - szFirst + 1);
                 if ('"' == sText.front()) {
@@ -752,7 +701,7 @@ private:
         nlohmann::json jTool;
         nlohmann::json jTrace;
         std::string sSpoken;
-        std::string sLocalReply = visibilityReply(stJob);
+        nlohmann::json jMemoryResult;
         uint64_t u64Epoch = 0;
         int64_t s64SpeakMs = 0;
         int64_t s64ToolMs = 0;
@@ -764,40 +713,52 @@ private:
             std::lock_guard<std::mutex> stLock(m_muHist);
             u64Epoch = m_u64Epoch;
         }
-        if (true == sLocalReply.empty()) {
-            stReq.m_vecMessages = previewPrompt(stJob.m_stSnap, stJob.m_s64NowMs, stJob.m_sUserText);
-            {
-                std::lock_guard<std::mutex> stLock(m_muHist);
-                if (u64Epoch == m_u64Epoch) {
-                    m_vecLastRequest = stReq.m_vecMessages;
-                }
+        stReq.m_vecMessages = previewPrompt(stJob.m_stSnap, stJob.m_s64NowMs, stJob.m_sUserText);
+        {
+            std::lock_guard<std::mutex> stLock(m_muHist);
+            if (u64Epoch == m_u64Epoch) {
+                m_vecLastRequest = stReq.m_vecMessages;
             }
-            stResp = m_upLlm->chat(stReq);
-        } else {
-            stResp.m_bOk = true;
         }
+        stResp = m_upLlm->chat(stReq);
         if (false == stResp.m_bOk) {
             stRes.m_sError = stResp.m_sError;
             logMessage(LogLevel::NAWA_LOG_LEVEL_ERROR, "[dialog] llm failed: %s",
                        stRes.m_sError.c_str());
         } else {
-            if (true == sLocalReply.empty()) {
-                stIntentRes = decide(stResp, stJob.m_sUserText);
-                if (false == stIntentRes.m_bOk) {
-                    logMessage(LogLevel::NAWA_LOG_LEVEL_WARN,
-                               "[dialog] invalid LLM output: issue=%s bytes=%zu finish_reason=%s",
-                               stIntentRes.m_vecWarnings.front().c_str(), stResp.m_sContent.size(),
-                               stResp.m_sFinishReason.c_str());
-                }
-            } else {
-                stIntentRes.m_bOk = true;
-                stIntentRes.m_stIntent.m_f32Confidence = 1.0F;
-                stIntentRes.m_stIntent.m_sReply = sLocalReply;
+            stIntentRes = decide(stResp);
+            if (!stIntentRes.m_bOk) {
+                logMessage(LogLevel::NAWA_LOG_LEVEL_WARN, "[dialog] invalid LLM output: bytes=%zu finish_reason=%s",
+                           stResp.m_sContent.size(), stResp.m_sFinishReason.c_str());
             }
             if (stJob.m_u64ActionEpoch != m_u64ActionEpoch.load()) {
                 stIntentRes.m_stIntent = Intent();
                 stIntentRes.m_stIntent.m_enAct = EIntentAct::NAWA_ACT_NOOP;
                 stIntentRes.m_vecWarnings.push_back("superseded_by_stop");
+            }
+            if (stIntentRes.m_bOk &&
+                EIntentAct::NAWA_ACT_ANSWER == stIntentRes.m_stIntent.m_enAct &&
+                stIntentRes.m_stIntent.m_vecPlan.empty() &&
+                stJob.m_u64ActionEpoch == m_u64ActionEpoch.load()) {
+                const auto jOutput = nlohmann::json::parse(stripJsonFence(stResp.m_sContent), nullptr, false);
+                if (jOutput.contains("memory_op") && !jOutput["memory_op"].is_null()) {
+                    try {
+                        const auto& jOp = jOutput["memory_op"];
+                        if (!jOp.is_object() || jOutput.value("act", "") != "answer" ||
+                            !jOutput.contains("plan") || !jOutput["plan"].is_array() || !jOutput["plan"].empty()) {
+                            jMemoryResult = {{"ok", false}, {"error", "invalid_memory_operation"}};
+                            stIntentRes.m_stIntent.m_sReply.clear();
+                        } else {
+                            jMemoryResult = m_stLongMemory.applyOperation(jOp);
+                            if (!jMemoryResult.value("ok", false) && jOp.value("explicit", false)) {
+                                stIntentRes.m_stIntent.m_sReply = jOp.value("failure_reply", "");
+                            }
+                        }
+                    } catch (const nlohmann::json::exception&) {
+                        jMemoryResult = {{"ok", false}, {"error", "invalid_memory_operation"}};
+                        stIntentRes.m_stIntent.m_sReply.clear();
+                    }
+                }
             }
             stRes.m_bOk = true;
             stRes.m_stIntent = stIntentRes.m_stIntent;
@@ -806,10 +767,10 @@ private:
                 logMessage(LogLevel::NAWA_LOG_LEVEL_INFO, "[dialog] intent warnings: %s",
                            stIntentRes.m_vecWarnings[0].c_str());
             }
-            stRes.m_s32LatencyMs = sLocalReply.empty() ? static_cast<int32_t>(
+            stRes.m_s32LatencyMs = static_cast<int32_t>(
                 std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - tpBegin)
-                    .count()) : 0;
+                    .count());
             logMessage(LogLevel::NAWA_LOG_LEVEL_INFO, "[dialog] act=%s conf=%.2f reply=%s",
                        intentActName(stRes.m_stIntent.m_enAct),
                        static_cast<double>(stRes.m_stIntent.m_f32Confidence),
@@ -857,11 +818,9 @@ private:
         jTrace["user"] = stJob.m_sUserText;
         jTrace["ts_ms"] = stJob.m_s64NowMs;
         jTrace["llm_ms"] = stResp.m_bOk ? stRes.m_s32LatencyMs : stResp.m_s32LatencyMs;
-        jTrace["source"] = sLocalReply.empty() ? "llm" : "face_detection";
+        jTrace["memory_result"] = jMemoryResult;
+        jTrace["source"] = "llm";
         jTrace["state_block"] = stRes.m_sStateBlock;
-        if (false == sLocalReply.empty()) {
-            jTrace["llm_ms"] = 0;
-        }
         jTrace["tts_ms"] = s64SpeakMs;
         jTrace["tool_ms"] = s64ToolMs;
         jTrace["tool"] = jTool;
@@ -965,6 +924,7 @@ private:
     mutable std::mutex m_muHandler;
     std::condition_variable m_cvJob;
     std::deque<TurnJob> m_deqJobs;
+    MemoryStore m_stLongMemory;
     nlohmann::json m_jMemory = nlohmann::json::object();
     std::deque<nlohmann::json> m_deqTrace;
     uint64_t m_u64Epoch = 0;
