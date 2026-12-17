@@ -17,7 +17,6 @@
 #          models\silero_vad.onnx
 #          models\sensevoice.int8.onnx
 #          models\sensevoice.tokens.txt
-#          models\test_wavs\{zh,en,ja,ko,yue}.wav
 #          models\tts\kokoro-int8-multi-lang-v1_1\      (TTS 主选，103 说话人)
 #          models\tts\vits-piper-zh_CN-xiao_ya-medium-int8\  (TTS 最轻)
 #          models\tts\sherpa-onnx-zipvoice-distill-int8-zh-en-emilia\  (音色克隆)
@@ -85,11 +84,6 @@ $expectFiles = @(
     "silero_vad.onnx",
     "sensevoice.int8.onnx",
     "sensevoice.tokens.txt",
-    "test_wavs\zh.wav",
-    "test_wavs\en.wav",
-    "test_wavs\ja.wav",
-    "test_wavs\ko.wav",
-    "test_wavs\yue.wav",
     "tts\kokoro-int8-multi-lang-v1_1\model.int8.onnx",
     "tts\kokoro-int8-multi-lang-v1_1\voices.bin",
     "tts\vits-piper-zh_CN-xiao_ya-medium-int8\zh_CN-xiao_ya-medium.onnx",
@@ -423,12 +417,6 @@ if ($SkipAsr) {
     $pkgDir = Join-Path $asrTmp $asrName
     Move-Item (Join-Path $pkgDir "model.int8.onnx") $asrModel -Force
     Move-Item (Join-Path $pkgDir "tokens.txt") (Join-Path $models "sensevoice.tokens.txt") -Force
-    if (-not (Test-Path (Join-Path $models "test_wavs"))) {
-        New-Item -ItemType Directory -Path (Join-Path $models "test_wavs") | Out-Null
-    }
-    if (Test-Path (Join-Path $pkgDir "test_wavs")) {
-        Move-Item (Join-Path $pkgDir "test_wavs\*.wav") (Join-Path $models "test_wavs") -Force
-    }
     Remove-Item $asrTmp -Recurse -Force
 }
 

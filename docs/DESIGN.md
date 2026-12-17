@@ -2627,8 +2627,9 @@ configs/voice/
 - 录音失败要在日志里分清原因，`finishRecord` 打 `[voice] record <时长> peak=<峰值> -> trimmed <时长>`：
   peak 接近 0 = 没收到数据/麦克风静音；peak 正常但 trimmed 为 0 = 阈值判成静音；`speech onset/speech enough` 记起音与提前收工点。
 - `reset_voice` 用启动时的 TTS 配置基线的副本（`stTtsBase`）恢复，不会残留 zipvoice 的路径。
-- 诊断：`nawa_demo --config configs\local.json --clone models\test_wavs\zh.wav --tts "试听文本" --tts-out out\x.wav`
-  走「wav → 参考文本 → 档案 → 克隆音色合成」，不经过麦克风；之后 `--tts "<文本>"` 会自动沿用已有档案。
+- 诊断：`nawa_demo --config configs\local.json --clone <16k.wav> --tts "试听文本" --tts-out out\x.wav`
+  走「wav → 参考文本 → 档案 → 克隆音色合成」，不经过麦克风；入参必须是 16 kHz 单声道 wav
+  （`--tts-out` 导出的是 24 kHz，不能直接喂给 `--clone`）。之后 `--tts "<文本>"` 会自动沿用已有档案。
 
 ### 11.4 模型清单与获取方式
 

@@ -137,7 +137,7 @@ ctest --preset default
 | `models/face_detection_yunet_2023mar.onnx` | 人脸检测 | OpenCV Zoo，Apache-2.0 |
 | `models/emotion-ferplus-8.onnx` | 8 类情绪 | ONNX Model Zoo，MIT |
 | `models/silero_vad.onnx` | 语音端点检测 | Silero VAD，MIT |
-| `models/sensevoice.tokens.txt` + `models/test_wavs/*.wav` | ASR 词表与自检音频 | sherpa-onnx / SenseVoice-Small，Apache-2.0 |
+| `models/sensevoice.tokens.txt` | ASR 词表 | sherpa-onnx / SenseVoice-Small，Apache-2.0 |
 | `models/sensevoice.int8.onnx.part1..3` | ASR 权重（228MB，切片入库） | sherpa-onnx / SenseVoice-Small，Apache-2.0 |
 | `models/tts/kokoro-int8-multi-lang-v1_1/`（`model.int8.onnx.part1..2` + `voices.bin` + `lexicon-zh.txt` + 3 个 fst） | 默认音色（103 说话人，`sid=57` 温柔女声） | sherpa-onnx tts-models，Apache-2.0 |
 | `models/tts/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia/`（`decoder.int8.onnx.part1..2` + `encoder.int8.onnx` + `vocos_24khz.onnx`） | 音色克隆（零样本） | sherpa-onnx tts-models + vocoder-models |
