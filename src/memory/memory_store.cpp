@@ -7,6 +7,8 @@
 
 #include <winsqlite/winsqlite3.h>
 
+#include "nawa/common/log.h"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -87,6 +89,8 @@ bool MemoryStore::open(const MemoryConfig& stConfig) {
     sqlite3* pDb = nullptr;
     std::error_code ecDir;
     int s32Version = -1;
+    int32_t s32Total = 0;
+    int32_t s32Shared = 0;
     bool bRet = false;
 
     do {
@@ -125,10 +129,18 @@ bool MemoryStore::open(const MemoryConfig& stConfig) {
             break;
         }
         exec(pDb, "PRAGMA secure_delete=ON");
+        s32Total = scalar(pDb, "SELECT count(*) FROM memories WHERE user_id='default'");
+        s32Shared = scalar(pDb, "SELECT count(*) FROM memories WHERE user_id='default' AND shared=1");
         m_stConfig = stConfig;
         m_pDb = pDb;
         pDb = nullptr;
         bRet = true;
+        NAWA_LOGI("[memory] opened %s (%d entries, %d shared)", stConfig.m_sPath.c_str(),
+                  s32Total, s32Shared);
+        if (0 < s32Total && 0 == s32Shared) {
+            NAWA_LOGW("[memory] %d entries but none shared; nothing will be sent to the model",
+                      s32Total);
+        }
     } while (0);
     if (pDb) {
         sqlite3_close(pDb);
