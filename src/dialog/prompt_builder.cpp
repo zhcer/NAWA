@@ -6,6 +6,8 @@
 // [AI-BEGIN]
 #include "nawa/dialog/prompt_builder.h"
 
+#include "nlohmann/json.hpp"
+
 namespace nawa {
 namespace {
 
@@ -50,7 +52,10 @@ const char* const kIntentContract =
     "{\"op\":\"tool\",\"name\":\"工具名\",\"args\":{}}，最多 4 步；\n"
     "clarify: act 为 clarify 时填 {\"question\":\"...\",\"missing\":[\"槽位名\"]}，"
     "其他情况填 null。\n"
-    "没有可用工具时，不要使用 request_action，也不要输出 tool 步骤。";
+    "没有可用工具时，不要使用 request_action，也不要输出 tool 步骤。\n"
+    "以下是用户问心情且线索不足时的完整 JSON 输出示例，每次都用对象封装口头回复：\n"
+    "{\"act\":\"answer\",\"confidence\":0.95,\"reply\":\"光看表情我还说不准。你自己感觉怎么样？\","
+    "\"slots\":{},\"plan\":[],\"clarify\":null}";
 
 /// 音色克隆的默认参考句：要念够 1 秒以上（参考音只截前 1 秒，
 /// 但低于 0.8 秒会被判太短），又不能长到让人等太久
@@ -150,6 +155,34 @@ std::string buildSystemPrompt(const PromptInput& stIn) {
 }
 
 /**
+ * @brief 从口语历史或旧版 JSON 历史生成同一格式的 assistant 消息。
+ * @param[in,out] vecMessages 装配后的请求消息
+ */
+void normalizeAssistantHistory(std::vector<ChatMessage>& vecMessages) {
+    nlohmann::json jOld;
+    nlohmann::json jReply;
+    std::string sReply;
+
+    for (ChatMessage& stMsg : vecMessages) {
+        if ("assistant" == stMsg.m_sRole) {
+            sReply = stMsg.m_sContent;
+            jOld = nlohmann::json::parse(sReply, nullptr, false);
+            if (jOld.is_object() && jOld.contains("act") && jOld["act"].is_string() &&
+                jOld.contains("reply") && jOld["reply"].is_string()) {
+                sReply = jOld["reply"].get<std::string>();
+            }
+
+            // 这一条只代表已经说过的话。真实工具结果随会话记录提供。
+            jReply = {{"act", "answer"}, {"confidence", 1.0}, {"reply", sReply},
+                      {"slots", nlohmann::json::object()}, {"plan", nlohmann::json::array()},
+                      {"clarify", nullptr}};
+            stMsg.m_sContent = jReply.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+        }
+    }
+    return;
+}
+
+/**
  * @fn buildChatMessages
  * @brief 拼出完整消息序列：system → history → user
  * @param[in] stIn 装配输入
@@ -171,6 +204,7 @@ std::vector<ChatMessage> buildChatMessages(const PromptInput& stIn) {
     stMsg.m_sRole = "user";
     stMsg.m_sContent = stIn.m_sUserText;
     vecRet.push_back(stMsg);
+    normalizeAssistantHistory(vecRet);
     return vecRet;
 }
 

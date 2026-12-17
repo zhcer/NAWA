@@ -45,6 +45,12 @@ std::string buildSystemPrompt(const PromptInput& stIn);
 std::vector<ChatMessage> buildChatMessages(const PromptInput& stIn);
 
 /**
+ * @brief 将 assistant 历史封装为可发送给 JSON 模式的问答对象。
+ * @param[in,out] vecMessages 请求消息序列
+ */
+void normalizeAssistantHistory(std::vector<ChatMessage>& vecMessages);
+
+/**
  * @fn defaultPersonaText
  * @brief 内置人设
  * @return 文本

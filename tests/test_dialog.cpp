@@ -106,6 +106,21 @@ int main() {
         Json jMessages = Json::parse(stReq.body)["messages"];
 
         ++s32ModelCalls;
+        for (const auto& jMessage : jMessages) {
+            if ("assistant" == jMessage["role"]) {
+                const Json jHistory = Json::parse(jMessage["content"].get<std::string>(), nullptr, false);
+                if (!jHistory.is_object() || "answer" != jHistory.value("act", "") ||
+                    !jHistory.contains("plan") || !jHistory["plan"].empty()) {
+                    stRes.status = 422;
+                    return;
+                }
+            }
+        }
+        if ("空白响应" == jMessages.back()["content"]) {
+            stRes.set_content(R"({"choices":[{"finish_reason":"stop","message":{"content":"  \n\t "}}]})",
+                              "application/json");
+            return;
+        }
         if ("普通问答" == jMessages.back()["content"]) {
             stRes.set_content(R"({"choices":[{"finish_reason":"length","message":{"content":null}}]})",
                               "application/json");
@@ -113,6 +128,16 @@ int main() {
         }
         if ("插话测试" == jMessages.back()["content"]) {
             upEngine->submit(stSnap, 105, "娜娃，取消！");
+        }
+        if ("那我现在是什么心情？" == jMessages.back()["content"]) {
+            stRes.set_content(R"({"choices":[{"finish_reason":"stop","message":{"content":"光看表情我还说不准。"}}]})",
+                              "application/json");
+            return;
+        }
+        if ("损坏响应" == jMessages.back()["content"]) {
+            stRes.set_content(R"({"choices":[{"finish_reason":"stop","message":{"content":"{\"act\":\"request_action\""}}]})",
+                              "application/json");
+            return;
         }
         fakeModel(stReq, stRes);
     });
@@ -135,10 +160,11 @@ int main() {
             !jTurns[0]["tool"].is_null() || "没有叫小陈的音色。" != jTurns[1]["tool"]["notice"] ||
             std::string::npos == jTurns[1]["messages"][0]["content"].get<std::string>().find("\"pending\"") ||
             std::string::npos == jTurns[0]["messages"][0]["content"].get<std::string>().find("没有叫小陈") ||
-            "想用谁的声音？" != jTurns[1]["messages"][2]["content"]) {
+            "想用谁的声音？" != Json::parse(jTurns[1]["messages"][2]["content"].get<std::string>())["reply"]) {
             break;
         }
         jMessages = jTurns[1]["messages"];
+        jMessages[2]["content"] = kAction;  // 旧版 JSON 历史里的动作应被剥离
         jResult = Json::parse(stClient.Post("/api/dialog/simulate", jMessages.dump(), "application/json")->body);
         if ("request_action" != jResult["act"] || 1 != s32Calls || 6 != upEngine->history().size() ||
             jTurns != Json::parse(upEngine->traces()) ||
@@ -182,6 +208,29 @@ int main() {
         jTurns = Json::parse(upEngine->traces());
         if (9 != jTurns.size() || "length" != jTurns[0]["finish_reason"] ||
             "我收到你的话了，刚才没能生成有效的回复。" != jTurns[0]["reply"] || 1 != s32Calls) {
+            break;
+        }
+        upEngine->submit(stSnap, 108, "那我现在是什么心情？");
+        upEngine->submit(stSnap, 109, "损坏响应");
+        for (int s32Idx = 0; s32Idx < 300 && 11 > s32Done; ++s32Idx) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        jTurns = Json::parse(upEngine->traces());
+        if (11 != jTurns.size() || 1 != s32Calls ||
+            "我收到你的话了，刚才没能生成有效的回复。" != jTurns[0]["reply"] ||
+            "光看表情我还说不准。" != jTurns[1]["reply"] ||
+            "answer" != jTurns[1]["act"] || !jTurns[1]["plan"].empty() ||
+            jTurns[1]["parsed"] || "plain_text_reply" != jTurns[1]["warnings"].back() ||
+            "光看表情我还说不准。" != upEngine->history().back().m_sContent) {
+            break;
+        }
+        jMessages = Json::array({{{"role", "system"}, {"content", "输出 JSON"}},
+                                 {{"role", "user"}, {"content", "你好"}},
+                                 {{"role", "assistant"}, {"content", "我在。"}},
+                                 {{"role", "user"}, {"content", "空白响应"}}});
+        jResult = Json::parse(stClient.Post("/api/dialog/simulate", jMessages.dump(), "application/json")->body);
+        if (jResult["parsed"] || "blank_llm_output" != jResult["warnings"][0] ||
+            "stop" != jResult["finish_reason"] || !jResult["plan"].empty() || 1 != s32Calls) {
             break;
         }
         upEngine->reset();

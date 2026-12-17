@@ -419,10 +419,11 @@ public:
         nlohmann::json jResult;
 
         stReq.m_vecMessages = vecMessages;
+        normalizeAssistantHistory(stReq.m_vecMessages);
         if (nullptr != upClient && false == vecMessages.empty()) {
             stResp = upClient->chat(stReq);
             if (true == stResp.m_bOk) {
-                stResult = decide(stResp.m_sContent, vecMessages.back().m_sContent);
+                stResult = decide(stResp, vecMessages.back().m_sContent);
             }
         } else {
             stResp.m_sError = "LLM unavailable";
@@ -622,14 +623,23 @@ private:
 
     /**
      * @brief 正式回合与模拟请求共享校验。明确取消时，即使模型误判也不执行。
-     * @param[in] sRaw 模型输出
+     * @param[in] stResp 模型响应
      * @param[in] sUser 当前发言
      * @return 最终意图
      */
-    IntentResult decide(const std::string& sRaw, const std::string& sUser) const {
-        IntentResult stRet = validateIntent(sRaw, m_stValidatorCfg);
+    IntentResult decide(const ChatResponse& stResp, const std::string& sUser) const {
+        IntentResult stRet = validateIntent(stResp.m_sContent, m_stValidatorCfg);
         int32_t s32Kind = stopKind(sUser);
         bool bQuiet = 2 == s32Kind;
+        const std::string& sRaw = stResp.m_sContent;
+        size_t szFirst = sRaw.find_first_not_of(" \r\n\t");
+        size_t szLast = sRaw.find_last_not_of(" \r\n\t");
+        std::string sText;
+        nlohmann::json jText;
+
+        if (std::string::npos == szFirst) {
+            stRet.m_vecWarnings.assign(1, "blank_llm_output");
+        }
 
         if (0 != s32Kind) {
             stRet.m_stIntent = Intent();
@@ -637,7 +647,25 @@ private:
             stRet.m_stIntent.m_sReply = bQuiet ? "" : "好，先不弄了。";
             stRet.m_vecWarnings.push_back("explicit_stop");
         } else if (false == stRet.m_bOk) {
-            stRet.m_stIntent.m_sReply = "我收到你的话了，刚才没能生成有效的回复。";
+            if ("stop" == stResp.m_sFinishReason && std::string::npos != szFirst) {
+                sText = sRaw.substr(szFirst, szLast - szFirst + 1);
+                if ('"' == sText.front()) {
+                    jText = nlohmann::json::parse(sText, nullptr, false);
+                    sText = jText.is_string() ? jText.get<std::string>() : "";
+                }
+                if (std::string::npos != sText.find_first_not_of(" \r\n\t") &&
+                    sText.size() <= m_stValidatorCfg.m_szReplyMaxChars &&
+                    std::string::npos == sText.find_first_of("{}[]`\"") &&
+                    "null" != sText && "true" != sText && "false" != sText) {
+                    stRet.m_stIntent.m_sReply = sText;
+                    stRet.m_vecWarnings.push_back("plain_text_reply");
+                } else {
+                    sText.clear();
+                }
+            }
+            if (true == sText.empty()) {
+                stRet.m_stIntent.m_sReply = "我收到你的话了，刚才没能生成有效的回复。";
+            }
         }
         return stRet;
     }
@@ -754,11 +782,12 @@ private:
                        stRes.m_sError.c_str());
         } else {
             if (true == sLocalReply.empty()) {
-                stIntentRes = decide(stResp.m_sContent, stJob.m_sUserText);
+                stIntentRes = decide(stResp, stJob.m_sUserText);
                 if (false == stIntentRes.m_bOk) {
                     logMessage(LogLevel::NAWA_LOG_LEVEL_WARN,
-                               "[dialog] invalid LLM output: bytes=%zu finish_reason=%s",
-                               stResp.m_sContent.size(), stResp.m_sFinishReason.c_str());
+                               "[dialog] invalid LLM output: issue=%s bytes=%zu finish_reason=%s",
+                               stIntentRes.m_vecWarnings.front().c_str(), stResp.m_sContent.size(),
+                               stResp.m_sFinishReason.c_str());
                 }
             } else {
                 stIntentRes.m_bOk = true;
@@ -894,7 +923,8 @@ private:
                 m_deqTrace.pop_back();
             }
             m_jMemory.erase("pending");
-            if (false == bOk || 0 == szLimit || false == jTrace["parsed"] ||
+            if (false == bOk || 0 == szLimit || (false == jTrace["parsed"] &&
+                (jTrace["warnings"].empty() || "plain_text_reply" != jTrace["warnings"].back())) ||
                 "noop" == jTrace["act"]) {
                 break;
             }
