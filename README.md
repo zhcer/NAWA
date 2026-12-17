@@ -7,6 +7,89 @@ Windows + NVIDIA GPU 上的**实时 YOLO 推理框架**，使用 C++17 编写，
 
 ---
 
+## 快速开始（新环境从零跑起来）
+
+面向**一台干净的 Windows 11 x64 + NVIDIA 显卡机器**（没显卡也能跑，只是 `device` 退回 CPU）。按下面 1~6 步顺序执行即可从源码跑到能对话、能在浏览器看实时画面。
+
+### 0. 准备工具链
+
+| 需要 | 怎么装 | 备注 |
+|---|---|---|
+| MSVC（Visual Studio 2022/2026 或 Build Tools） | VS Installer 勾「使用 C++ 的桌面开发」 | `build.cmd` 用 `vswhere` 自动定位 `vcvars64.bat`，不用手开命令行 |
+| CMake + Ninja | `pip install cmake ninja` | 两者都要在 PATH 上 |
+| Git、PowerShell 5.1+ | 系统自带 | 脚本都是 `.ps1` / `.cmd` |
+| NVIDIA 驱动 + CUDA 12 / CUDA 13 运行库 + cuDNN 9 | **仅 GPU 需要** | 本机已装的会被 `stage_cuda_dlls.ps1` 拷到 exe 同级；缺了就自动回退 CPU |
+| Python + `ultralytics`/`onnx` | **仅自己重导 YOLO 模型时需要** | 平时不用装（随仓库已有 `models/yolo26n.onnx`） |
+
+### 1. 克隆仓库
+
+```powershell
+git clone https://gitee.com/zhahengchen/nawa.git
+cd nawa
+```
+
+模型、默认参考音（`configs/voice_default/`）都在仓库里 —— 超 100 MB 的权重按 80 MB 切成 `*.part1..N` 入库，**克隆后不需要联网下载模型**。
+
+### 2. 拉依赖 + 拼模型
+
+```powershell
+pwsh scripts\fetch_deps.ps1            # ONNX Runtime GPU（NuGet）→ C:\deps\onnxruntime，另补 third_party\nlohmann\json.hpp
+.\scripts\fetch_models.ps1             # 拼装模型切片并校验 size+sha256；顺带装 sherpa-onnx 静态库到 C:\deps
+.\scripts\fetch_models.ps1 -Check      # 只检查，缺哪个文件一目了然
+```
+
+- 模型拼装是**纯离线**的（切片就在仓库里）；拼完自动删掉切片并置 `skip-worktree`，故 `git status` 不会报删除。
+- `sherpa-onnx` 静态库（ASR / TTS 用，Release + Debug 两套）与 `c-api.h` 首次需要联网从 GitHub 拉；只要视觉链路时加 `-SkipSherpa`（或编译时 `-DNAWA_WITH_AUDIO=OFF`）。
+- 没有 `pwsh`（PowerShell 7）时用 `powershell -ExecutionPolicy Bypass -File scripts\fetch_deps.ps1` 等价执行。
+
+### 3. 编译 + 自测
+
+```powershell
+scripts\build.cmd                 # Debug：配置 → 编译 → 拷 CUDA DLL → 跑 ctest（5 个测试）
+scripts\build.cmd release         # Release（输出在 build-release\）
+scripts\build.cmd debug --clean   # 改过公共头文件后全量重编
+```
+
+日志末尾出现 `[build] OK -> build\nawa_demo.exe`、`100% tests passed out of 5` 即成功。
+（`build.cmd` 已含 CUDA DLL 拷贝；单独执行用 `pwsh scripts\stage_cuda_dlls.ps1 -Dest build`。）
+
+### 4. 写一份本地配置
+
+```powershell
+Copy-Item configs\template.json configs\local.json
+```
+
+打开 `configs\local.json`，至少填 `interaction.llm.api_key`（或设环境变量 `$env:NAWA_LLM_API_KEY="sk-..."`，密钥不入库）：
+
+- 默认 `llm.base_url = https://api.deepseek.com`、`model = deepseek-chat`；换别的 OpenAI 兼容服务改这两项，需要代理填 `llm.proxy`（如 `http://127.0.0.1:7897`）。
+- **不填 key 也能跑**：交互层自动关闭，只跑视觉链路（YOLO 检测 + 人脸/情绪 + 预览 + 上报），进程照常启动。
+- 相机默认 `source.type = "camera"` / `index = 0`；没有相机就改成 `type=file` + `path`，或命令行 `--source D:\video.mp4`。
+- `configs\nawa.json` 只有一行 `{"config": "local.json"}`，是入口指针：不带参数启动时按它加载。
+
+### 5. 跑起来
+
+```powershell
+.\build\nawa_demo.exe            # 自动读 configs\nawa.json → configs\local.json
+start http://127.0.0.1:8081/     # 网页调试台：实时画面 / 指标 / 切源 / 参数热改
+```
+
+默认音色已随仓库提供（`configs/voice_default/` 的 3 秒参考音 + zipvoice 零样本克隆），**不用先录任何东西**；对着麦克风说「娜娃」即唤醒对话。
+
+### 6. 分步自检（出问题先跑这几条）
+
+```powershell
+.\build\nawa_demo.exe --frames 20                      # 只跑 20 帧就退出，验证采集+推理+上报
+.\build\nawa_demo.exe --asr "<16k.wav>"                # 离线音频诊断：VAD + SenseVoice（16 kHz 单声道 wav）
+.\build\nawa_demo.exe --tts "你好，我是娜娃。"           # 离线 TTS 出声
+.\build\nawa_demo.exe --tts "你好" --tts-out out\x.wav  # 只出 wav 不播放
+.\build\nawa_demo.exe --say "你好 娜娃"                 # 单轮对话（不启动采集）
+```
+
+常见症状对照：`onnx: loaded ... (cpu)` 但期望 GPU → 重跑 `pwsh scripts\stage_cuda_dlls.ps1 -Dest build`；
+`models\... not found` → `.\scripts\fetch_models.ps1 -Check`；`no frame from source` → 相机被别的程序占用，先关掉。
+
+---
+
 ## 一、整体架构
 
 ```
@@ -42,7 +125,7 @@ include/nawa/       分层头文件（common/config/io/preprocess/model/postproc
 src/                与 include 对应的实现
 configs/            template.json = 唯一模板（全部默认值，api_key 留空）
                     nawa.json = 入口指针（写用哪份 profile）｜ local.json = 本地 profile（不入库）
-models/             模型与标签文件（不入库）
+models/             模型与标签文件（小模型直接入库；超 100MB 的按 80MB 切片入库，克隆后拼装）
 scripts/            依赖拉取、CUDA DLL 分阶段拷贝、模型导出、mock 服务端、数值校验、一键编译
 third_party/        nlohmann/json 单头文件
 tests/              无框架单测（letterbox / 解码 / NMS / 帧池 / 线程池 / 控制面）
