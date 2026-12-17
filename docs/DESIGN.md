@@ -431,7 +431,7 @@ g_bStop（Ctrl+C / --seconds N / --frames N）
 | # | 线程 | 创建者 | 数量 | 主要工作 | 阻塞点 | 关闭方式 |
 |---|---|---|---|---|---|---|
 | 1 | 主线程（采集循环） | 进程 | 1 | 读相机、背压、提交上下文、执行切源命令、1 Hz 打点 | `IMFSourceReader::ReadSample` | `g_bStop` 后走退出流程 |
-> **相机起流失败会连带「看不见人」**：IMFSourceReader::ReadSample 失败（典型  xc00d3704：设备被别的程序占着/驱动没放开）
+> **相机起流失败会连带「看不见人」**：IMFSourceReader::ReadSample 失败（典型 0xc00d3704：设备被别的程序占着/驱动没放开）
 > 只打一条 WARN，之后永久拿不到帧 → person.present/person.face_visible 过期进 missing →
 > LLM 只能答「没拿到画面」。现在：eadNext 里连续 2 s 读不到样本就 open() 重开一次（kReopenAfterFailMs），
 > 采集循环每 5 s 打 
@@ -2400,7 +2400,7 @@ Silero VAD（分段） → sherpa-onnx + SenseVoice-Small（final）
 |---|---|---|---|
 | **LLM** | OpenAI 兼容 `/chat/completions`（`stream=true`） | 商用 API | 密钥只读环境变量；可平替为任意兼容服务或本地模型 |
 | **TTS（M0）** | Windows SAPI（COM） | 系统组件 | 零依赖、离线，用于验证链路；`engine=sapi` 时仍可用作回退 |
-| **TTS（拟人化）** | sherpa-onnx 离线 TTS：Kokoro int8（默认音色）/ ZipVoice distill int8（音色克隆） | Apache-2.0（权重许可见 11.6） | 纯 C++ 推理（`tts.engine=sherpa`），播放由本仓 WASAPI 实现 |
+| **TTS（拟人化）** | sherpa-onnx 离线 TTS：ZipVoice distill int8（零样本音色克隆，默认参考音入库） | Apache-2.0（权重许可见 11.6） | 纯 C++ 推理（`tts.engine=sherpa`），播放由本仓 WASAPI 实现 |
 
 **实现要点（`src/dialog/tts_sherpa.cpp`）**
 
@@ -2412,7 +2412,7 @@ Silero VAD（分段） → sherpa-onnx + SenseVoice-Small（final）
 - **打断**：生成阶段由进度回调返回 0 中止，播放阶段由 `stop()` 置位打断，
   两段都不超过当前这一句，满足「用户插话立刻闭嘴」的要求。
 - **播放**：本仓内 `WasapiRender`（共享模式 + `AUTOCONVERTPCM`），
-  按模型采样率（Kokoro / ZipVoice 24 kHz）直接推给默认播放设备。
+  按模型采样率（ZipVoice 24 kHz）直接推给默认播放设备。
 - **音色克隆**：`tts.reference_audio` + `tts.reference_text` 走 ZipVoice 零样本克隆，
   参考音限单声道 16bit wav。
 - **诊断**：`nawa_demo --tts "<文本>" [--tts-out <file.wav>]`，
@@ -2425,51 +2425,41 @@ Silero VAD（分段） → sherpa-onnx + SenseVoice-Small（final）
   还必须给 `vocos_24khz.onnx`（见 11.4），否则 `SherpaOnnxCreateOfflineTts` 报
   「Errors in config」。
 
-**默认音色：温柔女声（Kokoro `sid=57` = zf_099，`speed=0.95`）**
+**默认音色：`configs/voice_default/`（ZipVoice 零样本克隆，`speed=0.95`）**
 
-`config.h` 的 `TtsConfig` 默认值 + `configs/local.json` 都指向这一条：
-`family=kokoro` / `model_dir=models/tts/kokoro-int8-multi-lang-v1_1` / `sid=57` / `speed=0.95`。
-配合人设追加 `dialog.persona_append="语气温柔、礼貌、简洁，像一位细心的女秘书。"`。
+`config.h` 的 `TtsConfig` 默认值 + `configs/template.json` 都指向这一条：
+`family=zipvoice` / `model_dir=models/tts/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia` /
+`reference_audio=configs/voice_default/voice_reference.wav` /
+`reference_text="你好，我是那娃，很高兴认识你。"` / `sid=0` / `speed=0.95`。
+参考音（3 s、16 kHz 单声道）随仓库提供，所以克隆下来**不录任何东西就能开箱出声**。
 
-选型不是凭感觉：把 Kokoro 中文女声（`sid 3~57`）用同一句念一遍，
-量**基频中位数**（温柔偏低）、**基频标准差**（起伏小=不冲）、**能量标准差**与
-**频谱重心**（低=音色暗、柔），再结合语速（慢=稳）打分：
-
-| sid | 说话人 | 基频中位 | 基频 std | 能量 std | 重心 | 时值 | 听感定位 |
-|---|---|---|---|---|---|---|---|
-| **57** | zf_099 | **182 Hz** | **36.9** | 0.037 | **1068 Hz** | 4.22 s | **默认**：最低音 + 最稳 + 最暗，温柔沉稳，偏知性 |
-| 45 | zf_078 | 218 Hz | 47.2 | 0.034 | 1135 Hz | 4.35 s | 备选：同样偏暖，音高更年轻一点 |
-| 12 | zf_018 | 240 Hz | **35.3** | 0.029 | 1431 Hz | 4.19 s | 备选：音高最平，清亮型 |
-| 9  | zf_007 | 201 Hz | 43.0 | 0.037 | 1083 Hz | 4.24 s | 备选：低沉柔和 |
-| 24 | zf_039 | 216 Hz | 43.0 | 0.030 | 1577 Hz | 4.33 s | 备选：节奏最慢，但音色偏亮 |
-
-候选试听：`out\voices\cand_sid{57,45,12,24,9}.wav`（同一句、`speed=0.95`）；
-换音色只改 `tts.sid` 即可，`--tts-sid N` 可临时试听。
+早期默认音色是 Kokoro 多说话人模型（`sid=57` 温柔女声，需 162 MB 权重 + 一套
+`voices.bin`/fst 词典）；既然 zipvoice 已能覆盖固定音色（换个参考音即可），
+为最小化仓库已经把 Kokoro 整份删除，也不再保留第二个 TTS 模型。
+要换音色：改 `configs/voice_default/` 的参考音与文本，或用 `clone_voice` 录一个自己的。
 
 **实测（RTX 5070 Ti 机器，CPU int8，2 线程，单句 95 字中文）**
 
 | 模型 | 采样率 | 说话人 | 生成耗时 | RTF | 备注 |
 |---|---|---|---|---|---|
-| Kokoro int8 multi-lang v1_1 | 24 kHz | 103 | 1.2~1.8 s | ≈ 0.22 | 韵律最自然；`sid` 3~57 中文女声、58~102 中文男声 |
-| ZipVoice distill int8 | 24 kHz | 1（克隆） | 1.96 s | ≈ 0.8 | 零样本克隆，需要 5~10 s 参考音 + 对应文本 |
+| ZipVoice distill int8 | 24 kHz | 1（克隆） | 1.96 s | ≈ 0.8 | 零样本克隆，需要 1~3 s 参考音 + 对应文本 |
 
 **线程数影响（22 字中文，同一台机 24 逻辑核）**
 
-| `tts.num_threads` | Kokoro | ZipVoice |
-|---|---|---|
-| 2 | 903 ms | 2231 ms |
-| 4 | — | 1419 ms |
-| 8 | 493 ms | 1172 ms |
+| `tts.num_threads` | ZipVoice |
+|---|---|
+| 2 | 2231 ms |
+| 4 | 1419 ms |
+| 8 | 1172 ms |
 
 默认 4（嵌入式友好），桌面 profile 设 8。
 
-**听感 A/B**（`configs\template.json`，同一句话）：
+**听感 A/B**（同一句话，不同参考音）：
 
 ```powershell
-build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out out\ab_kokoro.wav --tts-sid 3
-build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out out\ab_zipvoice.wav `
-    --tts-family zipvoice --tts-model-dir models\tts\sherpa-onnx-zipvoice-distill-int8-zh-en-emilia `
-    --tts-ref out\ab_kokoro.wav --tts-ref-text "<参考音对应文本>"
+build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out out\ab_default.wav
+build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out out\ab_ref2.wav `
+    --tts-ref <16k.wav> --tts-ref-text "<参考音对应文本>"
 ```
 
 **音色怎么存、怎么切（三句话讲清）**
@@ -2499,7 +2489,7 @@ build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out ou
 | 门控打分 | < 1 ms | 纯算术 |
 | LLM | 450~820 ms | DeepSeek，含网络往返 |
 | **TTS 首句合成** | **0.62 s（首句 16 字，参考音 1 s）/ 1.24 s（参考音 3.25 s）** | zipvoice 每句重算参考音，时长随参考音长度与句长走 |
-| TTS 模型加载 | kokoro 1.5~3.5 s / zipvoice 3.6~4.1 s | **已挪到启动阶段** + `warmup`，不再压在首句上 |
+| TTS 模型加载 | zipvoice 3.6~4.1 s | **已挪到启动阶段** + `warmup`，不再压在首句上 |
 
 **参考音长度（`voice_clone.max_reference_seconds`，默认 1.0 s）** 是 zipvoice 最大的性能旋钮：
 `sherpa` 每次 `generate` 都会重采样 + 重算参考音的 mel 特征（`Creating a resampler` 那条日志），
@@ -2526,7 +2516,7 @@ build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out ou
 
 三个可动的延迟杠杆：
 
-1. **`tts.num_threads`**：2 线程 → zipvoice 首句 2231 ms，8 线程 → 1172 ms（kokoro 903→493 ms）。
+1. **`tts.num_threads`**：2 线程 → zipvoice 首句 2231 ms，8 线程 → 1172 ms。
    嵌入式按核数下调；桌面机给 8。默认 4。
 2. **参考音长度**（zipvoice 专有）：同一句话，参考音 1.0 / 1.5 / 2.0 / 2.5 / 3.25 s
    → 合成 1.08 / 1.25 / 1.53 / 1.85 / ~2.2 s。**参考音越短越快**，代价是音色更像度下降。
@@ -2591,7 +2581,7 @@ configs/voice/
 - **「啪/哒」杂音 = zipvoice 内部切块后直接拼接（已修）**：sherpa 的 zipvoice 文本路径会先按标点
   `SplitByAllPunctuation`，再用 `min_words_in_sentence`（默认 5）/`max_words_in_sentence`（默认 20）把一句话切成多个
   chunk，每个 chunk 各自 `GenerateChunk`，最后 `result.samples.insert(...)` **直接首尾拼接**（无淡入淡出、无间隔），
-  所以「每说完一小段」就有一下很短的爆音。kokoro 不走这条路径，所以没这个问题；与原参考音、播放链路无关。
+  所以「每说完一小段」就有一下很短的爆音。vits / kokoro 族不走这条路径，所以没这个问题；与原参考音、播放链路无关。
   修法：`generate()` 里给 zipvoice 设 `extra = {"min_words_in_sentence":1000,"max_words_in_sentence":1000}`，
   强制整段一次合成（切句交给 `speak()` 的 `splitSpeechSentences`，句间由播放层做淡入淡出 + 60 ms 静音）。
   注意：`extra` 里的 `min/max_words` 单位是「字」（每个 CJK 字算 1 个词）。
@@ -2601,7 +2591,7 @@ configs/voice/
   （句首按「有声块 + 深度安静 → 真正开口」定位，找不到就不裁）。
 - **两级档案**：`profile_dir`（`configs/voice`，个人录音库，`gitignore` 不入库）优先；
   库里没有生效音色/指针失效时回退 `default_profile_dir`（`configs/voice_default`，**入库**，仓库自带默认参考音）。
-  `reset_voice` 也是回退到这一级，所以「换回原来的声音」= 默认参考音，而不是 kokoro sid=57。
+  `reset_voice` 也是回退到这一级，所以「换回原来的声音」= `configs/voice_default` 的默认参考音。
   `startup=builtin` 时两级都不用，只用配置里的 family/model_dir/sid。
 - **名字即目录名**：`sanitizeVoiceName` 去首尾空白、去掉 `/\:*?"<>|` 之类的非法字符、限 24 码点，
   中文原样保留；空名/`.`/`..` 判非法（`clone_voice` 拿不到名字就不录，先问名字）。
@@ -2639,19 +2629,18 @@ configs/voice/
 | ASR | `models/sensevoice.int8.onnx.part1..3` + `sensevoice.tokens.txt` | ~228 MB | ✅ 切片入库（脚本本地拼装并校验 SHA256） | sherpa-onnx 模型库 |
 | 流式 ASR（可选） | 另行下载 zipformer 模型 | ~70~220 MB | ❌ fetch | sherpa-onnx 模型库 |
 | 目标检测 | `models/yolo26n.onnx`（已有） | 9.4 MB | ✅ 已入 | Ultralytics 导出（见 11.6） |
-| TTS（默认音色） | `models/tts/kokoro-int8-multi-lang-v1_1/`（`model.int8.onnx.part1..2` + `voices.bin` + `lexicon-zh.txt` + 3 个 fst + `tokens.txt`） | 162 MB | ✅ 切片入库（`model.int8.onnx` 109 MB 超单文件上限） | sherpa-onnx tts-models release |
-| TTS（音色克隆） | `models/tts/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia/`（`decoder.int8.onnx.part1..2` + `encoder.int8.onnx` + `vocos_24khz.onnx` + `lexicon.txt` + `tokens.txt`） | 178 MB | ✅ 切片入库（`decoder.int8.onnx` 119 MB 超上限） | sherpa-onnx tts-models + vocoder-models release |
+| TTS（音色克隆 + 默认音色） | `models/tts/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia/`（`decoder.int8.onnx.part1..2` + `encoder.int8.onnx` + `vocos_24khz.onnx` + `lexicon.txt` + `tokens.txt`），默认参考音 `configs/voice_default/` | 178 MB | ✅ 切片入库（`decoder.int8.onnx` 119 MB 超上限） | sherpa-onnx tts-models + vocoder-models release |
 
 **策略（开箱即用：clone 之后不需要联网）**
 
-1. **单文件 ≤ 100 MB 的模型直接入库**；SenseVoice 与两个 TTS 大权重按 80 MB 切成
+1. **单文件 ≤ 100 MB 的模型直接入库**；SenseVoice 与 zipvoice decoder 两个大权重按 80 MB 切成
    `*.part1..N` 入库，拼装产物（`*.onnx`）由 `.gitignore` 排除。
 2. **克隆后一条命令还原**：`scripts\fetch_models.ps1` 负责拼装切片（校验大小 + SHA256）
    并补齐缺失项；切片齐全时完全不联网（`-Check` 可只看缺什么）。
 3. 下载条目必须记录：URL、sha256、体积。拼装表在 `fetch_models.ps1` 的 `$TtsSlices` / `$SenseVoiceSha256`。
 4. **模型文本资产禁止行尾转换**：`.gitattributes` 里 `models/** -text`
    （`lexicon.txt` / `tokens.txt` 被 CRLF 化后 sherpa 解析会失败）。
-5. 不入库的附属目录：`models/tts/**/espeak-ng-data/`、`models/tts/**/dict/`、`lexicon-{gb,us}-en.txt`
+5. 不入库的附属目录：`models/tts/**/espeak-ng-data/`、`models/tts/**/dict/`、`models/tts/**/lexicon-{gb,us}-en.txt`
    —— sherpa-onnx v2 已不用它们（实测不装也能跑，省 ~40 MB）。
 
 ### 11.5 运行位置与资源预算
@@ -2679,7 +2668,6 @@ configs/voice/
 | sherpa-onnx（库） | Apache-2.0 | ✅ | ✅ |
 | SenseVoice 权重 | ⚠️ 需到仓库确认 | 待确认 | 待确认 |
 | Windows SAPI | 系统组件 | ✅ | ✅ |
-| Kokoro-82M（及 sherpa 转换版） | 公开资料为 Apache-2.0 ⚠️ 入库前复核 | ✅ | 待确认 |
 | ZipVoice（distill int8） | 权重许可待复核 ⚠️ | ✅ | 待确认 |
 | **yolo26n.onnx（Ultralytics 导出）** | **AGPL-3.0** | ✅（整车随 AGPL） | ❌ 需购买商业许可或换 Apache 模型 |
 

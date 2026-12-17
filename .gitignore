@@ -14,14 +14,13 @@ models/*.pt
 models/sensevoice.int8.onnx
 
 # TTS 权重同样用切片入库（*.part1..N），拼装产物由 scripts\fetch_models.ps1 生成：
-#   kokoro model.int8.onnx 109MB / zipvoice decoder.int8.onnx 119MB 均超过单文件 100MB
-models/tts/kokoro-int8-multi-lang-v1_1/model.int8.onnx
+#   zipvoice decoder.int8.onnx 119MB 超过单文件 100MB
 models/tts/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia/decoder.int8.onnx
 # sherpa-onnx v2 已不使用这两个目录与英文词典（实测不装也能跑），不入库
 models/tts/**/espeak-ng-data/
 models/tts/**/dict/
-models/tts/kokoro-int8-multi-lang-v1_1/lexicon-gb-en.txt
-models/tts/kokoro-int8-multi-lang-v1_1/lexicon-us-en.txt
+models/tts/**/lexicon-gb-en.txt
+models/tts/**/lexicon-us-en.txt
 
 # runtime artifacts
 *.jsonl

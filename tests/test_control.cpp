@@ -171,8 +171,8 @@ void testVoiceProfile() {
     std::ofstream ofsRef;
 
     stTts.m_sEngine = "sherpa";
-    stTts.m_sFamily = "kokoro";
-    stTts.m_sModelDir = "models/tts/kokoro";
+    stTts.m_sFamily = "vits";
+    stTts.m_sModelDir = "models/tts/vits";
     stTts.m_sModel = "model.int8.onnx";
     stTts.m_sVoices = "voices.bin";
     stTts.m_s32Sid = 20;

@@ -17,8 +17,7 @@
 #          models\silero_vad.onnx
 #          models\sensevoice.int8.onnx
 #          models\sensevoice.tokens.txt
-#          models\tts\kokoro-int8-multi-lang-v1_1\      (TTS 默认音色，103 说话人)
-#          models\tts\sherpa-onnx-zipvoice-distill-int8-zh-en-emilia\  (音色克隆)
+#          models\tts\sherpa-onnx-zipvoice-distill-int8-zh-en-emilia\  (音色克隆，默认参考音在 configs\voice_default)
 # =============================================================================
 
 param(
@@ -49,13 +48,8 @@ $SenseVoiceSize = 239233841
 $SenseVoiceSha256 = "C71F0CE00BEC95B07744E116345E33D8CBBE08CEF896382CF907BF4B51A2CD51"
 
 # 切片入库的 TTS 权重：克隆后本地拼装（无需联网），拼完删除切片（-KeepParts 可保留）
-# 单文件超 Gitee 100MB 上限的两个 onnx 才需要切片，其余直接入库
+# 只有超 Gitee 100MB 上限的 decoder.int8.onnx 需要切片，其余直接入库
 $TtsSlices = @(
-    @{ Target = "tts\kokoro-int8-multi-lang-v1_1\model.int8.onnx";
-       Parts = @("tts\kokoro-int8-multi-lang-v1_1\model.int8.onnx.part1",
-                 "tts\kokoro-int8-multi-lang-v1_1\model.int8.onnx.part2");
-       Size = 114203914;
-       Sha256 = "05D793700B0B507F760C183C0E39BDD6A97B43D32FDC7BF7B54A5179F1B11222" },
     @{ Target = "tts\sherpa-onnx-zipvoice-distill-int8-zh-en-emilia\decoder.int8.onnx";
        Parts = @("tts\sherpa-onnx-zipvoice-distill-int8-zh-en-emilia\decoder.int8.onnx.part1",
                  "tts\sherpa-onnx-zipvoice-distill-int8-zh-en-emilia\decoder.int8.onnx.part2");
@@ -83,8 +77,6 @@ $expectFiles = @(
     "silero_vad.onnx",
     "sensevoice.int8.onnx",
     "sensevoice.tokens.txt",
-    "tts\kokoro-int8-multi-lang-v1_1\model.int8.onnx",
-    "tts\kokoro-int8-multi-lang-v1_1\voices.bin",
     "tts\sherpa-onnx-zipvoice-distill-int8-zh-en-emilia\decoder.int8.onnx",
     "tts\sherpa-onnx-zipvoice-distill-int8-zh-en-emilia\vocos_24khz.onnx"
 )
@@ -418,9 +410,9 @@ if ($SkipAsr) {
     Remove-Item $asrTmp -Recurse -Force
 }
 
-# --- 4. TTS 模型：kokoro（默认音色）/ zipvoice（音色克隆） ---
-# 小文件（kokoro 的 voices.bin / lexicon、zipvoice 的 encoder / vocos）随仓库提供，
-# 超 100MB 的 model.int8.onnx 与 decoder.int8.onnx 按 80MB 切成 *.part1..2 入库，这里本地拼装
+# --- 4. TTS 模型：zipvoice（音色克隆，默认参考音在 configs/voice_default） ---
+# 小文件（zipvoice 的 encoder / vocos / lexicon）随仓库提供，
+# 超 100MB 的 decoder.int8.onnx 按 80MB 切成 *.part1..2 入库，这里本地拼装
 $ttsRoot = Join-Path $models "tts"
 if ($SkipTts) {
     Write-Host "[skip ] tts models (-SkipTts)"
@@ -452,8 +444,6 @@ if ($SkipTts) {
 
     # 4b. 缺主文件才联网下载（切片齐了就不用下，实现「克隆即可跑」）
     $ttsPkgs = @(
-        @{ Name = "kokoro-int8-multi-lang-v1_1"; Key = "model.int8.onnx";
-           File = "kokoro-int8-multi-lang-v1_1.tar.bz2"; Min = 100000000 },
         @{ Name = "sherpa-onnx-zipvoice-distill-int8-zh-en-emilia"; Key = "decoder.int8.onnx";
            File = "sherpa-onnx-zipvoice-distill-int8-zh-en-emilia.tar.bz2"; Min = 100000000 }
     )

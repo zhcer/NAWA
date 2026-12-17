@@ -129,7 +129,7 @@ ctest --preset default
 
 ### 模型：小模型随仓库、超大模型走脚本
 
-仓库里**直接包含以下模型**（合计约 615 MB，克隆 + 拼装后即可跑视觉、ASR 与 TTS 全链路）：
+仓库里**直接包含以下模型**（合计约 454 MB，克隆 + 拼装后即可跑视觉、ASR 与 TTS 全链路）：
 
 | 文件 | 类别 | 来源 / 许可 |
 |---|---|---|
@@ -139,12 +139,11 @@ ctest --preset default
 | `models/silero_vad.onnx` | 语音端点检测 | Silero VAD，MIT |
 | `models/sensevoice.tokens.txt` | ASR 词表 | sherpa-onnx / SenseVoice-Small，Apache-2.0 |
 | `models/sensevoice.int8.onnx.part1..3` | ASR 权重（228MB，切片入库） | sherpa-onnx / SenseVoice-Small，Apache-2.0 |
-| `models/tts/kokoro-int8-multi-lang-v1_1/`（`model.int8.onnx.part1..2` + `voices.bin` + `lexicon-zh.txt` + 3 个 fst） | 默认音色（103 说话人，`sid=57` 温柔女声） | sherpa-onnx tts-models，Apache-2.0 |
-| `models/tts/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia/`（`decoder.int8.onnx.part1..2` + `encoder.int8.onnx` + `vocos_24khz.onnx`） | 音色克隆（零样本） | sherpa-onnx tts-models + vocoder-models |
+| `models/tts/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia/`（`decoder.int8.onnx.part1..2` + `encoder.int8.onnx` + `vocos_24khz.onnx`） | 音色克隆（零样本）；默认参考音在 `configs/voice_default/` | sherpa-onnx tts-models + vocoder-models |
 | `models/coco80.names` | COCO 80 类别名 | — |
 
-**超过 100MB 的权重（`sensevoice.int8.onnx` 228MB、`kokoro model.int8.onnx` 109MB、
-`zipvoice decoder.int8.onnx` 119MB）按 80MB 切片入库**：Gitee 单文件上限 100MB
+**超过 100MB 的权重（`sensevoice.int8.onnx` 228MB、`zipvoice decoder.int8.onnx` 119MB）
+按 80MB 切片入库**：Gitee 单文件上限 100MB
 （实测 228MB 压缩后 157.7MB 被拒），且 Git LFS 仅对付费/企业版仓库开放。
 
 不入库的附属文件：`models/tts/**/espeak-ng-data/`、`models/tts/**/dict/`、`lexicon-{gb,us}-en.txt`
@@ -159,12 +158,12 @@ ctest --preset default
 ```
 
 拼装后会校验 `size` 与 `sha256`（SenseVoice `239233841 / C71F0CE0…CD51`、
-Kokoro `114203914 / 05D79370…222`、ZipVoice decoder `124657100 / 3CC2E08A…251`），不一致直接报错删除产物。
+ZipVoice decoder `124657100 / 3CC2E08A…251`），不一致直接报错删除产物。
 **拼装成功后默认自动删除切片**（避免重复占用磁盘），并对这些入库路径设置 `skip-worktree`，
 所以 `git status` 不会显示"删除"；想保留切片用 `-KeepParts`。恢复切片：
 
 ```powershell
-git update-index --no-skip-worktree models/sensevoice.int8.onnx.part1 models/tts/kokoro-int8-multi-lang-v1_1/model.int8.onnx.part1 ; git checkout -- models/
+git update-index --no-skip-worktree models/sensevoice.int8.onnx.part1 models/tts/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia/decoder.int8.onnx.part1 ; git checkout -- models/
 ```
 
 （`-SkipTts` 跳过的只是 TTS 的**拼装/下载**：切片本身已随仓库提供。）

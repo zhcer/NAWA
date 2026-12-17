@@ -155,11 +155,13 @@
     },
     "tts": {
       "engine": "sherpa",
-      "family": "kokoro",
-      "model_dir": "models/tts/kokoro-int8-multi-lang-v1_1",
+      "family": "zipvoice",
+      "model_dir": "models/tts/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia",
+      "reference_audio": "configs/voice_default/voice_reference.wav",
+      "reference_text": "你好，我是那娃，很高兴认识你。",
       "provider": "cpu",
       "num_threads": 8,
-      "sid": 57,
+      "sid": 0,
       "speed": 0.95,
       "silence_scale": 0.2,
       "volume": 100

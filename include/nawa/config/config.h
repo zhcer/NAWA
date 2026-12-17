@@ -180,8 +180,8 @@ struct TtsConfig {
     std::string m_sVoice;            // SAPI 语音名；空表示使用系统默认语音
     int32_t m_s32Rate = 0;           // SAPI 语速 -10..10
     int32_t m_s32Volume = 100;       // 0..100，两种引擎都生效
-    std::string m_sFamily = "kokoro";  // sherpa 模型族：vits | kokoro | matcha | zipvoice
-    std::string m_sModelDir;         // sherpa 模型目录（相对仓库根）；其余路径留空时在其中自动查找
+    std::string m_sFamily = "zipvoice";  // sherpa 模型族：vits | kokoro | matcha | zipvoice（默认 zipvoice 音色克隆）
+    std::string m_sModelDir = "models/tts/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia";
     std::string m_sModel;            // 主模型 .onnx；留空表示在 model_dir 下自动查找
     std::string m_sVoices;           // kokoro voices.bin
     std::string m_sTokens;           // tokens.txt
@@ -192,11 +192,11 @@ struct TtsConfig {
     std::string m_sRuleFsts;         // 文本正则化 FST，逗号分隔
     std::string m_sProvider = "cpu";  // 推理后端：cpu | cuda
     int32_t m_s32NumThreads = 4;      // 合成线程数：桌面机可给 8，嵌入式按核数下调
-    int32_t m_s32Sid = 57;           // 说话人编号：kokoro v1.1-zh 的 zf_099（温柔女声，见 DESIGN 11.3）
+    int32_t m_s32Sid = 0;            // 说话人编号：zipvoice 固定 0（kokoro 多说话人时才用，如 zf_099=57）
     float m_f32Speed = 0.95F;        // 语速倍率：默认略慢，听感更柔和
     float m_f32SilenceScale = 0.2F;  // 句间静音缩放
-    std::string m_sReferenceAudio;   // zipvoice 音色克隆参考音（wav）
-    std::string m_sReferenceText;    // 参考音对应文本
+    std::string m_sReferenceAudio = "configs/voice_default/voice_reference.wav";  // zipvoice 参考音（wav）
+    std::string m_sReferenceText = "你好，我是那娃，很高兴认识你。";  // 参考音对应文本
 };
 
 struct DialogConfig {
