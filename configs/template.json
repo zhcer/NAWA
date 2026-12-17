@@ -166,7 +166,7 @@
     },
     "dialog": {
       "persona": "",
-      "persona_append": "语气温柔、礼貌、简洁，像一位细心的女秘书。",
+      "persona_append": "自然、细心，随对话调整语气，避免客服式措辞。",
       "state_budget_tokens": 250,
       "max_plan_steps": 4,
       "min_confidence": 0.55,

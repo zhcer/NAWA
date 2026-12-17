@@ -59,10 +59,12 @@ std::string buildRequestBody(const ChatRequest& stReq) {
  * @brief 从响应体提取首个 choice 的正文
  * @param[in] sBody 响应体
  * @param[out] sContent 正文
+ * @param[out] sFinishReason 模型结束原因
  * @param[out] sErr 错误信息
  * @return true 成功
  */
-bool parseContent(const std::string& sBody, std::string& sContent, std::string& sErr) {
+bool parseContent(const std::string& sBody, std::string& sContent, std::string& sFinishReason,
+                  std::string& sErr) {
     bool bRet = false;
     nlohmann::json jRoot;
 
@@ -91,7 +93,17 @@ bool parseContent(const std::string& sBody, std::string& sContent, std::string& 
             sErr = "response has no message content";
             break;
         }
-        sContent = jRoot["choices"][0]["message"]["content"].get<std::string>();
+        const auto& jChoice = jRoot["choices"][0];
+        const auto& jContent = jChoice["message"]["content"];
+        if (true == jChoice.contains("finish_reason") && true == jChoice["finish_reason"].is_string()) {
+            sFinishReason = jChoice["finish_reason"].get<std::string>();
+        }
+        if (true == jContent.is_string()) {
+            sContent = jContent.get<std::string>();
+        } else if (false == jContent.is_null()) {
+            sErr = "message content is not text";
+            break;
+        }
         bRet = true;
     } while (0);
 
@@ -165,7 +177,7 @@ public:
             if (false == stHttp.m_sBody.empty()) {
                 stRet.m_sError += " | " + stHttp.m_sBody.substr(0, 256);
             }
-        } else if (false == parseContent(stHttp.m_sBody, stRet.m_sContent, stRet.m_sError)) {
+        } else if (false == parseContent(stHttp.m_sBody, stRet.m_sContent, stRet.m_sFinishReason, stRet.m_sError)) {
             stRet.m_sContent.clear();
         } else {
             stRet.m_bOk = true;

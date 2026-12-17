@@ -24,6 +24,7 @@ struct PromptInput {
     std::vector<ChatMessage> m_vecHistory;  ///< 历史（不含本轮）
     std::string m_sUserText;                ///< 本轮用户输入
     std::string m_sToolsHint;               ///< 可用工具清单，空表示无动作能力
+    std::string m_sMemory;                  ///< 待答问题和真实工具回执
     std::string m_sContract;                ///< 输出契约；空则用内置
 };
 

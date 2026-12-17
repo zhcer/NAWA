@@ -47,6 +47,7 @@ struct ChatResponse {
     bool m_bOk = false;
     int32_t m_s32StatusCode = 0;
     std::string m_sContent;  ///< choices[0].message.content
+    std::string m_sFinishReason;  ///< choices[0].finish_reason，服务端可省略
     std::string m_sError;
     int32_t m_s32LatencyMs = 0;
 };

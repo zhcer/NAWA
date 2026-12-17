@@ -110,6 +110,46 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
   #pane-graph.has-sel #graph-drawer{display:flex}
   #graph-split{display:none}
 }
+#graph-canvas>h2,#graph-tools,.trace-head{flex-wrap:wrap;gap:9px;padding:7px 12px;font-size:12px}
+#graph-canvas>h2{background:#19212e;color:var(--fg);margin:0}
+#graph-tools{border-bottom:1px solid var(--line)}
+#graph-tools b{font-size:14px}
+#graph-search{width:145px;padding:4px 8px}
+#graph-scroll{background:radial-gradient(#263141 1px,transparent 1px) 0 0/18px 18px}
+.gn{background:#1c2431;padding:6px 9px;line-height:1.35}
+.gn .gt,.gn[data-kind="queue"] .gt{font-size:13px}
+.gn .gs,.gn[data-kind="queue"] .gs,.g-status{font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gn .gs{color:#b2bfd0;margin:2px 0}
+.g-status{color:var(--acc)}
+.gn[data-health=error]{background:#32202b}
+.gn[data-health=warn]{background:#31291f}
+[data-health=warn] .g-status{color:var(--warn)}
+[data-health=error] .g-status{color:#ff9297}
+.gn.sel{box-shadow:0 0 0 2px var(--acc)}
+#trace{flex:none;border-top:1px solid #354257;background:#141b25}
+.trace-head,.trace-row,.trace-bars,.neighbors{display:flex;align-items:center;gap:6px}
+.trace-head{color:#b5c1d2;font-size:11.5px}
+.trace-head strong{color:var(--fg);font-size:13px}
+.trace-list{max-height:min(23vh,240px);overflow:auto}
+.trace-row{padding:2px 12px;border-top:1px solid #222e3e}
+.trace-row.active,.trace-row:hover{background:#203347}
+.trace-row button{width:18%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;background:none;border:0;padding:2px}
+.trace-row span{width:24%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11.5px}
+.trace-bars{flex:1;gap:2px;height:17px;cursor:crosshair}
+.trace-bars i{height:100%;flex:1;border-radius:2px;background:#344257}
+.trace-bars i:hover,.trace-bars i.current{outline:1px solid white}
+.trace-head input{min-width:70px;flex:1;accent-color:var(--acc)}
+.neighbors{flex-wrap:wrap;color:var(--dim)}
+#gd-body>*{flex-shrink:0}
+#graph-drawer h2{flex-wrap:wrap}
+@media(max-width:780px){
+ #pane-graph.has-sel{grid-template-columns:100%;grid-template-rows:58% 42%}
+ #graph-split{display:none}
+ #graph-drawer{grid-column:1;grid-row:2}
+ #graph-tools .gt-sep,#graph-tools .gt-item:has(.g-lg,.g-line){display:none}
+ #graph-canvas{overflow:auto}
+ #graph-scroll{min-height:140px}
+}
 </style>
 <script>
 (function () {
@@ -118,9 +158,9 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
   var LANE_LABEL = { main: '主线程', pool: '线程池', queues: '消息队列', orch: '中枢泵',
                      dialog: '对话线程', audio: '音频线程', mjpeg: '预览编码',
                      report: '上报线程' };
-  var CARD_W = 150, CARD_H = 58, GAP_X = 62, LANE_W = 26, PAD = 10;
+  var CARD_W = 168, CARD_H = 70, GAP_X = 46, LANE_W = 26, PAD = 10;
   var LANE_GAP = 22, CELL_GAP = 8, HEAD_H = 20;
-  var K_FIT_MIN = 0.4, K_FIT_MAX = 1;
+  var K_FIT_MIN = 0.78, K_FIT_MAX = 1;
 
   /// 状态字段 → 中文标签（未登记的字段直接显示原键名）
   var FIELD_LABEL = {
@@ -175,7 +215,10 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
     return d;
   }
   function api(url) {
-    return fetch(url).then(function (r) { return r.json(); });
+    return fetch(url, {cache:'no-store', signal:AbortSignal.timeout(4500)}).then(function (r) {
+      if (!r.ok) { throw Error(String(r.status)); }
+      return r.json();
+    });
   }
   function labelOf(key) {
     if (FIELD_LABEL[key]) { return FIELD_LABEL[key]; }
@@ -183,6 +226,7 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
     return key;
   }
   function fmtNum(v) {
+    if (v == null) { return '—'; }
     if (typeof v !== 'number') { return String(v); }
     if (Math.abs(v) >= 1000) { return String(Math.round(v)); }
     return String(Math.round(v * 100) / 100);
@@ -197,7 +241,7 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
   }
 
   /* ---------- 布局 ---------- */
-  function nodeH(n) { return (n.kind === 'queue') ? 34 : CARD_H; }
+  function nodeH(n) { return (n.kind === 'queue') ? 76 : CARD_H; }
   function cellHeight(arr) {
     var h = 0;
     arr.forEach(function (n, k) { h += nodeH(n) + (k ? CELL_GAP : 0); });
@@ -265,7 +309,7 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
         var cellH = cellHeight(arr);
         var cur = laneTop[ln] + Math.max(0, (laneH[ln] - cellH) / 2);
         arr.forEach(function (n) {
-          var w = (n.kind === 'queue') ? 96 : CARD_W;
+          var w = CARD_W;
           var h = nodeH(n);
           positions[n.id] = { x: PAD + LANE_W + li * (CARD_W + GAP_X), y: cur, w: w, h: h };
           cur += h + CELL_GAP;
@@ -379,6 +423,7 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
       d.setAttribute('data-label', n.label);
       d.appendChild(el('div', 'gt', n.label));
       d.appendChild(el('div', 'gs', subText(n)));
+      d.appendChild(el('div', 'g-status'));
       if (n.kind === 'queue') {
         var bar = el('div', 'gbar');
         bar.appendChild(el('i'));
@@ -399,8 +444,10 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
       var q = 0;
       if (s) { s.textContent = subText(n); }
       d.setAttribute('data-health', n.health || 'ok');
+      d.querySelector('.g-status').textContent = n.note;
+      d.title = n.label + ' · ' + n.id + '\n' + subText(n) + '\n' + n.note;
       if (fill) {
-        var q = (n.metrics && n.metrics.queued) || 0;
+        q = (n.metrics && n.metrics.queued) || 0;
         var cap = (n.metrics && n.metrics.cap) || 0;
         // 有容量时按占比画；没有时退回「按 25 深度满格」估算
         var pct = cap > 0 ? Math.min(100, (q * 100) / cap) : Math.min(100, q * 4);
@@ -505,8 +552,8 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
       if (sel) {
         dim = !rel[id];
       } else if (kw) {
-        dim = nodeEls[id].getAttribute('data-label').indexOf(kw) < 0 &&
-              id.indexOf(kw) < 0;
+        dim = nodeEls[id].getAttribute('data-label').toLowerCase().indexOf(kw) < 0 &&
+              id.toLowerCase().indexOf(kw) < 0;
       }
       nodeEls[id].classList.toggle('dim', dim);
       nodeEls[id].classList.toggle('hit', !!kw && !dim && !sel);
@@ -653,6 +700,7 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
     if (!topo) { return; }
     layout();
     renderNodes();
+    updateMetrics();
     markSel();
     drawEdges();
   }
@@ -665,12 +713,17 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
     markSel();
     if (bShown !== bWillShow) { relayout(); }
     openDrawer(id);
+    paintTrace();
+    list.scrollTop = 0;
+    if (nodeEls[id]) { nodeEls[id].scrollIntoView({block:'nearest',inline:'nearest'}); }
   }
 
   function closeDrawer() {
     if (drawerTimer) { clearInterval(drawerTimer); }
     drawerTimer = null;
+    drawer.querySelector('#gd-body').replaceChildren();
     sel = null;
+    paintTrace();
     markSel();
     relayout();
   }
@@ -691,28 +744,51 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
       n.layer + ' · ' + (LANE_LABEL[n.lane] || n.lane) + ' · ' + n.kind;
     body = drawer.querySelector('#gd-body');
     body.innerHTML = '';
+    clearInterval(drawerTimer);
+    ioFields = {};
+    ['from','to'].forEach(function (direction) {
+      var row = el('div','neighbors',direction === 'from' ? '上游' : '下游');
+      var ids = new Set(topo.edges.filter(e => e[direction === 'from' ? 'to' : 'from'] === id)
+                                  .map(e => e[direction]));
+      topo.nodes.filter(x => ids.has(x.id)).forEach(function (x) {
+        var link = el('button','mini',x.label);
+        link.onclick = () => select(x.id);
+        row.appendChild(link);
+      });
+      if (ids.size) { body.appendChild(row); }
+    });
+    if (frozen) {
+      body.appendChild(el('div','g-status',topo.time + ' · ' + n.note));
+      body.appendChild(renderSection('采样指标',n.metrics || {},topo.now_ms,'m'));
+      body.appendChild(el('div','kv','输入、输出和预览仅在实时模式提供'));
+      return;
+    }
     if (previewNode(id)) {
       var img = el('img', 'g-preview');
       img.src = '/stream?t=' + Date.now();
       body.appendChild(img);
     }
-    // 指标区块也交给 refreshIo 统一渲染：这里先清空登记表，
-    // 否则它会渲染两次（一次在此、一次在刷新里重建）
-    ioFields = {};
     var io = el('div');
     io.id = 'gd-io';
-    body.appendChild(io);
-    if (drawerTimer) { clearInterval(drawerTimer); }
-
-    refreshIo(id);
-    drawerTimer = setInterval(function () { refreshIo(id); }, 900);
+    var warning = el('div','', '详情刷新失败，数据可能已过期');
+    warning.style.color = 'var(--warn)';
+    warning.hidden = true;
+    body.append(warning,io);
+    var poll = async function () {
+      if (io.pending) { return; }
+      io.pending = true;
+      try { await refreshIo(id, io); } finally { io.pending = false; }
+    };
+    poll();
+    drawerTimer = setInterval(poll, 900);
   }
 
-  function refreshIo(id) {
-    api('/api/graph/node?id=' + encodeURIComponent(id)).then(function (r) {
+  function refreshIo(id, io) {
+    return api('/api/graph/node?id=' + encodeURIComponent(id)).then(function (r) {
       var box = drawer.querySelector('#gd-io');
       var nowMs = 0;
-      if (!box || sel !== id) { return; }
+      if (box !== io || sel !== id) { return; }
+      io.previousElementSibling.hidden = true;
       nowMs = r.now_ms || Date.now();
       // 字段结构没变时就地更新数值：整体重建会打断文本选中、把滚动位置拉回顶部
       if (false === applyValues(box, r.metrics || {}, r['in'], r.out, nowMs)) {
@@ -722,7 +798,9 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
         box.appendChild(renderSection('输入', r['in'] || {}, nowMs, 'in'));
         box.appendChild(renderSection('输出', r.out || {}, nowMs, 'out'));
       }
-    }).catch(function () { /* 忽略瞬时失败 */ });
+    }).catch(function () {
+      if (io.isConnected) { io.previousElementSibling.hidden = false; }
+    });
   }
 
   /// 按字段名比对，结构一致则只改控件的值；返回 false 表示需要重建
@@ -814,7 +892,7 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
       var k = String(sb.value || '').trim().toLowerCase();
       var hit = null;
 
-      if ('Enter' !== ev.key || !k) { return; }
+      if (!topo || 'Enter' !== ev.key || !k) { return; }
       topo.nodes.forEach(function (n) {
         if (hit) { return; }
         if (n.label.toLowerCase().indexOf(k) >= 0 || n.id.toLowerCase().indexOf(k) >= 0) {
@@ -849,7 +927,7 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
     tab.setAttribute('data-tab', 'graph');
     tab.onclick = function () {
       window.switchTab('graph');
-      if (topo) { render(); }
+      if (topo) { relayout(); }
     };
     // 架构图就是主监控页：插到 nav 最前并默认选中
     if (nav) { nav.insertBefore(tab, nav.firstChild); }
@@ -859,15 +937,16 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
 
     var card = el('section', 'card');
     card.id = 'graph-canvas';
-    var ch2 = el('h2', '', '运行框架（列 = 层，行 = 线程；虚线 = 队列）');
+    var ch2 = el('h2', '', '节点拓扑');
     var btnOut = el('button', 'mini', '−');
     var btnIn = el('button', 'mini', '+');
-    var btnOne = el('button', 'mini', '1:1');
+    var btnOne = el('button', 'mini', '适应宽度');
 
     btnOut.onclick = function () { setZoom(zoom * 0.85); };
     btnIn.onclick = function () { setZoom(zoom / 0.85); };
     btnOne.onclick = function () { setZoom(1); };
     ch2.appendChild(el('span', 'spacer'));
+    ch2.append(connection, pause);
     ch2.appendChild(btnOut);
     ch2.appendChild(btnIn);
     ch2.appendChild(btnOne);
@@ -907,6 +986,7 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
     sizer.appendChild(inner);
     scroller.appendChild(sizer);
     card.appendChild(scroller);
+    buildTrace(card);
     pane.appendChild(card);
 
     var split = el('div', 'split v');
@@ -965,31 +1045,187 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
   function render() {
     layout();
     renderNodes();
+    updateMetrics();
     markSel();
     drawEdges();
     if (sel) { openDrawer(sel); }
   }
 
-  function load(force) {
-    api('/api/graph').then(function (g) {
-      var changed = force || !topo ||
-        JSON.stringify(g.edges) !== JSON.stringify(topo.edges) ||
-        g.nodes.length !== topo.nodes.length;
-      topo = g;
-      refreshSummary(g.summary);
-      if (changed) { render(); } else { updateMetrics(); }
-    }).catch(function () { /* 忽略瞬时失败 */ });
+  // 保存全图快照。冻结视图单独持有引用，后台采样不移动回看游标。
+  var samples = [], frozen = null, loading = false;
+  var connection = el('span','kv','连接中'), pause = el('button','mini','暂停查看');
+  var list = el('div','trace-list'), slider = el('input'), stamp = el('span');
+  var onlyAlerts = el('input'), compact = el('button','mini','收起');
+
+  function annotate(n, old, now) {
+    var m = n.metrics || {}, prev = old && old.metrics || {};
+    var changes = [], faults = [];
+    function delta(key, label, out) {
+      var diff = m[key] - prev[key];
+      if (diff > 0) { out.push(label + ' +' + diff); }
+      if (diff < 0) { changes.push(label + '计数重置'); }
+    }
+    delta('errors','错误',faults);
+    delta('failures','失败',faults);
+    delta('rejected','拒绝',faults);
+    // 各队列共享中枢的累计丢弃数，只在中枢记录。
+    if (n.id === 'orch.pump') { delta('dropped','丢弃',faults); }
+    delta('runs','执行',changes);
+    delta('completed','完成',changes);
+    delta('executed','执行',changes);
+    delta('encoded','编码',changes);
+    delta('turns','回合',changes);
+    delta('dispatched','派发',changes);
+    var changed = changes.length || m.busy || m.tts_active || m.speaking ||
+      m.fps_capture > 0 || m.fps_submit > 0 ||
+      ['decision','utt_seq','queued','valid_fields','busy','speaking','tts_active','state']
+        .some(k => old && m[k] !== prev[k]);
+    if (m.cap > 0) { changes.push('占用 ' + Math.round(100*m.queued/m.cap) + '%'); }
+    if (m.queued > 0 && m.queued > prev.queued) { changes.push('积压 +' + (m.queued-prev.queued)); }
+    if (m.state) { changes.push(m.state); }
+    if (m.busy) { changes.push('忙碌'); }
+    if (m.tts_active || m.speaking) { changes.push(m.tts_active ? '播报中' : '说话中'); }
+    if (m.runs !== undefined) {
+      if (m.runs && m.runs === prev.runs) {
+        n.flat = (old.flat || 0) + 1;
+        changes.push('连续 ' + n.flat + ' 次采样无新增');
+      }
+      changes.push(m.runs ? (ageText(now,m.last_ts_ms) || '上次') + ' · ' + m.ms_last + ' ms' : '尚未执行');
+    }
+    var error = n.health === 'error', warn = n.health === 'warn';
+    var badges = [];
+    if (!faults.length) {
+      if (m.errors) { badges.push('累计错误 ' + m.errors); }
+      if (m.rejected) { badges.push('累计拒绝 ' + m.rejected); }
+      if (n.id === 'orch.pump' && m.dropped) { badges.push('累计丢弃 ' + m.dropped); }
+    }
+    n.alert = error || warn || faults.length > 0;
+    n.color = faults.length || (error && !m.errors) ? 'var(--err)' :
+      n.alert ? 'var(--warn)' : changed ? 'var(--acc)' : '';
+    n.note = faults.concat(badges,changes).join(' · ') || (n.alert ? '告警' : '—');
   }
 
-  function onResize() {
-    if (topo) { render(); }
+  function buildTrace(card) {
+    var panel = el('div'), head = el('div','trace-head');
+    panel.id = 'trace';
+    slider.type = 'range';
+    slider.min = 0;
+    slider.disabled = pause.disabled = true;
+    slider.oninput = () => inspectSample(Number(slider.value));
+    pause.onclick = function () {
+      if (!frozen) { inspectSample(samples.length-1); return; }
+      frozen = null;
+      showSample(samples[samples.length-1],true);
+    };
+    onlyAlerts.type = 'checkbox';
+    onlyAlerts.onchange = paintTrace;
+    var label = el('label');
+    label.append(onlyAlerts,' 当前告警');
+    compact.onclick = function () {
+      list.hidden = !list.hidden;
+      compact.textContent = list.hidden ? '展开' : '收起';
+      paintTrace();
+    };
+    head.append(el('strong','','节点轨迹'),stamp,slider,label,compact);
+    [['活动 / 变化','acc'],['告警 / 累计','warn'],['异常 / 新增失败','err']].forEach(function (item) {
+      var key = el('span','','■ ' + item[0]);
+      key.style.color = 'var(--' + item[1] + ')';
+      head.insertBefore(key,stamp);
+    });
+    panel.append(head,list);
+    card.appendChild(panel);
+  }
+
+  function inspectSample(index) {
+    if (!frozen) { frozen = samples.slice(); }
+    showSample(frozen[index],true);
+  }
+
+  function paintTrace() {
+    if (!topo) { return; }
+    var frames = frozen || samples;
+    var idx = frames.indexOf(topo);
+    slider.max = frames.length-1;
+    slider.value = idx;
+    slider.disabled = frames.length < 2;
+    pause.disabled = false;
+    pause.textContent = frozen ? '返回实时' : '暂停查看';
+    stamp.textContent = (frozen ? '回看 ' : '采样 ') + topo.time + ' · ' + (idx+1) + '/' + frames.length;
+    if (list.hidden) { return; }
+    var frag = document.createDocumentFragment();
+    var rows = topo.nodes.filter(n => !onlyAlerts.checked || n.alert);
+    rows.sort((a,b) => Number(b.id === sel)-Number(a.id === sel));
+    rows.forEach(function (n) {
+      var row = el('div','trace-row' + (sel === n.id ? ' active' : ''));
+      var name = el('button','',n.label);
+      name.title = n.id + ' · 定位节点';
+      name.onclick = () => select(n.id);
+      var bars = el('div','trace-bars');
+      for (var i=frames.length; i<60; ++i) { bars.appendChild(el('i')).style.opacity = '.2'; }
+      frames.forEach(function (frame,j) {
+        var x = frame.byId.get(n.id), bar = el('i',frozen && j === idx ? 'current' : '');
+        if (x) {
+          bar.style.background = x.color;
+          bar.title = frame.time + ' · ' + x.label + '\n' + subText(x) + '\n' + x.note + '\n点击回看';
+          bar.onclick = function () { inspectSample(j); select(n.id); };
+        }
+        bars.appendChild(bar);
+      });
+      var info = el('span','',n.note === '—' ? subText(n) : n.note);
+      info.title = info.textContent;
+      info.style.color = n.color;
+      row.append(name,bars,info);
+      frag.appendChild(row);
+    });
+    if (!rows.length) { frag.appendChild(el('div','trace-head','当前采样无匹配节点')); }
+    list.replaceChildren(frag);
+  }
+
+  function showSample(g,force) {
+    var changed = force || !topo || topo.structure !== g.structure;
+    topo = g;
+    if (sel && !g.byId.has(sel)) { closeDrawer(); }
+    refreshSummary(g.summary);
+    if (changed) { render(); } else { updateMetrics(); }
+    paintTrace();
+  }
+
+  async function load(force) {
+    if (loading) { return; }
+    loading = true;
+    try {
+      var g = await api('/api/graph');
+      var last = samples[samples.length-1];
+      if (last && g.summary.uptime_s < last.summary.uptime_s) {
+        samples = [];
+        last = null;
+      }
+      g.time = new Date().toTimeString().slice(0,8);
+      g.structure = JSON.stringify([g.layers,g.lanes,g.edges,g.nodes.map(n => [n.id,n.layer,n.lane,n.kind,n.label])]);
+      g.byId = new Map();
+      g.nodes.forEach(function (n) {
+        annotate(n,last && last.byId.get(n.id),g.now_ms);
+        g.byId.set(n.id,n);
+      });
+      samples.push(g);
+      if (samples.length > 60) { samples.shift(); }
+      connection.textContent = '● 已采集 ' + g.time;
+      connection.style.color = 'var(--ok)';
+      if (!frozen) { showSample(g,force); }
+    } catch (err) {
+      connection.textContent = '采样失败 · 等待重试';
+      connection.style.color = 'var(--err)';
+      console.warn(err);
+    } finally { loading = false; }
   }
 
   function init() {
     buildDom();
+    new ResizeObserver(function () {
+      if (topo && scroller.clientWidth) { layout(); drawEdges(); }
+    }).observe(scroller);
     load(true);
     setInterval(function () { load(false); }, 1000);
-    window.addEventListener('resize', onResize);
   }
 
   if ('loading' === document.readyState) {

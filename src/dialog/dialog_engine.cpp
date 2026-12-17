@@ -38,7 +38,79 @@ struct TurnJob {
     PersonSnapshot m_stSnap;
     int64_t m_s64NowMs = 0;
     std::string m_sUserText;
+    uint64_t m_u64ActionEpoch = 0;
 };
+
+/** @brief 去掉语音转写标点和句首唤醒词，供固定短句匹配。
+ * @param[in] sUser 识别文本
+ * @return 规范化短句
+ */
+std::string normalizeShortUtterance(const std::string& sUser) {
+    std::string sText = sUser;
+    const char* const arrMarks[] = {" ", "。", "！", "，", "？", "!", ".", ",", "?"};
+
+    for (const char* pMark : arrMarks) {
+        for (size_t szPos = sText.find(pMark); std::string::npos != szPos; szPos = sText.find(pMark)) {
+            sText.erase(szPos, std::char_traits<char>::length(pMark));
+        }
+    }
+    if (0 == sText.find("娜娃")) {
+        sText.erase(0, std::char_traits<char>::length("娜娃"));
+    }
+    return sText;
+}
+
+/** @brief 匹配独立停止指令。
+ * @param[in] sUser 识别文本
+ * @return 0 普通，1 取消，2 静默
+ */
+int32_t stopKind(const std::string& sUser) {
+    std::string sText = normalizeShortUtterance(sUser);
+    int32_t s32Kind = 0;
+
+    if ("别说话" == sText || "别说话了" == sText || "安静" == sText ||
+        "先别说话" == sText || "不用回答" == sText || "保持安静" == sText) {
+        s32Kind = 2;
+    } else if ("算了" == sText || "取消" == sText || "不用了" == sText ||
+               "先不换了" == sText || "算了算了" == sText || "不换了" == sText ||
+               "别换了" == sText || "算了先不换了" == sText || "取消操作" == sText) {
+        s32Kind = 1;
+    }
+    return s32Kind;
+}
+
+/** @brief 只对完整的可见性问句使用本轮人脸检测快照。
+ * @param[in] stJob 回合输入
+ * @return 本地应答，空值表示交给模型
+ */
+std::string visibilityReply(const TurnJob& stJob) {
+    std::string sText = normalizeShortUtterance(stJob.m_sUserText);
+    std::string sReply;
+    size_t szNow = sText.find("现在");
+    const StateValue* pFace = nullptr;
+
+    if (std::string::npos != szNow) {
+        sText.erase(szNow, std::char_traits<char>::length("现在"));
+    }
+    if (0 == sText.find("你")) {
+        sText.erase(0, std::char_traits<char>::length("你"));
+    }
+
+    if ("能看见我吗" == sText || "能看到我吗" == sText || "看得见我吗" == sText ||
+        "看得到我吗" == sText || "看得见我么" == sText || "能不能看见我" == sText ||
+        "能不能看到我" == sText || "看见我了吗" == sText || "看到我了吗" == sText ||
+        "看不见我吗" == sText || "看不到我吗" == sText || "现看不见我吗" == sText) {
+        pFace = findStateValue(stJob.m_stSnap, "person.face_visible");
+        if (nullptr == pFace || false == pFace->m_bValid) {
+            sReply = "我这边暂时没有可用的人脸检测结果，还不能确认你在不在镜头里。";
+        } else if (true == pFace->m_bBool) {
+            sReply = "看得见，我检测到你的脸了。";
+        } else {
+            sReply = "我这会儿还没检测到人脸。";
+        }
+    }
+    return sReply;
+}
 
 /**
  * @struct SpokenText
@@ -102,6 +174,13 @@ public:
                 sErr = "create llm client failed";
                 break;
             }
+            {
+                std::lock_guard<std::mutex> stHandlerLock(m_muHandler);
+                m_stValidatorCfg.m_vecAllowedTools.clear();
+                if (true == m_stCfg.m_stVoiceClone.m_bEnabled && true == static_cast<bool>(m_fnTool)) {
+                    m_stValidatorCfg.m_vecAllowedTools = {"clone_voice", "list_voices", "use_voice", "reset_voice"};
+                }
+            }
             m_stValidatorCfg.m_s32MaxPlanSteps = m_stCfg.m_stDialog.m_s32MaxPlanSteps;
             m_stValidatorCfg.m_f32MinConfidence = m_stCfg.m_stDialog.m_f32MinConfidence;
             m_stValidatorCfg.m_szReplyMaxChars =
@@ -159,6 +238,11 @@ public:
                 std::lock_guard<std::mutex> stLock(m_muJob);
                 // 忙碌时排队而不是丢弃：用户插话（barge-in）被打断的回合刚结束，
                 // 这句话必须被处理，否则表现为「插话被吞」。队列有上限保护。
+                if (0 != stopKind(sUserText)) {
+                    ++m_u64ActionEpoch;
+                    m_deqJobs.clear();
+                }
+                stJob.m_u64ActionEpoch = m_u64ActionEpoch.load();
                 if (m_deqJobs.size() >= kMaxPendingJobs) {
                     bRet = false;
                     break;
@@ -249,6 +333,10 @@ public:
 
         m_vecHistory.clear();
         m_vecLastRequest.clear();
+        m_deqTrace.clear();
+        m_jMemory.clear();
+        ++m_u64Epoch;
+        ++m_u64ActionEpoch;
         return;
     }
 
@@ -306,6 +394,44 @@ public:
         return vecRet;
     }
 
+    /** @brief 复制最近回合，序列化在锁外完成。
+     * @return JSON 数组
+     */
+    std::string traces() const override {
+        std::deque<nlohmann::json> deqCopy;
+
+        {
+            std::lock_guard<std::mutex> stLock(m_muHist);
+            deqCopy = m_deqTrace;
+        }
+        return nlohmann::json(deqCopy).dump();
+    }
+
+    /** @brief 隔离测试只调用 chat 和校验器。
+     * @param[in] vecMessages 固定请求
+     * @return 原始响应和校验结果
+     */
+    std::string simulate(const std::vector<ChatMessage>& vecMessages) const override {
+        auto upClient = createOpenAiChatClient(m_stCfg.m_stLlm);
+        ChatRequest stReq;
+        ChatResponse stResp;
+        IntentResult stResult;
+        nlohmann::json jResult;
+
+        stReq.m_vecMessages = vecMessages;
+        if (nullptr != upClient && false == vecMessages.empty()) {
+            stResp = upClient->chat(stReq);
+            if (true == stResp.m_bOk) {
+                stResult = decide(stResp.m_sContent, vecMessages.back().m_sContent);
+            }
+        } else {
+            stResp.m_sError = "LLM unavailable";
+        }
+        jResult = describe(stResp, stResult);
+        jResult["llm_ms"] = stResp.m_s32LatencyMs;
+        return jResult.dump();
+    }
+
     /**
      * @fn previewPrompt
      * @brief 按当前配置与历史装配一份「若此刻提交这条输入」会发出的消息序列
@@ -322,6 +448,9 @@ public:
         {
             std::lock_guard<std::mutex> stLock(m_muHist);
             vecHistory = m_vecHistory;
+            if (false == m_jMemory.empty()) {
+                stPrompt.m_sMemory = m_jMemory.dump();
+            }
         }
         stPrompt.m_sPersona = m_stCfg.m_stDialog.m_sPersona;
         stPrompt.m_sPersonaAppend = m_stCfg.m_stDialog.m_sPersonaAppend;
@@ -492,70 +621,75 @@ private:
     }
 
     /**
-     * @fn collectToolCalls
-     * @brief 从意图里取出要执行的工具调用
-     * @param[in] stIntent 意图
-     * @return 工具调用列表（按 plan 顺序）
-     * @details 优先用 plan 里的 tool 步骤；没有时退回 act=request_action 的 slots.action
+     * @brief 正式回合与模拟请求共享校验。明确取消时，即使模型误判也不执行。
+     * @param[in] sRaw 模型输出
+     * @param[in] sUser 当前发言
+     * @return 最终意图
      */
-    std::vector<PlanStep> collectToolCalls(const Intent& stIntent) const {
-        std::vector<PlanStep> vecRet;
-        nlohmann::json jSlots;
-        PlanStep stStep;
+    IntentResult decide(const std::string& sRaw, const std::string& sUser) const {
+        IntentResult stRet = validateIntent(sRaw, m_stValidatorCfg);
+        int32_t s32Kind = stopKind(sUser);
+        bool bQuiet = 2 == s32Kind;
 
-        for (const PlanStep& stItem : stIntent.m_vecPlan) {
-            if (EPlanOp::NAWA_OP_TOOL == stItem.m_enOp && false == stItem.m_sName.empty()) {
-                vecRet.push_back(stItem);
-            }
+        if (0 != s32Kind) {
+            stRet.m_stIntent = Intent();
+            stRet.m_stIntent.m_enAct = bQuiet ? EIntentAct::NAWA_ACT_NOOP : EIntentAct::NAWA_ACT_ANSWER;
+            stRet.m_stIntent.m_sReply = bQuiet ? "" : "好，先不弄了。";
+            stRet.m_vecWarnings.push_back("explicit_stop");
+        } else if (false == stRet.m_bOk) {
+            stRet.m_stIntent.m_sReply = "我收到你的话了，刚才没能生成有效的回复。";
         }
-        if (true == vecRet.empty() && EIntentAct::NAWA_ACT_REQUEST_ACTION == stIntent.m_enAct) {
-            jSlots = nlohmann::json::parse(stIntent.m_sSlotsJson, nullptr, false);
-            if (false == jSlots.is_discarded() && true == jSlots.is_object() &&
-                true == jSlots.contains("action") && true == jSlots["action"].is_string()) {
-                stStep.m_enOp = EPlanOp::NAWA_OP_TOOL;
-                stStep.m_sName = jSlots["action"].get<std::string>();
-                stStep.m_sArgsJson = jSlots.dump();
-                vecRet.push_back(stStep);
-            }
-        }
-        return vecRet;
+        return stRet;
     }
 
-    /**
-     * @fn runTools
-     * @brief 执行意图里的工具调用，并把回调返回的话播报出来
-     * @param[in] stIntent 意图
-     * @return 无
-     * @details 回调在对话线程同步执行，可以阻塞（例如录制参考音）
+    /** @brief 摘要保留原文和最终决策以便逐项比对。
+     * @param[in] stResp 模型响应
+     * @param[in] stResult 校验结果
+     * @return 结构化记录
      */
-    void runTools(const Intent& stIntent) {
-        std::vector<PlanStep> vecCalls;
-        ToolHandler fnTool;
-        std::string sNotice;
+    nlohmann::json describe(const ChatResponse& stResp, const IntentResult& stResult) const {
+        const Intent& stIntent = stResult.m_stIntent;
+        nlohmann::json jPlan = nlohmann::json::array();
 
-        vecCalls = collectToolCalls(stIntent);
-        if (true == vecCalls.empty()) {
-            return;
-        }
-        {
-            std::lock_guard<std::mutex> stLock(m_muHandler);
-
-            fnTool = m_fnTool;
-        }
-        if (false == static_cast<bool>(fnTool)) {
-            logMessage(LogLevel::NAWA_LOG_LEVEL_WARN, "[dialog] tool ignored: no handler (%s)",
-                       vecCalls[0].m_sName.c_str());
-            return;
-        }
-        for (const PlanStep& stStep : vecCalls) {
-            sNotice = fnTool(stStep.m_sName, stStep.m_sArgsJson);
-            logMessage(LogLevel::NAWA_LOG_LEVEL_INFO, "[dialog] tool=%s notice=%s",
-                       stStep.m_sName.c_str(), sNotice.c_str());
-            if (false == sNotice.empty()) {
-                speakText(sNotice);
+        for (const auto& stStep : stIntent.m_vecPlan) {
+            if (EPlanOp::NAWA_OP_TOOL == stStep.m_enOp) {
+                jPlan.push_back({{"op","tool"},{"name",stStep.m_sName},
+                                 {"args",nlohmann::json::parse(stStep.m_sArgsJson)}});
+            } else {
+                jPlan.push_back({{"op","speak"},{"text",stStep.m_sText}});
             }
         }
-        return;
+        return {{"raw",stResp.m_sContent},{"finish_reason",stResp.m_sFinishReason},{"error",stResp.m_sError},{"parsed",stResult.m_bOk},
+                {"act",intentActName(stIntent.m_enAct)},{"reply",stIntent.m_sReply},
+                {"confidence",stIntent.m_f32Confidence},{"warnings",stResult.m_vecWarnings},
+                {"slots",nlohmann::json::parse(stIntent.m_sSlotsJson)},{"plan",jPlan},
+                {"question",stIntent.m_stClarify.m_sQuestion},{"missing",stIntent.m_stClarify.m_vecMissing}};
+    }
+
+    /** @brief 只运行校验器批准的步骤。回执按原文保留，不推断成功。
+     * @param[in] stIntent 最终意图
+     * @return 调用记录或空值
+     */
+    nlohmann::json runTools(const Intent& stIntent) {
+        ToolHandler fnTool;
+        nlohmann::json jResult;
+        std::string sNotice;
+
+        {
+            std::lock_guard<std::mutex> stLock(m_muHandler);
+            fnTool = m_fnTool;
+        }
+        if (EIntentAct::NAWA_ACT_REQUEST_ACTION == stIntent.m_enAct) {
+            for (const auto& stStep : stIntent.m_vecPlan) {
+                if (EPlanOp::NAWA_OP_TOOL == stStep.m_enOp) {
+                    sNotice = fnTool ? fnTool(stStep.m_sName, stStep.m_sArgsJson) : "工具不可用。";
+                    jResult = {{"name",stStep.m_sName},{"args",nlohmann::json::parse(stStep.m_sArgsJson)},
+                               {"notice",sNotice.empty() ? "未收到执行结果" : sNotice}};
+                    break;
+                }
+            }
+        }
+        return jResult;
     }
 
     /**
@@ -566,7 +700,9 @@ private:
     std::string toolsHint() const {
         std::string sRet = m_stCfg.m_stDialog.m_sToolsHint;
 
-        if (true == sRet.empty() && true == m_stCfg.m_stVoiceClone.m_bEnabled) {
+        if (true == m_stValidatorCfg.m_vecAllowedTools.empty()) {
+            sRet.clear();
+        } else if (true == sRet.empty()) {
             sRet = voiceToolsHintText(m_stCfg.m_stVoiceClone.m_sPromptText);
         }
         return sRet;
@@ -581,41 +717,59 @@ private:
     void runTurn(const TurnJob& stJob) {
         DialogTurnResult stRes;
         std::chrono::steady_clock::time_point tpBegin = std::chrono::steady_clock::now();
-        PromptInput stPrompt;
         ChatRequest stReq;
         ChatResponse stResp;
         IntentResult stIntentRes;
         TurnHandler fnHandler;
-        std::vector<ChatMessage> vecHistory;
+        nlohmann::json jTool;
+        nlohmann::json jTrace;
+        std::string sSpoken;
+        std::string sLocalReply = visibilityReply(stJob);
+        uint64_t u64Epoch = 0;
+        int64_t s64SpeakMs = 0;
+        int64_t s64ToolMs = 0;
+        auto tpTool = tpBegin;
 
         stRes.m_s64TsMs = stJob.m_s64NowMs;
         stRes.m_sStateBlock = renderPersonStateBlock(stJob.m_stSnap, stJob.m_s64NowMs, m_stTurnCfg);
         {
             std::lock_guard<std::mutex> stLock(m_muHist);
-            vecHistory = m_vecHistory;
+            u64Epoch = m_u64Epoch;
         }
-        stPrompt.m_sPersona = m_stCfg.m_stDialog.m_sPersona;
-        stPrompt.m_sPersonaAppend = m_stCfg.m_stDialog.m_sPersonaAppend;
-        stPrompt.m_sContract = m_stCfg.m_stDialog.m_sIntentContract;
-        stPrompt.m_sToolsHint = toolsHint();
-        stPrompt.m_sStateBlock = stRes.m_sStateBlock;
-        stPrompt.m_vecHistory = std::move(vecHistory);
-        stPrompt.m_sUserText = stJob.m_sUserText;
-
-        stReq.m_vecMessages = buildChatMessages(stPrompt);
-        {
-            // 记录真正发出去的那一份，供 /api/dialog/prompt 对照「预览 vs 实际」
-            std::lock_guard<std::mutex> stLock(m_muHist);
-
-            m_vecLastRequest = stReq.m_vecMessages;
+        if (true == sLocalReply.empty()) {
+            stReq.m_vecMessages = previewPrompt(stJob.m_stSnap, stJob.m_s64NowMs, stJob.m_sUserText);
+            {
+                std::lock_guard<std::mutex> stLock(m_muHist);
+                if (u64Epoch == m_u64Epoch) {
+                    m_vecLastRequest = stReq.m_vecMessages;
+                }
+            }
+            stResp = m_upLlm->chat(stReq);
+        } else {
+            stResp.m_bOk = true;
         }
-        stResp = m_upLlm->chat(stReq);
         if (false == stResp.m_bOk) {
             stRes.m_sError = stResp.m_sError;
             logMessage(LogLevel::NAWA_LOG_LEVEL_ERROR, "[dialog] llm failed: %s",
                        stRes.m_sError.c_str());
         } else {
-            stIntentRes = validateIntent(stResp.m_sContent, m_stValidatorCfg);
+            if (true == sLocalReply.empty()) {
+                stIntentRes = decide(stResp.m_sContent, stJob.m_sUserText);
+                if (false == stIntentRes.m_bOk) {
+                    logMessage(LogLevel::NAWA_LOG_LEVEL_WARN,
+                               "[dialog] invalid LLM output: bytes=%zu finish_reason=%s",
+                               stResp.m_sContent.size(), stResp.m_sFinishReason.c_str());
+                }
+            } else {
+                stIntentRes.m_bOk = true;
+                stIntentRes.m_stIntent.m_f32Confidence = 1.0F;
+                stIntentRes.m_stIntent.m_sReply = sLocalReply;
+            }
+            if (stJob.m_u64ActionEpoch != m_u64ActionEpoch.load()) {
+                stIntentRes.m_stIntent = Intent();
+                stIntentRes.m_stIntent.m_enAct = EIntentAct::NAWA_ACT_NOOP;
+                stIntentRes.m_vecWarnings.push_back("superseded_by_stop");
+            }
             stRes.m_bOk = true;
             stRes.m_stIntent = stIntentRes.m_stIntent;
             stRes.m_sReply = stIntentRes.m_stIntent.m_sReply;
@@ -623,11 +777,10 @@ private:
                 logMessage(LogLevel::NAWA_LOG_LEVEL_INFO, "[dialog] intent warnings: %s",
                            stIntentRes.m_vecWarnings[0].c_str());
             }
-            stRes.m_s32LatencyMs = static_cast<int32_t>(
+            stRes.m_s32LatencyMs = sLocalReply.empty() ? static_cast<int32_t>(
                 std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - tpBegin)
-                    .count());
-            appendHistory(stJob.m_sUserText, stResp.m_sContent);
+                    .count()) : 0;
             logMessage(LogLevel::NAWA_LOG_LEVEL_INFO, "[dialog] act=%s conf=%.2f reply=%s",
                        intentActName(stRes.m_stIntent.m_enAct),
                        static_cast<double>(stRes.m_stIntent.m_f32Confidence),
@@ -635,7 +788,7 @@ private:
             if (EIntentAct::NAWA_ACT_NOOP != stRes.m_stIntent.m_enAct) {
                 std::chrono::steady_clock::time_point tpSpeakBegin =
                     std::chrono::steady_clock::now();
-                int64_t s64SpeakMs = 0;
+                sSpoken = stRes.m_sReply;
 
                 speakText(stRes.m_sReply);
                 // plan 里的 speak 步骤接在 reply 之后：如音色克隆要先念出参考句让用户跟读
@@ -643,13 +796,27 @@ private:
                     if (EPlanOp::NAWA_OP_SPEAK == stStep.m_enOp &&
                         false == stStep.m_sText.empty() && stStep.m_sText != stRes.m_sReply) {
                         speakText(stStep.m_sText);
+                        sSpoken += " " + stStep.m_sText;
                     }
                 }
                 s64SpeakMs = std::chrono::duration_cast<std::chrono::milliseconds>(
                                  std::chrono::steady_clock::now() - tpSpeakBegin)
                                  .count();
                 // 工具步骤排最后：用户先听到「请朗读这句话」，再开始录音
-                runTools(stRes.m_stIntent);
+                tpTool = std::chrono::steady_clock::now();
+                if (stJob.m_u64ActionEpoch == m_u64ActionEpoch.load()) {
+                    jTool = runTools(stRes.m_stIntent);
+                } else {
+                    stIntentRes.m_vecWarnings.push_back("cancelled_before_tool");
+                }
+                s64ToolMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - tpTool).count();
+                if (false == jTool.is_null()) {
+                    tpTool = std::chrono::steady_clock::now();
+                    speakText(jTool["notice"].get<std::string>());
+                    s64SpeakMs += std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - tpTool).count();
+                }
                 // 每回合一行延迟分解：llm=思考，speak=合成+播报（含首句等待）
                 logMessage(LogLevel::NAWA_LOG_LEVEL_INFO,
                            "[dialog] timing: llm=%dms speak=%lldms reply_chars=%zu",
@@ -657,6 +824,23 @@ private:
                            stRes.m_sReply.size());
             }
         }
+        jTrace = describe(stResp, stIntentRes);
+        jTrace["user"] = stJob.m_sUserText;
+        jTrace["ts_ms"] = stJob.m_s64NowMs;
+        jTrace["llm_ms"] = stResp.m_bOk ? stRes.m_s32LatencyMs : stResp.m_s32LatencyMs;
+        jTrace["source"] = sLocalReply.empty() ? "llm" : "face_detection";
+        jTrace["state_block"] = stRes.m_sStateBlock;
+        if (false == sLocalReply.empty()) {
+            jTrace["llm_ms"] = 0;
+        }
+        jTrace["tts_ms"] = s64SpeakMs;
+        jTrace["tool_ms"] = s64ToolMs;
+        jTrace["tool"] = jTool;
+        jTrace["messages"] = nlohmann::json::array();
+        for (const auto& stMsg : stReq.m_vecMessages) {
+            jTrace["messages"].push_back({{"role",stMsg.m_sRole},{"content",stMsg.m_sContent}});
+        }
+        finishTurn(u64Epoch, jTrace, sSpoken, stResp.m_bOk);
         {
             std::lock_guard<std::mutex> stLock(m_muHandler);
             fnHandler = m_fnHandler;
@@ -687,29 +871,53 @@ private:
     }
 
     /**
-     * @fn appendHistory
-     * @brief 追加一轮历史并按配置裁剪
-     * @param[in] sUser 用户输入
-     * @param[in] sAssistant 模型原始输出
+     * @brief 同步发布记忆与回合记录，reset 后不回填旧回合。
+     * @param[in] u64Epoch 会话代次
+     * @param[in,out] jTrace 已完成的回合
+     * @param[in] sSpoken 播报正文
+     * @param[in] bOk 模型请求成功
      * @return 无
      */
-    void appendHistory(const std::string& sUser, const std::string& sAssistant) {
-        size_t szMaxMsgs = 0;
+    void finishTurn(uint64_t u64Epoch, nlohmann::json& jTrace, const std::string& sSpoken, bool bOk) {
+        std::lock_guard<std::mutex> stLock(m_muHist);
+        size_t szLimit = static_cast<size_t>(std::max(0, m_stCfg.m_stLlm.m_s32HistoryTurns)) * 2;
         ChatMessage stMsg;
+        nlohmann::json jPending;
 
-        {
-            std::lock_guard<std::mutex> stLock(m_muHist);
+        do {
+            if (u64Epoch != m_u64Epoch) {
+                break;
+            }
+            jTrace["id"] = ++m_u64Turn;
+            m_deqTrace.push_front(jTrace);
+            if (20 < m_deqTrace.size()) {
+                m_deqTrace.pop_back();
+            }
+            m_jMemory.erase("pending");
+            if (false == bOk || 0 == szLimit || false == jTrace["parsed"] ||
+                "noop" == jTrace["act"]) {
+                break;
+            }
+            if ("clarify" == jTrace["act"] || "confirm" == jTrace["act"]) {
+                jPending = {{"question",sSpoken},{"missing",jTrace["missing"]}};
+                if (jTrace["slots"]["pending_action"].is_string()) {
+                    jPending["action"] = jTrace["slots"]["pending_action"];
+                }
+                m_jMemory["pending"] = jPending;
+            }
+            if (false == jTrace["tool"].is_null()) {
+                m_jMemory["last_tool"] = jTrace["tool"];
+            }
             stMsg.m_sRole = "user";
-            stMsg.m_sContent = sUser;
+            stMsg.m_sContent = jTrace["user"].get<std::string>();
             m_vecHistory.push_back(stMsg);
             stMsg.m_sRole = "assistant";
-            stMsg.m_sContent = sAssistant;
+            stMsg.m_sContent = sSpoken;
             m_vecHistory.push_back(stMsg);
-            szMaxMsgs = static_cast<size_t>(std::max(0, m_stCfg.m_stLlm.m_s32HistoryTurns)) * 2;
-            while (m_vecHistory.size() > szMaxMsgs && false == m_vecHistory.empty()) {
+            while (m_vecHistory.size() > szLimit) {
                 m_vecHistory.erase(m_vecHistory.begin());
             }
-        }
+        } while (0);
         return;
     }
 
@@ -727,6 +935,10 @@ private:
     mutable std::mutex m_muHandler;
     std::condition_variable m_cvJob;
     std::deque<TurnJob> m_deqJobs;
+    nlohmann::json m_jMemory = nlohmann::json::object();
+    std::deque<nlohmann::json> m_deqTrace;
+    uint64_t m_u64Epoch = 0;
+    uint64_t m_u64Turn = 0;
     std::vector<ChatMessage> m_vecHistory;
     std::vector<ChatMessage> m_vecLastRequest;  ///< 最近一次真正发给 LLM 的消息（调试用）
     TurnHandler m_fnHandler;
@@ -736,6 +948,7 @@ private:
     std::string m_sLastSpeech;
     std::vector<SpokenText> m_vecSpoken;  ///< 最近播报历史，判别自回声用；受 m_muTts 保护
     std::unique_ptr<std::thread> m_upWorker;
+    std::atomic<uint64_t> m_u64ActionEpoch{0};
     std::atomic<bool> m_bStop{false};
     std::atomic<bool> m_bRunning{false};
     std::atomic<bool> m_bBusy{false};

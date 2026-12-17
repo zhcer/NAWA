@@ -95,6 +95,25 @@ button.mini{padding:1px 7px;font-size:11px}
 .badge{font-size:10px;padding:0 5px;border-radius:8px;background:#1d4e63;color:#cfe9f5;flex:0 0 auto}
 #logView{flex:1 1 auto;min-height:0;overflow:auto;font:11px/1.45 ui-monospace,Consolas,monospace;background:#0b0e13;border:1px solid var(--line);border-radius:6px;padding:4px 6px;white-space:pre-wrap;word-break:break-all}
 @media(max-width:900px){#pane-monitor{grid-template-columns:1fr;grid-template-rows:none;overflow:auto;height:100%}#card-video,#card-stats,#card-source,#card-detect,#card-preview,#card-log{grid-column:auto;grid-row:auto}#card-video{min-height:200px}#card-log{min-height:160px}.split{display:none}}
+#pane-dialog{grid-template-columns:minmax(190px,22%) minmax(0,1fr);gap:8px}
+#pane-dialog h2{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#pane-dialog .card{padding:14px;gap:10px}
+#pane-dialog pre,#pane-dialog textarea{margin:0;padding:10px;background:#10151d;color:#c8d5e7;border:1px solid var(--line);
+  border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.65 Consolas,system-ui;flex:none}
+#pane-dialog textarea{width:100%;height:210px;resize:vertical}
+#turn-list button{display:block;width:100%;text-align:left;background:transparent;border:0;border-bottom:1px solid var(--line);padding:10px;overflow-wrap:anywhere}
+#turn-list button:hover,#turn-list button.active{background:#20354a;color:var(--acc)}
+#turn-list small{display:block;color:#9baec5;margin-bottom:4px}
+#pane-dialog summary{cursor:pointer;padding:7px;color:var(--acc)}
+#turn-data{display:flex;flex-direction:column;gap:8px}
+#turn-reply{font-size:16px;line-height:1.6;overflow-wrap:anywhere}
+#turn-stats{color:var(--ok);font-variant-numeric:tabular-nums}
+#turn-alert{color:var(--warn);overflow-wrap:anywhere}
+#dialog-ab{border-top:1px solid var(--line)}
+#dialog-ab>summary{font-size:14px;padding:12px 0}
+.dialog-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0}
+#dialog-input{width:100%;padding:8px;margin:8px 0}
+@media(max-width:760px){#pane-dialog{grid-template-columns:100%;grid-template-rows:26% 1fr}.dialog-pair{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -111,6 +130,7 @@ button.mini{padding:1px 7px;font-size:11px}
 </header>
 <nav>
   <div class="tab" data-tab="monitor" onclick="switchTab('monitor')">采集与调参</div>
+  <div class="tab" data-tab="dialog" onclick="switchTab('dialog')">对话调试</div>
   <div class="tab" data-tab="logs" onclick="switchTab('logs')">日志文件</div>
 </nav>
 
@@ -207,6 +227,34 @@ button.mini{padding:1px 7px;font-size:11px}
   </section>
 </main>
 
+<main id="pane-dialog">
+  <section class="card">
+    <h2>最近 20 轮 <button id="turn-live">跟随最新</button></h2>
+    <div id="turn-status"></div><div id="turn-list"></div>
+  </section>
+  <section class="card">
+    <h2>对话详情 <span class="spacer"></span><button id="turn-refresh">刷新记录</button></h2>
+    <div id="turn-data" hidden>
+      <div id="turn-stats"></div><div id="turn-reply"></div><div id="turn-alert"></div>
+      <details><summary>实际请求 · 人设、状态、历史与本轮输入</summary><pre id="turn-request"></pre></details>
+      <details><summary>模型原始输出</summary><pre id="turn-raw"></pre></details>
+      <details open><summary>校验后意图与工具回执</summary><pre id="turn-intent"></pre></details>
+    </div>
+    <details id="dialog-ab">
+      <summary>提示词 A/B 对比</summary>
+      <button id="ab-preview">载入当前提示词</button> <button id="ab-turn">载入所选回合</button>
+      <div id="ab-note"></div>
+      <details><summary>两组共用的历史</summary><pre id="ab-history"></pre></details>
+      <input type="text" id="dialog-input" placeholder="两组共用的用户输入">
+      <div class="dialog-pair">
+        <label>A · 基准提示词<textarea id="ab-a"></textarea></label>
+        <label>B · 修改后提示词<textarea id="ab-b"></textarea></label>
+      </div>
+      <button id="ab-run">发送两次模型请求</button> 仅测试，不播报、不执行工具、不写入记忆。可能产生模型费用。
+      <div class="dialog-pair"><pre id="ab-left"></pre><pre id="ab-right"></pre></div>
+    </details>
+  </section>
+</main>
 <main id="pane-logs">
   <section class="card" id="card-logleft">
     <h2>日志文件</h2>
@@ -241,8 +289,87 @@ function fmt(v, unit) { return (v === undefined || v === null) ? '-' : (v + (uni
 function switchTab(name) {
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
   document.querySelectorAll('main').forEach((m) => m.classList.toggle('active', m.id === 'pane-' + name));
+  if (name === 'dialog') refreshTurns();
   if (name === 'logs') loadLogFiles();
 }
+let dialogTurns = [], selectedTurn = null, following = true, fetchingTurns = false;
+let abHistory = [];
+const prettyDialog = value => JSON.stringify(value,null,2);
+const messageText = msgs => msgs.map(m => '[' + m.role + ']\n' + m.content).join('\n\n');
+function displayTurn(turn) {
+  selectedTurn = turn;
+  $('turn-data').style.display = turn ? 'flex' : 'none';
+  $('ab-turn').disabled = !turn?.messages.length;
+  if (!turn) return;
+  $('turn-stats').textContent = '#' + turn.id + '   ' + turn.act + '   置信度 ' + turn.confidence.toFixed(2)
+    + (turn.source === 'face_detection' ? '   ·   本地人脸检测' : '   ·   LLM ' + turn.llm_ms + ' ms') + '   ·   播报 ' + turn.tts_ms + ' ms   ·   工具 ' + turn.tool_ms + ' ms';
+  $('turn-reply').textContent = turn.user + '\n娜娃  ' + (turn.reply || (turn.error ? '请求失败' : '保持安静'));
+  $('turn-reply').style.whiteSpace = 'pre-wrap';
+  $('turn-alert').textContent = turn.error || turn.warnings.join(' · ');
+  $('turn-request').textContent = turn.messages.length ? messageText(turn.messages) : (turn.state_block || '');
+  $('turn-raw').textContent = turn.raw;
+  const {messages,raw,user,ts_ms,id,llm_ms,tts_ms,tool_ms,...intent} = turn;
+  $('turn-intent').textContent = prettyDialog(intent);
+  Array.from($('turn-list').children).forEach(b => b.classList.toggle('active', b.dataset.id === String(id)));
+}
+async function refreshTurns() {
+  if (fetchingTurns || !$('pane-dialog').classList.contains('active')) return;
+  fetchingTurns = true;
+  try {
+    const turns = await getJson('/api/dialog/traces');
+    if (!Array.isArray(turns)) throw Error(turns.error || '读取回合失败');
+    $('turn-status').textContent = turns.length ? (following ? '跟随最新回合' : '已固定选中回合') : '等待首轮对话';
+    if (turns.length && dialogTurns[0]?.id === turns[0].id && dialogTurns[0].ts_ms === turns[0].ts_ms) return;
+    dialogTurns = turns;
+    $('turn-list').replaceChildren(...turns.map(t => {
+      const b = document.createElement('button'), meta = document.createElement('small');
+      b.dataset.id = t.id;
+      meta.textContent = '#' + t.id + ' · ' + (t.error ? '请求失败' : t.act) + ' · ' + t.llm_ms + ' ms';
+      b.append(meta,t.user);
+      b.onclick = () => { following = false; displayTurn(t); $('turn-status').textContent = '已固定选中回合'; };
+      return b;
+    }));
+    if (!turns.some(t => t.id === selectedTurn?.id)) following = true;
+    displayTurn(following ? turns[0] : selectedTurn);
+  } catch(e) { $('turn-status').textContent = '读取失败 · ' + e.message; }
+  finally { fetchingTurns = false; }
+}
+$('turn-refresh').onclick = refreshTurns;
+$('turn-live').onclick = () => { following = true; displayTurn(dialogTurns[0]); refreshTurns(); };
+displayTurn(null);
+setInterval(refreshTurns,3000);
+function loadComparison(msgs,label,input) {
+  abHistory = msgs.slice(1,-1);
+  $('ab-history').textContent = messageText(abHistory) || '无历史';
+  $('ab-a').value = $('ab-b').value = msgs[0].content;
+  $('dialog-input').value = input;
+  $('ab-note').textContent = label + ' · 状态和历史已固定，编辑 B 后运行';
+  $('ab-left').textContent = $('ab-right').textContent = '';
+}
+$('ab-turn').onclick = () => loadComparison(selectedTurn.messages,'#' + selectedTurn.id,selectedTurn.user);
+$('ab-preview').onclick = async () => {
+  try {
+    const r = await getJson('/api/dialog/prompt');
+    if (!r.preview?.length) throw Error(r.error || '无提示词');
+    loadComparison(r.preview,'当前预览',$('dialog-input').value);
+  } catch(e) { $('ab-note').textContent = e.message; }
+};
+$('ab-run').onclick = async () => {
+  const input = $('dialog-input').value.trim(), systems = [$('ab-a').value,$('ab-b').value];
+  if (!input || systems.some(s => !s.trim())) { $('ab-note').textContent = '请载入提示词并填写输入'; return; }
+  const bodies = systems.map(content => JSON.stringify([{role:'system',content},...abHistory,{role:'user',content:input}]));
+  const controls = $('dialog-ab').querySelectorAll('button,textarea,input');
+  controls.forEach(c => c.disabled = true);
+  $('ab-left').textContent = $('ab-right').textContent = '等待模型…';
+  for (const [i,id] of ['ab-left','ab-right'].entries()) {
+    try {
+      const result = await getJson('/api/dialog/simulate',{method:'POST',headers:{'Content-Type':'application/json'},body:bodies[i]});
+      $(id).textContent = prettyDialog(result);
+    } catch(e) { $(id).textContent = e.message; }
+  }
+  controls.forEach(c => c.disabled = false);
+  $('ab-turn').disabled = !selectedTurn?.messages.length;
+};
 function drawSpark() {
   const cv = $('spark'), ctx = cv.getContext('2d'), w = cv.width, h = cv.height;
   ctx.clearRect(0, 0, w, h);

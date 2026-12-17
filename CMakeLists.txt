@@ -220,3 +220,8 @@ target_include_directories(nawa_state_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/include
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 add_test(NAME nawa_state_tests COMMAND nawa_state_tests)
+
+add_executable(nawa_dialog_tests tests/test_dialog.cpp)
+target_link_libraries(nawa_dialog_tests PRIVATE nawa_core)
+add_test(NAME nawa_dialog_tests COMMAND nawa_dialog_tests)
+set_tests_properties(nawa_dialog_tests PROPERTIES TIMEOUT 30)

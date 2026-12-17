@@ -1590,6 +1590,51 @@ void registerControlRoutes(httplib::Server& stServer, ControlContext& stCtx) {
     stServer.Get("/api/dialog/state", [&stCtx](const httplib::Request&, httplib::Response& stRes) {
         stRes.set_content(handleDialogState(stCtx), getContentType());
     });
+    stServer.Get("/api/dialog/traces", [&stCtx](const httplib::Request&, httplib::Response& stRes) {
+        stRes.set_header("Cache-Control", "no-store");
+        stRes.set_content(nullptr == stCtx.m_pDialog ? "{\"error\":\"interaction disabled\"}"
+                                                     : stCtx.m_pDialog->traces(), getContentType());
+    });
+    stServer.Post("/api/dialog/simulate", [&stCtx](const httplib::Request& stReq, httplib::Response& stRes) {
+        nlohmann::json jBody;
+        std::vector<ChatMessage> vecMessages;
+        ChatMessage stMsg;
+        std::string sReply = "{\"error\":\"invalid messages\"}";
+
+        stRes.status = 400;
+        stRes.set_header("Cache-Control", "no-store");
+        do {
+            if (nullptr == stCtx.m_pDialog) {
+                sReply = "{\"error\":\"interaction disabled\"}";
+                break;
+            }
+            if (0 != stReq.get_header_value("Content-Type").find("application/json") ||
+                131072 < stReq.body.size()) {
+                break;
+            }
+            jBody = nlohmann::json::parse(stReq.body, nullptr, false);
+            if (false == jBody.is_array() || 2 > jBody.size() || 66 < jBody.size() || 0 != jBody.size() % 2) {
+                break;
+            }
+            for (const auto& jMsg : jBody) {
+                stMsg.m_sRole = vecMessages.empty() ? "system" : (vecMessages.size() % 2 ? "user" : "assistant");
+                if (false == jMsg.is_object() || false == jMsg.contains("role") || jMsg["role"] != stMsg.m_sRole ||
+                    false == jMsg.contains("content") || false == jMsg["content"].is_string()) {
+                    break;
+                }
+                stMsg.m_sContent = jMsg["content"].get<std::string>();
+                if (true == stMsg.m_sContent.empty()) {
+                    break;
+                }
+                vecMessages.push_back(stMsg);
+            }
+            if (jBody.size() == vecMessages.size()) {
+                sReply = stCtx.m_pDialog->simulate(vecMessages);
+                stRes.status = 200;
+            }
+        } while (0);
+        stRes.set_content(sReply, getContentType());
+    });
     stServer.Get("/api/dialog/prompt",
                  [&stCtx](const httplib::Request& stReq, httplib::Response& stRes) {
                      std::string sText = stReq.has_param("text")
