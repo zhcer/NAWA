@@ -129,7 +129,7 @@ ctest --preset default
 
 ### 模型：小模型随仓库、超大模型走脚本
 
-仓库里**直接包含以下模型**（合计约 410MB，克隆 + 拼装后即可跑视觉、ASR 与 TTS 全链路）：
+仓库里**直接包含以下模型**（合计约 615 MB，克隆 + 拼装后即可跑视觉、ASR 与 TTS 全链路）：
 
 | 文件 | 类别 | 来源 / 许可 |
 |---|---|---|
@@ -141,7 +141,6 @@ ctest --preset default
 | `models/sensevoice.int8.onnx.part1..3` | ASR 权重（228MB，切片入库） | sherpa-onnx / SenseVoice-Small，Apache-2.0 |
 | `models/tts/kokoro-int8-multi-lang-v1_1/`（`model.int8.onnx.part1..2` + `voices.bin` + `lexicon-zh.txt` + 3 个 fst） | 默认音色（103 说话人，`sid=57` 温柔女声） | sherpa-onnx tts-models，Apache-2.0 |
 | `models/tts/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia/`（`decoder.int8.onnx.part1..2` + `encoder.int8.onnx` + `vocos_24khz.onnx`） | 音色克隆（零样本） | sherpa-onnx tts-models + vocoder-models |
-| `models/tts/vits-piper-zh_CN-xiao_ya-medium-int8/` | 最轻 TTS（备选/嵌入式） | sherpa-onnx tts-models |
 | `models/coco80.names` | COCO 80 类别名 | — |
 
 **超过 100MB 的权重（`sensevoice.int8.onnx` 228MB、`kokoro model.int8.onnx` 109MB、

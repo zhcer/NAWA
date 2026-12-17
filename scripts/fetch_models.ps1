@@ -17,8 +17,7 @@
 #          models\silero_vad.onnx
 #          models\sensevoice.int8.onnx
 #          models\sensevoice.tokens.txt
-#          models\tts\kokoro-int8-multi-lang-v1_1\      (TTS 主选，103 说话人)
-#          models\tts\vits-piper-zh_CN-xiao_ya-medium-int8\  (TTS 最轻)
+#          models\tts\kokoro-int8-multi-lang-v1_1\      (TTS 默认音色，103 说话人)
 #          models\tts\sherpa-onnx-zipvoice-distill-int8-zh-en-emilia\  (音色克隆)
 # =============================================================================
 
@@ -86,7 +85,6 @@ $expectFiles = @(
     "sensevoice.tokens.txt",
     "tts\kokoro-int8-multi-lang-v1_1\model.int8.onnx",
     "tts\kokoro-int8-multi-lang-v1_1\voices.bin",
-    "tts\vits-piper-zh_CN-xiao_ya-medium-int8\zh_CN-xiao_ya-medium.onnx",
     "tts\sherpa-onnx-zipvoice-distill-int8-zh-en-emilia\decoder.int8.onnx",
     "tts\sherpa-onnx-zipvoice-distill-int8-zh-en-emilia\vocos_24khz.onnx"
 )
@@ -420,8 +418,8 @@ if ($SkipAsr) {
     Remove-Item $asrTmp -Recurse -Force
 }
 
-# --- 4. TTS 模型：kokoro（默认音色）/ piper（最轻）/ zipvoice（音色克隆） ---
-# 小文件（kekoro 的 voices.bin / lexicon、zipvoice 的 encoder / vocos、piper 整个目录）随仓库提供，
+# --- 4. TTS 模型：kokoro（默认音色）/ zipvoice（音色克隆） ---
+# 小文件（kokoro 的 voices.bin / lexicon、zipvoice 的 encoder / vocos）随仓库提供，
 # 超 100MB 的 model.int8.onnx 与 decoder.int8.onnx 按 80MB 切成 *.part1..2 入库，这里本地拼装
 $ttsRoot = Join-Path $models "tts"
 if ($SkipTts) {
@@ -456,8 +454,6 @@ if ($SkipTts) {
     $ttsPkgs = @(
         @{ Name = "kokoro-int8-multi-lang-v1_1"; Key = "model.int8.onnx";
            File = "kokoro-int8-multi-lang-v1_1.tar.bz2"; Min = 100000000 },
-        @{ Name = "vits-piper-zh_CN-xiao_ya-medium-int8"; Key = "zh_CN-xiao_ya-medium.onnx";
-           File = "vits-piper-zh_CN-xiao_ya-medium-int8.tar.bz2"; Min = 10000000 },
         @{ Name = "sherpa-onnx-zipvoice-distill-int8-zh-en-emilia"; Key = "decoder.int8.onnx";
            File = "sherpa-onnx-zipvoice-distill-int8-zh-en-emilia.tar.bz2"; Min = 100000000 }
     )
