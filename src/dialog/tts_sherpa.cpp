@@ -49,6 +49,122 @@ constexpr int32_t kPollIntervalMs = 5;
 constexpr int32_t kDrainGraceMs = 50;
 /// 播放前给首尾做的淡入淡出时长（毫秒）
 constexpr int32_t kFadeMs = 10;
+/// 句间静音时长（毫秒）：多句共用一条播放流，中间靠这段静音分开
+constexpr int32_t kSentenceGapMs = 60;
+/// zipvoice 内部切块阈值：设得远大于一句字数，避免它按标点切 chunk 后无过渡地拼接
+constexpr const char* kZipvoiceNoSplitExtra =
+    "{\"min_words_in_sentence\":1000,\"max_words_in_sentence\":1000}";
+/// 句尾噪声判定：窗口 RMS 低于「整句最大窗口 RMS × 该比例」就算噪声尾
+constexpr double kTailNoiseRatio = 0.08;
+/// 句尾噪声判定的绝对下限（窗口 RMS），低于它一定是底噪
+constexpr double kTailNoiseFloor = 0.004;
+/// 裁掉噪声尾后至少保留的时长（毫秒），避免把话本身裁没了
+constexpr int32_t kTailMinKeepMs = 150;
+/// 语音终点之后再留的余量（毫秒）：让裁切点落在自然衰减里，而不是切在音节上
+constexpr int32_t kTailMarginMs = 30;
+/// 句首噪声块后面「够安静」的判定（相对整句最大窗 RMS）
+constexpr double kHeadQuietRatio = 0.02;
+/// 句首噪声块最长多少毫秒（再长就当成语音本身，不裁）
+constexpr int32_t kHeadNoiseMaxMs = 200;
+/// 句首语音起点：RMS 达到最大窗 RMS 的这个比例才算开口
+constexpr double kHeadVoiceRatio = 0.10;
+/// 句首最多裁掉多少毫秒（防止把整句判没了）
+constexpr int32_t kHeadMaxTrimMs = 500;
+/// 语音起点之前保留的余量（毫秒）
+constexpr int32_t kHeadMarginMs = 20;
+
+/**
+ * @fn trimNoiseEnds
+ * @brief 掐掉句首/句尾的低电平噪声
+ * @param[inout] vecSamples 采样（原地裁短）
+ * @param[in] s32Rate 采样率
+ * @return 无
+ * @details zipvoice 生成的句子两端会带几十到几百毫秒的低声噪声（RMS 0.005~0.03），
+ *          按 20 ms 窗 RMS 裁掉：
+ *          句尾：留到最后一个达标窗，再补 30 ms 余量；
+ *          句首：开头若有「有声块 + 一段深度安静（< 2% 峰值）」的结构，就裁到安静之后的
+ *          第一次抬头（= 真正开口）；没有这种结构（开头就是语音）则不动
+ */
+void trimNoiseEnds(std::vector<float>& vecSamples, int32_t s32Rate) {
+    std::vector<double> vecRms;
+    size_t szWin = 0;
+    size_t szEnd = 0;
+    size_t szBegin = 0;
+    size_t szCount = 0;
+    double f64MaxRms = 0.0;
+    double f64Sum = 0.0;
+    bool bHeadFound = false;
+
+    do {
+        if (0 >= s32Rate || vecSamples.size() < 4) {
+            break;
+        }
+        szWin = std::max<size_t>(1, static_cast<size_t>(s32Rate) * 20 / 1000);
+        if (vecSamples.size() < szWin * 2) {
+            break;
+        }
+        for (size_t szOff = 0; szOff + szWin <= vecSamples.size(); szOff += szWin) {
+            f64Sum = 0.0;
+            for (size_t szI = szOff; szI < szOff + szWin; ++szI) {
+                f64Sum += static_cast<double>(vecSamples[szI]) * vecSamples[szI];
+            }
+            vecRms.push_back(std::sqrt(f64Sum / static_cast<double>(szWin)));
+            f64MaxRms = std::max(f64MaxRms, vecRms.back());
+        }
+        // 句尾：最后一个达标的窗
+        for (size_t szIdx = 0; szIdx < vecRms.size(); ++szIdx) {
+            if (vecRms[szIdx] >= std::max(kTailNoiseFloor, f64MaxRms * kTailNoiseRatio)) {
+                szEnd = (szIdx + 1) * szWin;
+            }
+        }
+        // 句首：嘶声块的结构是「开头一小段有声 + 紧接着一段深度安静」，安静之后的第一次抬头才是真开口。
+        // 开头那段有声可能和语音一样响（实测 0.05 vs 峰值 0.13），所以不能只按响度判，
+        // 必须靠后面的安静段把它和语音区分开；开头那段太长（>200 ms）就当它是语音本身，不裁
+        {
+            const double f64Quiet = f64MaxRms * kHeadQuietRatio;
+            size_t szQuiet = vecRms.size();
+
+            for (size_t szIdx = 0; szIdx < vecRms.size(); ++szIdx) {
+                if (vecRms[szIdx] < f64Quiet) {
+                    szQuiet = szIdx;
+                    break;
+                }
+            }
+            if (0 < szQuiet && szQuiet < vecRms.size() &&
+                static_cast<int32_t>(szQuiet) * 20 <= kHeadNoiseMaxMs) {
+                for (size_t szIdx = szQuiet; szIdx < vecRms.size(); ++szIdx) {
+                    if (vecRms[szIdx] >= f64MaxRms * kHeadVoiceRatio) {
+                        szBegin = szIdx * szWin;
+                        bHeadFound = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (true == bHeadFound &&
+            szBegin <= static_cast<size_t>(s32Rate) * kHeadMaxTrimMs / 1000) {
+            const size_t szMargin = static_cast<size_t>(s32Rate) * kHeadMarginMs / 1000;
+
+            szBegin = (szBegin > szMargin) ? (szBegin - szMargin) : 0;
+        } else {
+            szBegin = 0;
+        }
+        szEnd = std::max(szEnd, static_cast<size_t>(s32Rate) * kTailMinKeepMs / 1000);
+        szEnd = std::min(szEnd + static_cast<size_t>(s32Rate) * kTailMarginMs / 1000,
+                         vecSamples.size());
+        // 别把整句裁没了
+        if (szEnd <= szBegin + szWin) {
+            break;
+        }
+        if (0 < szBegin || szEnd < vecSamples.size()) {
+            szCount = szEnd - szBegin;
+            std::memmove(vecSamples.data(), vecSamples.data() + szBegin, szCount * sizeof(float));
+            vecSamples.resize(szCount);
+        }
+    } while (0);
+
+    return;
+}
 
 #ifdef _DEBUG
 
@@ -441,6 +557,7 @@ public:
             m_bComReady = false;
         }
         m_u32BufferFrames = 0;
+        m_bStreamStarted = false;
         return;
     }
 
@@ -471,16 +588,18 @@ public:
     }
 
     /**
-     * @fn play
-     * @brief 播放一段 float 采样，阻塞到播完或被停止位打断
+     * @fn write
+     * @brief 写入一段采样（首次写入时自动起流），阻塞到写完
      * @param[in] pSamples 采样（mono，[-1,1]）
      * @param[in] s32Count 采样数
      * @param[in] bStop 打断位
      * @param[in] s32Volume 音量 0..100
-     * @return true 正常播完；false 被打断或失败
+     * @return true 写完；false 被打断或失败
+     * @details 句间不复位流：多句共用同一条流，只在句间插短静音。
+     *          每句都 Stop/Start 会让端点反复重启，交界处出「咔」的杂音
      */
-    bool play(const float* pSamples, int32_t s32Count, const std::atomic<bool>& bStop,
-              int32_t s32Volume) {
+    bool write(const float* pSamples, int32_t s32Count, const std::atomic<bool>& bStop,
+               int32_t s32Volume) {
         bool bRet = false;
         std::vector<int16_t> vecPcm;
         UINT32 u32Pad = 0;
@@ -489,8 +608,7 @@ public:
         int32_t s32Written = 0;
         BYTE* pData = nullptr;
         float f32Gain = 0.0F;
-        bool bAborted = false;
-        bool bStarted = false;
+        bool bFailed = false;
 
         do {
             if (nullptr == m_pRender || nullptr == pSamples || s32Count <= 0) {
@@ -505,38 +623,40 @@ public:
             // 首尾各拉一个很短的淡入淡出：TTS 波形偶尔收在还有幅度的位置（或被硬切），
             // 直接从非零幅度跳到 0 会听成「啪」的一下破音
             applyFade(vecPcm, static_cast<int32_t>(m_s32SampleRate * kFadeMs / 1000));
-            // 先把音频预填进缓冲再 Start。
-            // 之前这里是「整块缓冲灌静音再 Start」，等于每句前面白等一个缓冲长度（≈1 s），
-            // 这也是「一句话说很久」的主要来源之一
             if (FAILED(m_pClient->GetCurrentPadding(&u32Pad))) {
                 break;
             }
-            u32Avail = m_u32BufferFrames - u32Pad;
-            while (0 < u32Avail && s32Written < s32Count) {
-                u32Write = std::min<UINT32>(u32Avail, static_cast<UINT32>(s32Count - s32Written));
-                if (FAILED(m_pRender->GetBuffer(u32Write, &pData)) || nullptr == pData) {
-                    bAborted = true;
+            // 首次写入：先把音频预填进缓冲再 Start（不要整块灌静音，那会白等一个缓冲长度）
+            if (false == m_bStreamStarted) {
+                u32Avail = m_u32BufferFrames - u32Pad;
+                while (0 < u32Avail && s32Written < s32Count) {
+                    u32Write = std::min<UINT32>(u32Avail,
+                                                static_cast<UINT32>(s32Count - s32Written));
+                    if (FAILED(m_pRender->GetBuffer(u32Write, &pData)) || nullptr == pData) {
+                        bFailed = true;
+                        break;
+                    }
+                    std::memcpy(pData, vecPcm.data() + s32Written,
+                                static_cast<size_t>(u32Write) * 2);
+                    m_pRender->ReleaseBuffer(u32Write, 0);
+                    s32Written += static_cast<int32_t>(u32Write);
+                    u32Avail -= u32Write;
+                }
+                if (true == bFailed) {
                     break;
                 }
-                std::memcpy(pData, vecPcm.data() + s32Written, static_cast<size_t>(u32Write) * 2);
-                m_pRender->ReleaseBuffer(u32Write, 0);
-                s32Written += static_cast<int32_t>(u32Write);
-                u32Avail -= u32Write;
+                if (FAILED(m_pClient->Start())) {
+                    break;
+                }
+                m_bStreamStarted = true;
             }
-            if (true == bAborted) {
-                break;
-            }
-            if (FAILED(m_pClient->Start())) {
-                break;
-            }
-            bStarted = true;
             while (s32Written < s32Count) {
                 if (true == bStop.load()) {
-                    bAborted = true;
+                    bFailed = true;
                     break;
                 }
                 if (FAILED(m_pClient->GetCurrentPadding(&u32Pad))) {
-                    bAborted = true;
+                    bFailed = true;
                     break;
                 }
                 u32Avail = m_u32BufferFrames - u32Pad;
@@ -546,36 +666,84 @@ public:
                 }
                 u32Write = std::min<UINT32>(u32Avail, static_cast<UINT32>(s32Count - s32Written));
                 if (FAILED(m_pRender->GetBuffer(u32Write, &pData)) || nullptr == pData) {
-                    bAborted = true;
+                    bFailed = true;
                     break;
                 }
                 std::memcpy(pData, vecPcm.data() + s32Written, static_cast<size_t>(u32Write) * 2);
                 m_pRender->ReleaseBuffer(u32Write, 0);
                 s32Written += static_cast<int32_t>(u32Write);
             }
-            while (false == bAborted) {
+            bRet = false == bFailed;
+        } while (0);
+
+        return bRet;
+    }
+
+    /**
+     * @fn writeSilence
+     * @brief 往流里补一段静音（句间停顿）
+     * @param[in] s32Frames 采样数
+     * @param[in] bStop 打断位
+     * @return true 写完
+     */
+    bool writeSilence(int32_t s32Frames, const std::atomic<bool>& bStop) {
+        bool bRet = false;
+        std::vector<float> vecZero;
+
+        if (0 >= s32Frames) {
+            return true;
+        }
+        vecZero.assign(static_cast<size_t>(s32Frames), 0.0F);
+        bRet = write(vecZero.data(), static_cast<int32_t>(vecZero.size()), bStop, 100);
+        return bRet;
+    }
+
+    /**
+     * @fn drain
+     * @brief 等缓冲里的音频播完
+     * @param[in] bStop 打断位
+     * @return true 播完；false 被打断或失败
+     */
+    bool drain(const std::atomic<bool>& bStop) {
+        UINT32 u32Pad = 0;
+        bool bRet = false;
+
+        do {
+            if (nullptr == m_pClient) {
+                break;
+            }
+            while (true) {
                 if (true == bStop.load()) {
-                    bAborted = true;
                     break;
                 }
                 if (FAILED(m_pClient->GetCurrentPadding(&u32Pad))) {
-                    bAborted = true;
                     break;
                 }
                 if (0 == u32Pad) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(kDrainGraceMs));
+                    bRet = true;
                     break;
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(kPollIntervalMs));
             }
-            bRet = false == bAborted;
         } while (0);
 
-        if (true == bStarted && nullptr != m_pClient) {
-            m_pClient->Stop();
-            m_pClient->Reset();
-        }
         return bRet;
+    }
+
+    /**
+     * @fn stopStream
+     * @brief 停流并清空缓冲（一次播报结束时调用）
+     * @return 无
+     */
+    void stopStream() {
+        if (false == m_bStreamStarted || nullptr == m_pClient) {
+            return;
+        }
+        m_pClient->Stop();
+        m_pClient->Reset();
+        m_bStreamStarted = false;
+        return;
     }
 
 private:
@@ -584,6 +752,7 @@ private:
     UINT32 m_u32BufferFrames = 0;
     int32_t m_s32SampleRate = 24000;
     bool m_bComReady = false;
+    bool m_bStreamStarted = false;
 };
 
 /**
@@ -789,9 +958,17 @@ public:
                                    "[tts] first audio in %lldms (sentence=%s)",
                                    static_cast<long long>(s64FirstMs), vecSentences[0].c_str());
                     }
-                    if (false == m_stRender.play(vecNext.data(),
-                                                 static_cast<int32_t>(vecNext.size()),
-                                                 m_bStopRequested, m_stCfg.m_s32Volume)) {
+                    if (false == m_stRender.write(vecNext.data(),
+                                                  static_cast<int32_t>(vecNext.size()),
+                                                  m_bStopRequested, m_stCfg.m_s32Volume)) {
+                        bAborted = true;
+                        break;
+                    }
+                    // 句间补一点静音：流不停，只是空一小段，听感上像自然停顿，
+                    // 也避免两句波形直接首尾相接
+                    if (false == m_stRender.writeSilence(
+                                     static_cast<int32_t>(m_s32SampleRate * kSentenceGapMs / 1000),
+                                     m_bStopRequested)) {
                         bAborted = true;
                         break;
                     }
@@ -808,6 +985,11 @@ public:
             if (true == thProducer.joinable()) {
                 thProducer.join();
             }
+            // 全部句子写完后再等缓冲播空、停流；中途被打断也要收尾
+            if (false == bAborted) {
+                bAborted = false == m_stRender.drain(m_bStopRequested);
+            }
+            m_stRender.stopStream();
             thProducer = std::thread();
             bRet = false == bAborted;
             if (true == bAborted) {
@@ -888,6 +1070,13 @@ public:
             stGen.speed = m_stCfg.m_f32Speed;
             stGen.silence_scale = m_stCfg.m_f32SilenceScale;
             stGen.sid = m_stCfg.m_s32Sid;
+            if ("zipvoice" == m_stCfg.m_sFamily) {
+                // zipvoice 会按标点在内部把一句话切成多个 chunk 分别合成，
+                // 再直接首尾拼接（不淡入淡出、不留间隔）→ 每个拼接点一声「啪/哒」。
+                // 阈值给到远超一句的字数，强制整段一次合成；切句由 speak() 按
+                // splitSpeechSentences 负责（每句之间有淡入淡出和静音）
+                stGen.extra = kZipvoiceNoSplitExtra;
+            }
             if (false == m_vecRefSamples.empty()) {
                 stGen.reference_audio = m_vecRefSamples.data();
                 stGen.reference_audio_len = static_cast<int32_t>(m_vecRefSamples.size());
@@ -926,6 +1115,8 @@ public:
             s32Rate = pAudio->sample_rate;
             if (0 < pAudio->n && nullptr != pAudio->samples) {
                 vecSamples.assign(pAudio->samples, pAudio->samples + pAudio->n);
+                // 句首/句尾的宽带嘶声在这就裁掉：靠播放端淡出只能盖住「咔」一下，盖不住这一整段噪声
+                trimNoiseEnds(vecSamples, s32Rate);
             }
             SherpaOnnxDestroyOfflineTtsGeneratedAudio(pAudio);
             logMessage(LogLevel::NAWA_LOG_LEVEL_DEBUG,

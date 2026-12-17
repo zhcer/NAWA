@@ -2591,11 +2591,17 @@ configs/voice/
 
 要点与坑：
 
-- **尾音「破音」**：zipvoice 的输出常常收在仍有幅度的地方（实测句尾 20 ms 峰值 0.02~0.13，几乎没有尾静音），
-  `WasapiRender::play()` 直接 `Stop()` 就是从非零幅度跳到 0 的硬边，听感是「啪」一下。
-  生成的 wav 本身无削波、ASR 也能完整识别整句，所以不是内容被截断。
-  修法：`play()` 里对每个句子首尾各加 **10 ms 淡入淡出**（`applyFade`，常量 `kFadeMs`）。
-  调 `tts.silence_scale`（0.2→0.8）能略降低概率但不稳定（生成有随机性），最终靠淡出兜底。
+- **「啪/哒」杂音 = zipvoice 内部切块后直接拼接（已修）**：sherpa 的 zipvoice 文本路径会先按标点
+  `SplitByAllPunctuation`，再用 `min_words_in_sentence`（默认 5）/`max_words_in_sentence`（默认 20）把一句话切成多个
+  chunk，每个 chunk 各自 `GenerateChunk`，最后 `result.samples.insert(...)` **直接首尾拼接**（无淡入淡出、无间隔），
+  所以「每说完一小段」就有一下很短的爆音。kokoro 不走这条路径，所以没这个问题；与原参考音、播放链路无关。
+  修法：`generate()` 里给 zipvoice 设 `extra = {"min_words_in_sentence":1000,"max_words_in_sentence":1000}`，
+  强制整段一次合成（切句交给 `speak()` 的 `splitSpeechSentences`，句间由播放层做淡入淡出 + 60 ms 静音）。
+  注意：`extra` 里的 `min/max_words` 单位是「字」（每个 CJK 字算 1 个词）。
+- **播放端**：一次回复只开一条 WASAPI 流（`write`/`writeSilence`/`drain`/`stopStream`），句间写 60 ms 静音，
+  不再每句 Stop/Reset；每句首尾 10 ms 淡入淡出（`applyFade`，`kFadeMs`）。
+- **句首/句尾噪声裁剪**：`trimNoiseEnds()` 按 20 ms 窗 RMS 裁掉 zipvoice 两端几十到几百毫秒的低声噪声
+  （句首按「有声块 + 深度安静 → 真正开口」定位，找不到就不裁）。
 - **两级档案**：`profile_dir`（`configs/voice`，个人录音库，`gitignore` 不入库）优先；
   库里没有生效音色/指针失效时回退 `default_profile_dir`（`configs/voice_default`，**入库**，仓库自带默认参考音）。
   `reset_voice` 也是回退到这一级，所以「换回原来的声音」= 默认参考音，而不是 kokoro sid=57。
