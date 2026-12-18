@@ -1,6 +1,20 @@
 # nawa
 
-Windows + NVIDIA GPU 上的**实时 YOLO 推理框架**，使用 C++17 编写，并按"可移植到嵌入式（Jetson / TensorRT）"的约束设计分层。
+**娜娃（nawa）** —— Windows + NVIDIA GPU 上的**融合听觉与视觉的多模态实时智能体**，C++17 编写，按"可移植到嵌入式（Jetson / TensorRT）"的约束设计分层。
+
+她**一直在场**：摄像头看着人、麦克风听着声，按显著性自己决定要不要搭话——能**日常聊天**、**情感陪伴**，也能**执行本机任务**（当前是音色克隆/切换，工具表可扩展）。感知与合成全部在本机完成（VAD / ASR / TTS 不出机），只有文本发给云端 LLM；也可以换成任意 OpenAI 兼容服务或本地模型。
+
+**核心能力**
+
+| 维度 | 做什么 | 实现 |
+|---|---|---|
+| 看 | 检测人物与物体、识别表情 / 8 类情绪 / 头姿 / 视线，量化成 `person.*` `emotion.*` 状态 | 帧图 `det`（YOLO26n，CUDA）+ `face_emotion`（YuNet + ferplus） |
+| 听 | 麦克风 → VAD 断句 → 语音识别 → 唤起词判定 | WASAPI + Silero VAD + SenseVoice int8 |
+| 想 | 人物状态 + 对话历史 + 长期记忆 → LLM 意图分析 → 结构化计划 | `dialog/`（OpenAI 兼容 `/chat/completions`） |
+| 说 | 流式合成并播放，逐句淡入淡出、可被插话打断；默认音色随仓库提供 | sherpa-onnx ZipVoice 零样本克隆 + WASAPI |
+| 记 | SQLite 长期记忆：显式保存 / 自动候选，可在调试台增删改与备份 | `memory/`（`data/memory/nawa.db`） |
+| 做 | 白名单工具调用（`clone_voice` / `use_voice` / `list_voices` / `reset_voice`），表可扩展 | `dialog/` 计划执行 + 工具回调 |
+| 调 | 网页调试台：实时画面、节点指标、对话原文、提示词 A/B、参数热改、长期记忆管理 | `preview/` + `control/`（默认 `http://127.0.0.1:8081/`） |
 
 > 📐 **设计文档**：[docs/DESIGN.md](docs/DESIGN.md) —— 软件框架、数据流、控制流、关键线程、同步原语、热改边界与已知约束。
 > 本文档偏使用手册（编译 / 运行 / 配置 / 调试），设计细节请优先看 DESIGN.md。
@@ -113,38 +127,49 @@ start http://127.0.0.1:8081/     # 网页调试台：实时画面 / 指标 / 切
                preprocess/   letterbox 缩放 + 归一化（纯 CPU，不依赖 OpenCV）
 ② 配置层       config/      单一 schema，默认值 -> 配置文件 -> 环境变量 -> 命令行
 ③ 调度层       sched/       有界队列线程池，显式背压策略
-④ 编排层       pipeline/    阶段 DAG（fan-out / fan-in），就绪队列派发
+④ 编排层       pipeline/    帧图：阶段 DAG（fan-out / fan-in），就绪队列派发
                model/       IInferBackend（当前 ONNX Runtime，后续 TensorRT）
                postprocess/ YOLOv8/v11 解码 + NMS
 ⑤ 结果封装层   result/      ResultEnvelope（稳定 JSON schema，带版本号）
+               state/       PersonStateStore：人物状态唯一写者与快照
 ⑥ 上报层       report/      IReporter -> HTTP（WinHTTP） / stdout
 
+⑦ 交互面（常驻线程，只与编排层通信）
+   audio/                   麦克风采集 + VAD + ASR + TTS 播放
+   dialog/                  提示词装配 · 意图分析 · 校验 · 计划执行 · 音色克隆
+   memory/                  SQLite 长期记忆（召回 + 显式写入 + 自动学习）
+   vision/                  人脸 / 表情 / 情绪分析（帧图 `face_emotion` 阶段）
+
 ① 旁路：预览层 preview/    MJPEG / RTP，无订阅者零开销
-② 旁路：控制面 control/    调试台 HTTP API（统计 / 切源 / 参数热改），与数据流解耦
+② 旁路：控制面 control/    调试台 HTTP API（统计 / 切源 / 参数热改 / 对话与记忆），与数据流解耦
 ```
 
-依赖方向严格单向：`common` ← 各层。任何层都不反向依赖上层实现（输入层不认识编排层，编排层不认识具体推理后端）。
+依赖方向严格单向：`common` ← 各层。任何层都不反向依赖上层实现（输入层不认识编排层，编排层不认识具体推理后端）；
+交互面只经编排层的中枢消息与状态交互，不直接互相调用。
 
-### 三条数据流
+### 四条数据流
 
 | 数据流 | 载体 | 说明 |
 |---|---|---|
 | 图像流 | `FrameHandle`（帧池槽位 + 引用计数） | 零拷贝：只传句柄，最后一个持有者释放时槽位自动归还帧池 |
 | 音频流 | `IAudioCapture` / `ISpeechRecognizer` / `IAudioTrack` | WASAPI 采集 + Silero VAD 断句 + SenseVoice 识别，`NAWA_WITH_AUDIO` 默认开启 |
 | 结果流 | `PipelineContext` | 每帧创建，各阶段逐步富化；每个阶段只写自己的槽位，并行分支不争用同一字段 |
+| 状态流 | `PersonStateStore` + `STATE_UPDATE` 消息 | 视觉/音频各自量化后投递给中枢，由中枢合并落库，再渲染进 LLM 提示词 |
 
 ### 目录结构
 
 ```
-apps/nawa_demo/     命令行示例：装配六层组件、主循环、退出流程
-include/nawa/       分层头文件（common/config/io/preprocess/model/postprocess/sched/pipeline/result/report/preview/control）
+apps/nawa_demo/     命令行示例：装配六层组件 + 交互层、主循环、退出流程
+include/nawa/       分层头文件（common/config/io/preprocess/model/postprocess/sched/pipeline/result/
+                    report/preview/control/state/audio/dialog/memory/vision）
 src/                与 include 对应的实现
 configs/            template.json = 唯一模板（全部默认值，api_key 留空）
                     nawa.json = 入口指针（写用哪份 profile）｜ local.json = 本地 profile（不入库）
+                    dialog_prompt.json = 人设 / 对话规则 / 输出契约 ｜ voice_default/ = 随仓库的默认参考音
 models/             模型与标签文件（小模型直接入库；超 100MB 的按 80MB 切片入库，克隆后拼装）
-scripts/            依赖拉取、CUDA DLL 分阶段拷贝、模型导出、mock 服务端、数值校验、一键编译
+scripts/            依赖拉取、CUDA DLL 分阶段拷贝、模型导出、mock 服务端、数值校验、意图评测、一键编译
 third_party/        nlohmann/json 单头文件
-tests/              无框架单测（letterbox / 解码 / NMS / 帧池 / 线程池 / 控制面）
+tests/              无框架单测（letterbox / 解码 / NMS / 帧池 / 线程池 / 控制面 / 状态 / 对话与记忆）
 docs/               DESIGN.md：框架 / 数据流 / 控制流 / 关键线程说明
 ```
 
