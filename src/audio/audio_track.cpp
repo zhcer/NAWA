@@ -6,6 +6,7 @@
 // [AI-BEGIN]
 #include "nawa/audio/wake_runtime.h"
 #include "nawa/audio/audio_track.h"
+#include "nawa/audio/processing/audio_processing.h"
 
 #include <atomic>
 #include <utility>
@@ -60,6 +61,59 @@ public:
                     m_stCb.m_fnUtterance(stUtt);
                 }
             });
+            m_upRecognizer->setKeywordConfirmedHandler([this]() {
+                if (true == m_bSessionActive.load() && nullptr != m_upSession.get()) {
+                    m_upSession->notifyBargeInConfirmed(
+                        wakeRuntime().playbackGeneration.load());
+                }
+            });
+            // 解析回声处理后端：audio_processing 未配置或解析为 legacy 时保持旧路径
+            {
+                std::string sReason;
+
+                m_enBackend = resolveAudioBackend(stCfg.m_stAudioProcessing, stCfg.m_stAsr.m_bEcho,
+                                                 sReason);
+                if (false == sReason.empty()) {
+                    logMessage(LogLevel::NAWA_LOG_LEVEL_INFO, "[audio] processing: %s",
+                               sReason.c_str());
+                }
+                if (EAudioBackend::LEGACY != m_enBackend) {
+                    AudioProcessingCallbacks stCb;
+                    std::string sProcErr;
+
+                    stCb.m_fnProcessed = [this](const float* pPcm, int32_t s32Frames,
+                                                 int64_t s64TsMs) {
+                        onProcessed(pPcm, s32Frames, s64TsMs);
+                    };
+                    stCb.m_fnNotice = [](const std::string& sNotice) {
+                        logMessage(LogLevel::NAWA_LOG_LEVEL_WARN, "[audio] %s", sNotice.c_str());
+                    };
+                    stCb.m_fnBargeInStop = [this](const std::string& sReason) {
+                        if (true == static_cast<bool>(m_stCb.m_fnBargeInStop)) {
+                            m_stCb.m_fnBargeInStop(sReason);
+                        }
+                    };
+                    stCb.m_fnDiscontinuity = [this](const std::string& sReason) {
+                        if (nullptr != m_upRecognizer.get()) {
+                            m_upRecognizer->reset();
+                        }
+                        logMessage(LogLevel::NAWA_LOG_LEVEL_INFO,
+                                   "[audio] recognizer reset: %s", sReason.c_str());
+                    };
+                    m_upSession = std::make_unique<AudioProcessingSession>();
+                    if (false == m_upSession->start(m_enBackend, stCfg.m_stAudioProcessing,
+                                                    m_s32SampleRate, stCb, sProcErr,
+                                                    stCfg.m_stAsr.m_bWake)) {
+                        logMessage(LogLevel::NAWA_LOG_LEVEL_WARN,
+                                   "[audio] processing start failed (%s); fallback to legacy",
+                                   sProcErr.c_str());
+                        m_upSession.reset();
+                        m_enBackend = EAudioBackend::LEGACY;
+                    } else {
+                        m_bSessionActive = true;
+                    }
+                }
+            }
             m_upCapture = createWasapiCapture();
             if (nullptr == m_upCapture.get()) {
                 sErr = "wasapi capture unavailable";
@@ -67,8 +121,8 @@ public:
             }
             if (false == m_upCapture->start(
                              stCfg.m_stAudio,
-                             [this](const float* pSamples, int32_t s32Count, int64_t s64TsMs) {
-                                 onPcm(pSamples, s32Count, s64TsMs);
+                             [this](const AudioCaptureChunk& stChunk) {
+                                 onPcm(stChunk);
                              },
                              sErr)) {
                 break;
@@ -93,6 +147,11 @@ public:
             m_upCapture->stop();
             m_upCapture.reset();
         }
+        if (nullptr != m_upSession.get()) {
+            m_upSession->stop();
+            m_upSession.reset();
+        }
+        m_bSessionActive = false;
         m_upRecognizer.reset();
         wakeRuntime().audioReady=false;
         wakeRuntime().ready=false;
@@ -119,13 +178,13 @@ private:
     /**
      * @fn onPcm
      * @brief 采集回调：送识别器并同步说话状态
-     * @param[in] pSamples 采样
-     * @param[in] s32Count 数量
-     * @param[in] s64TsMs 时间戳
+     * @param[in] stChunk 采集块（设备位置/时间/标志/代次）
      * @return 无
      */
-    void onPcm(const float* pSamples, int32_t s32Count, int64_t s64TsMs) {
-        bool bSpeaking = false;
+    void onPcm(const AudioCaptureChunk& stChunk) {
+        const float* pSamples = stChunk.m_pSamples;
+        const int32_t s32Count = stChunk.m_s32Count;
+        const int64_t s64TsMs = stChunk.m_s64SteadyMs;
 
         if (nullptr == m_upRecognizer.get()) {
             return;
@@ -140,16 +199,55 @@ private:
         if (true == static_cast<bool>(m_stCb.m_fnPcm)) {
             m_stCb.m_fnPcm(pSamples, s32Count, s64TsMs);
         }
-        auto& wake=wakeRuntime();
-        std::vector<float> filtered;
-        if (wake.echo && wake.overlap(s64TsMs)) {
-            filtered.assign(pSamples,pSamples+s32Count);
-            wake.cancel(filtered.data(),s32Count);
-            pSamples=filtered.data();
+        if (true == m_bSessionActive.load() && nullptr != m_upSession.get()) {
+            AudioPacket stPkt;
+
+            stPkt.m_u32Generation = stChunk.m_u32Generation;
+            stPkt.m_s32SampleRate = m_s32SampleRate;
+            stPkt.m_s32Channels = 1;
+            stPkt.m_s32Frames = s32Count;
+            stPkt.m_s64SteadyMs = s64TsMs;
+            stPkt.m_s64StartFrame = stChunk.m_s64StartFrame;
+            stPkt.m_u32Flags = stChunk.m_u32Flags;
+            stPkt.m_vecPcm.assign(pSamples, pSamples + s32Count);
+            m_upSession->pushCapture(std::move(stPkt));
+            return;
         }
+        feedRecognizer(pSamples, s32Count, s64TsMs);
+        return;
+    }
+
+    /**
+     * @fn onProcessed
+     * @brief DSP 线程回调：处理后的近端 PCM 进入识别器
+     * @param[in] pSamples 采样
+     * @param[in] s32Count 数量
+     * @param[in] s64TsMs 时间戳
+     * @return 无
+     */
+    void onProcessed(const float* pSamples, int32_t s32Count, int64_t s64TsMs) {
+        if (false == m_bSessionActive.load() || nullptr == m_upRecognizer.get()) {
+            return;
+        }
+        acceptAndReport(pSamples, s32Count, s64TsMs);
+        return;
+    }
+
+    /**
+     * @fn acceptAndReport
+     * @brief 送识别器并按需上报说话状态
+     * @param[in] pSamples 采样
+     * @param[in] s32Count 数量
+     * @param[in] s64TsMs 时间戳
+     * @return 无
+     */
+    void acceptAndReport(const float* pSamples, int32_t s32Count, int64_t s64TsMs) {
+        bool bSpeaking = false;
+
+        (void)s64TsMs;
         m_upRecognizer->acceptPcm(pSamples, s32Count, s64TsMs);
         bSpeaking = m_upRecognizer->isSpeaking();
-        wake.listening=bSpeaking;
+        wakeRuntime().listening = bSpeaking;
         if (bSpeaking != m_bSpeaking.load()) {
             m_bSpeaking = bSpeaking;
             logMessage(LogLevel::NAWA_LOG_LEVEL_DEBUG, "[audio] speaking=%d",
@@ -161,11 +259,38 @@ private:
         return;
     }
 
+    /**
+     * @fn feedRecognizer
+     * @brief 把一段近端 PCM 送入识别器并同步 speaking 状态（旧路径）
+     * @param[in] pSamples 采样
+     * @param[in] s32Count 数量
+     * @param[in] s64TsMs 时间戳
+     * @return 无
+     */
+    void feedRecognizer(const float* pSamples, int32_t s32Count, int64_t s64TsMs) {
+        auto& wake = wakeRuntime();
+        std::vector<float> filtered;
+
+        if (nullptr == m_upRecognizer.get()) {
+            return;
+        }
+        if (wake.echo && wake.overlap(s64TsMs)) {
+            filtered.assign(pSamples, pSamples + s32Count);
+            wake.cancel(filtered.data(), s32Count);
+            pSamples = filtered.data();
+        }
+        acceptAndReport(pSamples, s32Count, s64TsMs);
+        return;
+    }
+
     AudioTrackCallbacks m_stCb;
     std::unique_ptr<ISpeechRecognizer> m_upRecognizer;
     std::unique_ptr<IAudioCapture> m_upCapture;
     std::atomic<bool> m_bSpeaking{false};
     std::atomic<bool> m_bFirstPcm{false};
+    std::atomic<bool> m_bSessionActive{false};
+    EAudioBackend m_enBackend = EAudioBackend::LEGACY;
+    std::unique_ptr<AudioProcessingSession> m_upSession;
     int32_t m_s32SampleRate = 16000;
 };
 

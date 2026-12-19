@@ -27,6 +27,41 @@ namespace {
 /// 采集线程轮询间隔
 constexpr int32_t kPollIntervalMs = 10;
 
+int64_t qpcNowTicks() {
+    LARGE_INTEGER llCounter;
+
+    QueryPerformanceCounter(&llCounter);
+    return llCounter.QuadPart;
+}
+
+uint64_t qpcFrequency() {
+    LARGE_INTEGER llFreq;
+
+    QueryPerformanceFrequency(&llFreq);
+    return (0 < llFreq.QuadPart) ? static_cast<uint64_t>(llFreq.QuadPart) : 10000000ULL;
+}
+
+int64_t steadyNowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+uint32_t mapWasapiFlags(DWORD u32Flags) {
+    uint32_t u32Ret = NAWA_AUDIO_FLAG_NONE;
+
+    if (0 != (AUDCLNT_BUFFERFLAGS_SILENT & u32Flags)) {
+        u32Ret |= NAWA_AUDIO_FLAG_SILENT;
+    }
+    if (0 != (AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY & u32Flags)) {
+        u32Ret |= NAWA_AUDIO_FLAG_DISCONTINUITY;
+    }
+    if (0 != (AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR & u32Flags)) {
+        u32Ret |= NAWA_AUDIO_FLAG_TIMESTAMP_INVALID;
+    }
+    return u32Ret;
+}
+
 /**
  * @class WasapiCapture
  * @brief WASAPI 采集器实现
@@ -61,6 +96,9 @@ public:
             if (true == m_stCfg.m_bEnabled && false == openDevice(stCfg, sErr)) {
                 break;
             }
+            ++m_u32Generation;
+            m_stTimeline.configure(stCfg.m_s32SampleRate, qpcFrequency());
+            m_stTimeline.reset(m_u32Generation);
             m_bStop = false;
             m_bRunning = true;
             m_upThread = std::make_unique<std::thread>(&WasapiCapture::captureLoop, this);
@@ -232,7 +270,12 @@ private:
         DWORD u32Flags = 0;
         int16_t* pInt16 = nullptr;
         size_t szIdx = 0;
-        int64_t s64PtsMs = 0;
+        UINT64 u64DevicePosition = 0;
+        UINT64 u64QpcPosition = 0;
+        int64_t s64NowQpc = 0;
+        int64_t s64NowSteadyMs = 0;
+        AudioMappedPacket stMapped;
+        AudioCaptureChunk stChunk;
 
         setCurrentThreadName("nawa-audio");
         while (false == m_bStop.load()) {
@@ -248,7 +291,10 @@ private:
             pData = nullptr;
             u32Frames = 0;
             u32Flags = 0;
-            hRes = m_pCapture->GetBuffer(&pData, &u32Frames, &u32Flags, nullptr, nullptr);
+            u64DevicePosition = 0;
+            u64QpcPosition = 0;
+            hRes = m_pCapture->GetBuffer(&pData, &u32Frames, &u32Flags, &u64DevicePosition,
+                                         &u64QpcPosition);
             if (FAILED(hRes) || nullptr == pData) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(kPollIntervalMs));
                 continue;
@@ -262,13 +308,20 @@ private:
                     vecFloats[szIdx] = static_cast<float>(pInt16[szIdx]) / 32768.0F;
                 }
             }
+            s64NowQpc = qpcNowTicks();
+            s64NowSteadyMs = steadyNowMs();
+            stMapped = m_stTimeline.mapPacket(u64DevicePosition, u64QpcPosition, s64NowQpc,
+                                              s64NowSteadyMs, mapWasapiFlags(u32Flags), u32Frames);
             m_pCapture->ReleaseBuffer(u32Frames);
-            s64PtsMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                           std::chrono::steady_clock::now().time_since_epoch())
-                           .count();
             m_u64Frames += u32Frames;
             if (true == static_cast<bool>(m_fnHandler) && false == vecFloats.empty()) {
-                m_fnHandler(vecFloats.data(), static_cast<int32_t>(u32Frames), s64PtsMs);
+                stChunk.m_pSamples = vecFloats.data();
+                stChunk.m_s32Count = static_cast<int32_t>(u32Frames);
+                stChunk.m_s64StartFrame = stMapped.m_s64StartFrame;
+                stChunk.m_s64SteadyMs = stMapped.m_s64SteadyMs;
+                stChunk.m_u32Flags = stMapped.m_u32Flags;
+                stChunk.m_u32Generation = m_stTimeline.generation();
+                m_fnHandler(stChunk);
             }
         }
         if (true == bComReady) {
@@ -286,6 +339,8 @@ private:
     std::atomic<bool> m_bStop{false};
     std::atomic<bool> m_bRunning{false};
     std::atomic<uint64_t> m_u64Frames{0};
+    AudioDeviceTimeline m_stTimeline;
+    uint32_t m_u32Generation = 0;
     int32_t m_s32Channels = 1;
     int32_t m_s32SampleRate = 16000;
 };

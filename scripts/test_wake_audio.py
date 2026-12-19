@@ -7,7 +7,7 @@ import wave
 from pathlib import Path
 
 root=Path(__file__).resolve().parents[1]
-exe=root/"build/nawa_demo.exe"
+exe=root/"build/nawa.exe"
 with tempfile.TemporaryDirectory() as tmp:
     cfg=json.loads((root/"configs/template.json").read_text("utf-8-sig"))
     cfg["interaction"]["dialog"]["prompt_file"]=str(root/"configs/dialog_prompt.json")

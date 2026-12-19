@@ -33,6 +33,8 @@ struct Utterance {
 
 /// 一句话识别完成回调（在送音频的线程上触发）
 using UtteranceHandler = std::function<void(const Utterance&)>;
+/// KWS 与可选声纹核验通过回调（在送音频的线程上触发，早于 ASR 识别）
+using KeywordConfirmedHandler = std::function<void()>;
 
 /**
  * @class ISpeechRecognizer
@@ -76,6 +78,14 @@ public:
     virtual void setUtteranceHandler(UtteranceHandler fnHandler) = 0;
 
     /**
+     * @fn setKeywordConfirmedHandler
+     * @brief 注册 KWS/声纹核验通过回调
+     * @param[in] fnHandler 回调
+     * @return 无
+     */
+    virtual void setKeywordConfirmedHandler(KeywordConfirmedHandler fnHandler) = 0;
+
+    /**
      * @fn isSpeaking
      * @brief 当前是否检测到说话
      * @return true 说话中
@@ -88,6 +98,13 @@ public:
      * @return 触发数量
      */
     virtual int32_t flush() = 0;
+
+    /**
+     * @fn reset
+     * @brief 清空断句状态（输入不连续/识别队列溢出后调用）
+     * @return 无
+     */
+    virtual void reset() = 0;
 };
 
 /**

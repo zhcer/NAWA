@@ -54,7 +54,7 @@
 
 ```
  ┌────────────────────────────────────────────────────────────────────────────┐
- │ 应用层         apps/nawa_demo        装配 · 主循环宿主 · 退出              │
+ │ 主程序         main.cpp              装配 · 主循环宿主 · 退出              │
  ├────────────────────────────────────────────────────────────────────────────┤
  │ ② 配置层       config/               单一 schema · 校验 · 生效快照         │
  │ ① 图像输入层   io/ preprocess/       采集 · NV12→BGRA · 帧池 · letterbox   │
@@ -116,7 +116,7 @@
 ### 2.3 目录与文件映射
 
 ```
-apps/nawa_demo/main.cpp        装配 + 主循环 + 退出流程
+main.cpp        装配 + 主循环 + 退出流程
 include/nawa/ + src/
   common/    types / frame / context / result / log / audio(预留)
   config/    config
@@ -1952,7 +1952,7 @@ M0 把交互相关参数全部收敛进 `configs/*.json` 的 `interaction` 段�
 |---|---|---|
 | 唤醒门控 | 三态 `IGNORE/ATTEND/RESPOND`；权重 `vad 0.60 / name 0.40 / face 0.15 / emotion_jump 0.05 / conversation 0.05 / self_tts -1.00`（`self_tts` 另有硬否决） | [attention_gate.cpp](../../src/dialog/attention_gate.cpp) |
 | 自回声判别 | `looksLikePureSelfEcho()`：相似度 ≥ 0.55 **且** 新增字符占比 ≤ 0.25 才算纯回声；「回声 + 插话」混合段用 `extractNovelContent()`（码点级 LCS）剥离出用户真正说的话 | [speech_echo.cpp](../../src/dialog/speech_echo.cpp) |
-| 打断（barge-in） | `asr.final` 命中插话 → `interrupt()` 停播报，并在同一线程**立即清 `m_bTtsActive`** | [main.cpp](../../apps/nawa_demo/main.cpp) |
+| 打断（barge-in） | `asr.final` 命中插话 → `interrupt()` 停播报，并在同一线程**立即清 `m_bTtsActive`** | [main.cpp](../main.cpp) |
 | 打断防误判 | ①剥掉自己的声音后实义字 **< 5** 判为碎片丢弃（打断指令白名单豁免，`停`/`别说了` 等）；②两次打断最小间隔 **1.5s**；③同一文本 5s 内重复判为回声残留；④**熔断**：10s 内打断 3 次 → 静默倾听 8s | 同上 |
 | TTS 播报 | 按标点分句：句末标点必断；超 16 码点在逗号处断；无标点最长 32 码点。逐句 `Speak(SPF_ASYNC)` + 20ms 轮询 `GetStatus`，句间检查打断位 | [tts_sapi.cpp](../../src/dialog/tts_sapi.cpp) |
 | ASR 段长 | `vad.max_segment_ms = 8000`（原 15000），缩短「强制切段」到出 final 的等待 | [config.h](../../include/nawa/config/config.h) |
@@ -2415,7 +2415,7 @@ Silero VAD（分段） → sherpa-onnx + SenseVoice-Small（final）
   按模型采样率（ZipVoice 24 kHz）直接推给默认播放设备。
 - **音色克隆**：`tts.reference_audio` + `tts.reference_text` 走 ZipVoice 零样本克隆，
   参考音限单声道 16bit wav。
-- **诊断**：`nawa_demo --tts "<文本>" [--tts-out <file.wav>]`，
+- **诊断**：`nawa --tts "<文本>" [--tts-out <file.wav>]`，
   带 `--tts-out` 只出 wav 不播放，用于听感 A/B。
 - **已知坑**：sherpa-onnx 2.0.4 的 phrase-matcher 把 UTF-8 字节以负值 `char` 传给
   `isspace`，**Debug CRT 下会触发 `isctype.cpp` 断言直接中止**（Release 不报错）。
@@ -2457,8 +2457,8 @@ Silero VAD（分段） → sherpa-onnx + SenseVoice-Small（final）
 **听感 A/B**（同一句话，不同参考音）：
 
 ```powershell
-build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out out\ab_default.wav
-build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out out\ab_ref2.wav `
+build\nawa.exe --config configs\template.json --tts "<文本>" --tts-out out\ab_default.wav
+build\nawa.exe --config configs\template.json --tts "<文本>" --tts-out out\ab_ref2.wav `
     --tts-ref <16k.wav> --tts-ref-text "<参考音对应文本>"
 ```
 
@@ -2476,7 +2476,7 @@ build\nawa_demo.exe --config configs\template.json --tts "<文本>" --tts-out ou
   `tts.model_dir=…zipvoice…` + `tts.reference_audio=<wav>` + `tts.reference_text=<文本>`
   （此时 `startup=builtin`，档案不再参与）。
 - **运行中切换**：LLM 工具 `clone_voice`（重录并热替换）/ `reset_voice`（删档案、回到 builtin），
-  均无需重启；`nawa_demo --tts-sid N` / `--tts-family …` 是 A/B 用的命令行覆盖。
+  均无需重启；`nawa --tts-sid N` / `--tts-family …` 是 A/B 用的命令行覆盖。
 
 **每回合延迟分解（实测：24 逻辑核，zipvoice 克隆音色，`num_threads=8`）**
 
@@ -2614,7 +2614,7 @@ configs/voice/
 - 录音失败要在日志里分清原因，`finishRecord` 打 `[voice] record <时长> peak=<峰值> -> trimmed <时长>`：
   peak 接近 0 = 没收到数据/麦克风静音；peak 正常但 trimmed 为 0 = 阈值判成静音；`speech onset/speech enough` 记起音与提前收工点。
 - `reset_voice` 用启动时的 TTS 配置基线的副本（`stTtsBase`）恢复，不会残留 zipvoice 的路径。
-- 诊断：`nawa_demo --config configs\local.json --clone <16k.wav> --tts "试听文本" --tts-out out\x.wav`
+- 诊断：`nawa --config configs\local.json --clone <16k.wav> --tts "试听文本" --tts-out out\x.wav`
   走「wav → 参考文本 → 档案 → 克隆音色合成」，不经过麦克风；入参必须是 16 kHz 单声道 wav
   （`--tts-out` 导出的是 24 kHz，不能直接喂给 `--clone`）。之后 `--tts "<文本>"` 会自动沿用已有档案。
 

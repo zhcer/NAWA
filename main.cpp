@@ -1,6 +1,6 @@
 /**
  * @file main.cpp
- * @brief 示例程序：装配六层组件、主循环、切源命令与退出流程
+ * @brief nawa 主程序：装配六层组件、主循环、切源命令与退出流程
  * @date 2026-12-06
  * @details 退出顺序有硬约束：先停线程池再关 Media Foundation 源
  */
@@ -1056,7 +1056,7 @@ bool parseArgs(int argc, char** argv, Args& stArgs, std::string& sErr) {
             }
             if ("--help" == sArg || "-h" == sArg) {
                 std::printf(
-                    "nawa_demo [--config <file>] [--source <uri|index>] [--backend cpu|gpu]\n"
+                    "nawa [--config <file>] [--source <uri|index>] [--backend cpu|gpu]\n"
                     "          [--report http|stdout] [--seconds N] [--frames N]\n"
                     "          [--say \"<text>\"]  单轮对话模式，不启动采集\n"
                     "          [--workspace-worker|--workspace-worker-once]  后台计划队列\n"
@@ -1068,7 +1068,7 @@ bool parseArgs(int argc, char** argv, Args& stArgs, std::string& sErr) {
                     "          [--clone <wav>] 音色克隆诊断：识别参考文本存档案，配 --tts/--tts-out 顺带试听\n"
                     "  no args: auto-load configs/nawa.json -> the profile it names (see configs/nawa.json)\n"
                     "  first  : copy configs/template.json to configs/local.json, fill interaction.llm.api_key\n"
-                    "  chat   : nawa_demo --config configs/local.json --say \"你好 娜娃\"\n");
+                    "  chat   : nawa --config configs/local.json --say \"你好 娜娃\"\n");
                 std::exit(0);
             }
             sErr = "unknown argument: " + sArg;
@@ -1932,6 +1932,7 @@ int main(int argc, char** argv) {
                     ++runtime.tts.count;
                     runtime.tts.active=1;
                     runtime.ttsStart=nowMs();
+                    ++runtime.playbackGeneration;
                     runtime.tts.reason="语音播报";
                 } else {
                     runtime.playbackEnd=nowMs();
@@ -1999,6 +2000,20 @@ int main(int argc, char** argv) {
                 if (nullptr != upVoiceClone.get()) {
                     upVoiceClone->acceptPcm(pSamples, s32Count);
                 }
+            };
+            // 净后近端语音确认插话：只停当前播报，不取消任务/工具副作用
+            stAudioCb.m_fnBargeInStop = [&upDialog, &stPerception](const std::string& sReason) {
+                if (nullptr != upDialog.get()) {
+                    upDialog->interrupt();
+                }
+                {
+                    std::lock_guard<std::mutex> stLock(stPerception.m_mu);
+
+                    stPerception.m_bTtsActive = false;
+                    stPerception.m_s64TtsEndMs = nowMs();
+                }
+                nawa::wakeRuntime().speaking = false;
+                NAWA_LOGI("barge-in: %s", sReason.c_str());
             };
             upAudio = nawa::createAudioTrack();
             if (nullptr != upAudio.get()) {

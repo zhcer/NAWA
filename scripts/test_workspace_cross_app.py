@@ -75,7 +75,7 @@ def verify_files(workspace, value):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config",type=Path,default=ROOT/"configs/local.json")
-    parser.add_argument("--exe",type=Path,default=ROOT/"build/nawa_demo.exe")
+    parser.add_argument("--exe",type=Path,default=ROOT/"build/nawa.exe")
     args=parser.parse_args()
     value = 300 + secrets.randbelow(600)
     actions = []

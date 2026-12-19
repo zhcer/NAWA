@@ -35,7 +35,7 @@
 | src/dialog/tts_sapi.cpp | 不能假设这里有 Sherpa 的 PCM 旁路。优先使用系统回环，无参考时明确报告降级 |
 | include/nawa/audio/wake_runtime.h | 单例含 wake 状态、模型计数、4 kHz 参考环和按块相关性搜索。参考 8000 点，当前搜索约 500 ms，单延迟单增益，无法完整描述房间响应。采集与播放共用互斥锁，搜索时可能阻塞渲染。保留作 legacy 对照 |
 | src/audio/asr_sherpa.cpp，drainSegments、admit | VAD 缓存完整语音段。根据段起始采样和累计输入反推时间。严格模式在断句后按段跑 KWS，命中后再跑可选声纹和 ASR。当前并非实时流式打断。移入独立线程后以采集时间为准 |
-| apps/nawa_demo/main.cpp，asr.final、recentSpeech、setTtsStateHandler、interrupt | 已有播报重叠、文本回声比对、插话冷却和熔断。当前全局状态和 main 各存一份播放时间，统一为同一时间轴，避免规则分叉。显式输入继续绕过语音门控 |
+| main.cpp，asr.final、recentSpeech、setTtsStateHandler、interrupt | 已有播报重叠、文本回声比对、插话冷却和熔断。当前全局状态和 main 各存一份播放时间，统一为同一时间轴，避免规则分叉。显式输入继续绕过语音门控 |
 | src/dialog/dialog_engine.cpp，interrupt、runWorkspace、workerLoop | 检查 interrupt 是否会改变动作代次或取消队列。新增仅针对播放的控制接口。语音、任务、工具回执生命周期分离 |
 | include/nawa/config/config.h、src/config/config.cpp、configs/template.json | 现有 interaction.asr.echo_cancel、strict_wake、keywords、speaker_reference、adaptive_vision 等需兼容。模板 strict_wake=false，本机 true。会话默认 30000 ms |
 | src/control/control_api.cpp、src/control/console_graph_html.cpp | GET /api/runtime/models 及 model-live 已提供计数、耗时、原因和会话状态。在实时监控内增设音频详情，保持已有模型和任务监控 |
@@ -192,7 +192,7 @@ flowchart LR
 ~~~powershell
 git status --short -uall
 git log -1 --oneline
-Get-Process nawa_demo -ErrorAction SilentlyContinue
+Get-Process nawa -ErrorAction SilentlyContinue
 Get-Content docs/wake-runtime.md -Encoding utf8
 ./scripts/fetch_wake_models.ps1 -Speaker
 cmd.exe /d /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul && ninja -C build -j 8'

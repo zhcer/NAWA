@@ -30,6 +30,23 @@ endif()
 option(NAWA_WITH_ORT "Enable the ONNX Runtime inference backend" ON)
 option(NAWA_WITH_AUDIO "Enable the audio pipeline (WASAPI + silero VAD + sherpa-onnx ASR)" ON)
 option(NAWA_WITH_PREVIEW "Enable the preview/streaming layer (MJPEG over HTTP)" ON)
+option(NAWA_WITH_WEBRTC_APM "Enable the WebRTC Audio Processing (AEC3) backend" OFF)
+set(NAWA_WEBRTC_APM_ROOT "$ENV{NAWA_WEBRTC_APM_ROOT}" CACHE PATH "WebRTC APM install root (include/webrtc-audio-processing-1, lib, bin)")
+if(NAWA_WITH_WEBRTC_APM)
+  find_path(NAWA_WEBRTC_APM_INCLUDE_DIR "modules/audio_processing/include/audio_processing.h"
+            HINTS "${NAWA_WEBRTC_APM_ROOT}/include/webrtc-audio-processing-1"
+                  "${NAWA_WEBRTC_APM_ROOT}/include")
+  find_library(NAWA_WEBRTC_APM_LIBRARY NAMES webrtc-audio-processing-1 webrtc_audio_processing
+            HINTS "${NAWA_WEBRTC_APM_ROOT}/lib")
+  find_path(NAWA_WEBRTC_APM_ABSL_INCLUDE_DIR "absl/types/optional.h"
+            HINTS "${NAWA_WEBRTC_APM_ROOT}/include" "${NAWA_WEBRTC_APM_INCLUDE_DIR}/..")
+  if(NOT NAWA_WEBRTC_APM_INCLUDE_DIR OR NOT NAWA_WEBRTC_APM_LIBRARY)
+    message(FATAL_ERROR "NAWA_WITH_WEBRTC_APM=ON requires WebRTC APM headers and library; set NAWA_WEBRTC_APM_ROOT")
+  endif()
+  add_compile_definitions(NAWA_WITH_WEBRTC_APM=1 WEBRTC_WIN)
+  include_directories(${NAWA_WEBRTC_APM_INCLUDE_DIR} ${NAWA_WEBRTC_APM_ABSL_INCLUDE_DIR})
+  file(GLOB NAWA_WEBRTC_APM_DLLS "${NAWA_WEBRTC_APM_ROOT}/bin/*.dll")
+endif()
 
 set(NAWA_CORE_SOURCES
   src/common/types.cpp
@@ -78,6 +95,10 @@ set(NAWA_CORE_SOURCES
   src/audio/wasapi_capture.cpp
   src/audio/asr_sherpa.cpp
   src/audio/audio_track.cpp
+  src/audio/processing/audio_processing.cpp
+  src/audio/processing/loopback_capture.cpp
+  src/audio/processing/webrtc_aec.cpp
+  src/audio/processing/barge_in.cpp
   src/result/envelope.cpp
   src/report/winhttp_client.cpp
   src/report/http_reporter.cpp
@@ -91,6 +112,9 @@ set(NAWA_CORE_SOURCES
 )
 
 add_library(nawa_core STATIC ${NAWA_CORE_SOURCES})
+if(NAWA_WITH_WEBRTC_APM)
+  target_link_libraries(nawa_core PUBLIC ${NAWA_WEBRTC_APM_LIBRARY})
+endif()
 target_include_directories(nawa_core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party
@@ -176,12 +200,17 @@ if(NAWA_WITH_AUDIO)
   endif()
 endif()
 
-add_executable(nawa_demo apps/nawa_demo/main.cpp)
-target_link_libraries(nawa_demo PRIVATE nawa_core)
+add_executable(nawa main.cpp)
+target_link_libraries(nawa PRIVATE nawa_core)
 if(WIN32 AND NAWA_ORT_DLLS)
-  add_custom_command(TARGET nawa_demo POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${NAWA_ORT_DLLS} $<TARGET_FILE_DIR:nawa_demo>
+  add_custom_command(TARGET nawa POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${NAWA_ORT_DLLS} $<TARGET_FILE_DIR:nawa>
     COMMENT "Staging ONNX Runtime DLLs")
+endif()
+if(NAWA_WITH_WEBRTC_APM AND NAWA_WEBRTC_APM_DLLS)
+  add_custom_command(TARGET nawa POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${NAWA_WEBRTC_APM_DLLS} $<TARGET_FILE_DIR:nawa>
+    COMMENT "Staging WebRTC APM DLLs")
 endif()
 
 # --- lightweight unit tests (no framework, no network) ---
@@ -243,3 +272,39 @@ add_executable(nawa_dialog_tests tests/test_dialog.cpp)
 target_link_libraries(nawa_dialog_tests PRIVATE nawa_core)
 add_test(NAME nawa_dialog_tests COMMAND nawa_dialog_tests)
 set_tests_properties(nawa_dialog_tests PROPERTIES TIMEOUT 30)
+
+add_executable(nawa_audio_tests
+  tests/test_audio_processing.cpp
+  src/audio/processing/audio_processing.cpp
+  src/audio/processing/loopback_capture.cpp
+  src/audio/processing/webrtc_aec.cpp
+  src/audio/processing/barge_in.cpp)
+target_include_directories(nawa_audio_tests PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/include
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
+if(NAWA_WITH_WEBRTC_APM)
+  target_link_libraries(nawa_audio_tests PRIVATE ${NAWA_WEBRTC_APM_LIBRARY} winmm)
+  if(NAWA_WEBRTC_APM_DLLS)
+    add_custom_command(TARGET nawa_audio_tests POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different ${NAWA_WEBRTC_APM_DLLS} $<TARGET_FILE_DIR:nawa_audio_tests>)
+  endif()
+endif()
+add_test(NAME nawa_audio_tests COMMAND nawa_audio_tests)
+
+add_executable(nawa_audio_offline_compare
+  tests/audio_offline_compare.cpp
+  src/audio/processing/audio_processing.cpp
+  src/audio/processing/loopback_capture.cpp
+  src/audio/processing/webrtc_aec.cpp
+  src/audio/processing/barge_in.cpp)
+target_include_directories(nawa_audio_offline_compare PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/include
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
+if(NAWA_WITH_WEBRTC_APM)
+  target_link_libraries(nawa_audio_offline_compare PRIVATE ${NAWA_WEBRTC_APM_LIBRARY} winmm)
+  if(NAWA_WEBRTC_APM_DLLS)
+    add_custom_command(TARGET nawa_audio_offline_compare POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different ${NAWA_WEBRTC_APM_DLLS} $<TARGET_FILE_DIR:nawa_audio_offline_compare>)
+  endif()
+endif()
+add_test(NAME nawa_audio_offline_compare COMMAND nawa_audio_offline_compare)

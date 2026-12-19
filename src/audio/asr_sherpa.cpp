@@ -188,6 +188,17 @@ public:
     }
 
     /**
+     * @fn setKeywordConfirmedHandler
+     * @brief 注册 KWS/声纹核验通过回调
+     * @param[in] fnHandler 回调
+     * @return 无
+     */
+    void setKeywordConfirmedHandler(KeywordConfirmedHandler fnHandler) override {
+        m_fnKeywordConfirmed = std::move(fnHandler);
+        return;
+    }
+
+    /**
      * @fn isSpeaking
      * @brief 是否正在说话
      * @return true 说话中
@@ -216,6 +227,20 @@ public:
         return s32Ret;
     }
 
+    /**
+     * @fn reset
+     * @brief 清空 VAD 断句状态与采样累计，避免拼接不连续语句
+     * @return 无
+     */
+    void reset() override {
+        if (nullptr != m_pVad) {
+            SherpaOnnxVoiceActivityDetectorReset(m_pVad);
+        }
+        m_total = 0;
+        m_s64TsMs = 0;
+        return;
+    }
+
 private:
     /**
      * @fn drainSegments
@@ -242,6 +267,10 @@ private:
                 SherpaOnnxDestroySpeechSegment(pSeg);
                 SherpaOnnxVoiceActivityDetectorPop(m_pVad);
                 continue;
+            }
+            if (true == stUtt.m_bKeyword &&
+                true == static_cast<bool>(m_fnKeywordConfirmed)) {
+                m_fnKeywordConfirmed();
             }
             pStream = SherpaOnnxCreateOfflineStream(m_pAsr);
             if (nullptr == pStream) {
@@ -296,6 +325,7 @@ private:
     const SherpaOnnxVoiceActivityDetector* m_pVad = nullptr;
     const SherpaOnnxOfflineRecognizer* m_pAsr = nullptr;
     UtteranceHandler m_fnHandler;
+    KeywordConfirmedHandler m_fnKeywordConfirmed;
     std::string m_sVadModel;
     std::string m_sModelPath;
     std::string m_sTokensPath;

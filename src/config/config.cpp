@@ -314,6 +314,37 @@ void parseInteraction(const Json& jNode, InteractionConfig& stCfg) {
         readValue(jClone, "prompt_text", stCfg.m_stVoiceClone.m_sPromptText);
         readValue(jClone, "startup", stCfg.m_stVoiceClone.m_sStartupVoice);
     }
+    if (jNode.contains("audio_processing") && true == jNode["audio_processing"].is_object()) {
+        const Json& jProc = jNode["audio_processing"];
+        AudioProcessingConfig& stProc = stCfg.m_stAudioProcessing;
+
+        stProc.m_bConfigured = true;
+        readValue(jProc, "backend", stProc.m_sBackend);
+        readValue(jProc, "reference", stProc.m_sReference);
+        readValue(jProc, "system_loopback", stProc.m_bSystemLoopback);
+        readValue(jProc, "noise_suppression", stProc.m_bNoiseSuppression);
+        readValue(jProc, "agc2", stProc.m_bAgc2);
+        readValue(jProc, "frame_ms", stProc.m_s32FrameMs);
+        readValue(jProc, "queue_ms", stProc.m_s32QueueMs);
+        readValue(jProc, "reference_history_ms", stProc.m_s32ReferenceHistoryMs);
+        readValue(jProc, "preroll_ms", stProc.m_s32PrerollMs);
+        if (jProc.contains("barge_in") && true == jProc["barge_in"].is_object()) {
+            const Json& jBarge = jProc["barge_in"];
+
+            readValue(jBarge, "enabled", stProc.m_stBargeIn.m_bEnabled);
+            readValue(jBarge, "candidate_ms", stProc.m_stBargeIn.m_s32CandidateMs);
+            readValue(jBarge, "duck_db", stProc.m_stBargeIn.m_s32DuckDb);
+            readValue(jBarge, "confirm_timeout_ms", stProc.m_stBargeIn.m_s32ConfirmTimeoutMs);
+            readValue(jBarge, "restore_ms", stProc.m_stBargeIn.m_s32RestoreMs);
+        }
+        if (jProc.contains("diagnostics") && true == jProc["diagnostics"].is_object()) {
+            const Json& jDiag = jProc["diagnostics"];
+
+            readValue(jDiag, "waveform_seconds", stProc.m_stDiagnostics.m_s32WaveformSeconds);
+            readValue(jDiag, "recording_enabled", stProc.m_stDiagnostics.m_bRecordingEnabled);
+            readValue(jDiag, "max_record_seconds", stProc.m_stDiagnostics.m_s32MaxRecordSeconds);
+        }
+    }
     if (jNode.contains("attention")) {
         const Json& jAtt = jNode["attention"];
 
@@ -441,7 +472,114 @@ Json interactionToJson(const InteractionConfig& stCfg) {
           {"conversation", stCfg.m_stAttention.m_f32ConversationWeight},
           {"self_tts", stCfg.m_stAttention.m_f32SelfTtsWeight}}},
         {"wake_names", stCfg.m_stAttention.m_vecWakeNames}};
+    jRet["audio_processing"] = {
+        {"backend", stCfg.m_stAudioProcessing.m_sBackend},
+        {"reference", stCfg.m_stAudioProcessing.m_sReference},
+        {"system_loopback", stCfg.m_stAudioProcessing.m_bSystemLoopback},
+        {"noise_suppression", stCfg.m_stAudioProcessing.m_bNoiseSuppression},
+        {"agc2", stCfg.m_stAudioProcessing.m_bAgc2},
+        {"frame_ms", stCfg.m_stAudioProcessing.m_s32FrameMs},
+        {"queue_ms", stCfg.m_stAudioProcessing.m_s32QueueMs},
+        {"reference_history_ms", stCfg.m_stAudioProcessing.m_s32ReferenceHistoryMs},
+        {"preroll_ms", stCfg.m_stAudioProcessing.m_s32PrerollMs},
+        {"barge_in",
+         {{"enabled", stCfg.m_stAudioProcessing.m_stBargeIn.m_bEnabled},
+          {"candidate_ms", stCfg.m_stAudioProcessing.m_stBargeIn.m_s32CandidateMs},
+          {"duck_db", stCfg.m_stAudioProcessing.m_stBargeIn.m_s32DuckDb},
+          {"confirm_timeout_ms",
+           stCfg.m_stAudioProcessing.m_stBargeIn.m_s32ConfirmTimeoutMs},
+          {"restore_ms", stCfg.m_stAudioProcessing.m_stBargeIn.m_s32RestoreMs}}},
+        {"diagnostics",
+         {{"waveform_seconds", stCfg.m_stAudioProcessing.m_stDiagnostics.m_s32WaveformSeconds},
+          {"recording_enabled", stCfg.m_stAudioProcessing.m_stDiagnostics.m_bRecordingEnabled},
+          {"max_record_seconds",
+           stCfg.m_stAudioProcessing.m_stDiagnostics.m_s32MaxRecordSeconds}}}};
     return jRet;
+}
+
+/**
+ * @fn validateAudioProcessing
+ * @brief 校验音频处理配置，非法就指出字段（不悄悄降级）
+ * @param[in] stProc 音频处理配置
+ * @param[out] sErr 错误信息
+ * @return true 合法或未配置
+ */
+bool validateAudioProcessing(const AudioProcessingConfig& stProc, std::string& sErr) {
+    bool bRet = true;
+
+    do {
+        if (false == stProc.m_bConfigured) {
+            break;
+        }
+        if ("auto" != stProc.m_sBackend && "bypass" != stProc.m_sBackend &&
+            "legacy" != stProc.m_sBackend && "webrtc" != stProc.m_sBackend) {
+            sErr = "interaction.audio_processing.backend must be auto|bypass|legacy|webrtc";
+            bRet = false;
+            break;
+        }
+        if ("auto" != stProc.m_sReference && "loopback" != stProc.m_sReference &&
+            "playback" != stProc.m_sReference && "none" != stProc.m_sReference) {
+            sErr = "interaction.audio_processing.reference must be auto|loopback|playback|none";
+            bRet = false;
+            break;
+        }
+        if (5 > stProc.m_s32FrameMs || 20 < stProc.m_s32FrameMs) {
+            sErr = "interaction.audio_processing.frame_ms must be 5..20";
+            bRet = false;
+            break;
+        }
+        if (100 > stProc.m_s32QueueMs || 2000 < stProc.m_s32QueueMs) {
+            sErr = "interaction.audio_processing.queue_ms must be 100..2000";
+            bRet = false;
+            break;
+        }
+        if (500 > stProc.m_s32ReferenceHistoryMs || 5000 < stProc.m_s32ReferenceHistoryMs) {
+            sErr = "interaction.audio_processing.reference_history_ms must be 500..5000";
+            bRet = false;
+            break;
+        }
+        if (200 > stProc.m_s32PrerollMs || 5000 < stProc.m_s32PrerollMs) {
+            sErr = "interaction.audio_processing.preroll_ms must be 200..5000";
+            bRet = false;
+            break;
+        }
+        if (40 > stProc.m_stBargeIn.m_s32CandidateMs ||
+            500 < stProc.m_stBargeIn.m_s32CandidateMs) {
+            sErr = "interaction.audio_processing.barge_in.candidate_ms must be 40..500";
+            bRet = false;
+            break;
+        }
+        if (-30 > stProc.m_stBargeIn.m_s32DuckDb || 0 < stProc.m_stBargeIn.m_s32DuckDb) {
+            sErr = "interaction.audio_processing.barge_in.duck_db must be -30..0";
+            bRet = false;
+            break;
+        }
+        if (200 > stProc.m_stBargeIn.m_s32ConfirmTimeoutMs ||
+            3000 < stProc.m_stBargeIn.m_s32ConfirmTimeoutMs) {
+            sErr = "interaction.audio_processing.barge_in.confirm_timeout_ms must be 200..3000";
+            bRet = false;
+            break;
+        }
+        if (20 > stProc.m_stBargeIn.m_s32RestoreMs || 1000 < stProc.m_stBargeIn.m_s32RestoreMs) {
+            sErr = "interaction.audio_processing.barge_in.restore_ms must be 20..1000";
+            bRet = false;
+            break;
+        }
+        if (1 > stProc.m_stDiagnostics.m_s32WaveformSeconds ||
+            30 < stProc.m_stDiagnostics.m_s32WaveformSeconds) {
+            sErr = "interaction.audio_processing.diagnostics.waveform_seconds must be 1..30";
+            bRet = false;
+            break;
+        }
+        if (1 > stProc.m_stDiagnostics.m_s32MaxRecordSeconds ||
+            300 < stProc.m_stDiagnostics.m_s32MaxRecordSeconds) {
+            sErr = "interaction.audio_processing.diagnostics.max_record_seconds must be 1..300";
+            bRet = false;
+            break;
+        }
+    } while (0);
+
+    return bRet;
 }
 
 }  // namespace
@@ -649,6 +787,14 @@ bool loadConfig(const std::string& sPath, AppConfig& stOut, std::string& sErr) {
     if (stOut.m_stReport.m_sType == "http" && stOut.m_stReport.m_stHttp.m_sUrl.empty()) {
         sErr = "report.type=http requires report.http.url";
         bRet = false;
+    }
+    {
+        std::string sProcErr;
+
+        if (false == validateAudioProcessing(stOut.m_stInteraction.m_stAudioProcessing, sProcErr)) {
+            sErr = sProcErr;
+            bRet = false;
+        }
     }
     if (stOut.m_stPipeline.m_vecStages.empty()) {
         sErr = "pipeline.stages must not be empty";

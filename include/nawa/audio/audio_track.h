@@ -24,6 +24,8 @@ struct AudioTrackCallbacks {
     std::function<void(const Utterance&)> m_fnUtterance;  ///< 一句话识别完成
     /// 原始 PCM 旁路（采集线程回调，采样率同配置）；音色克隆录参考音用，可为空
     std::function<void(const float* pSamples, int32_t s32Count, int64_t s64TsMs)> m_fnPcm;
+    /// 语音打断：停止当前播报（LLM/任务不受影响）；可为空
+    std::function<void(const std::string& sReason)> m_fnBargeInStop;
 };
 
 /**

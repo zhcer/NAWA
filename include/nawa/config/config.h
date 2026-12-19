@@ -284,6 +284,43 @@ struct WorkspaceConfig {
     bool m_bVisionEnabled = false; ///< 允许发送局部截图
 };
 
+/// 双讲打断：候选证据 → 短斜坡压低播报 → 确认停止/恢复
+struct AudioBargeInConfig {
+    bool m_bEnabled = true;
+    int32_t m_s32CandidateMs = 120;      ///< 连续近端证据多久进入候选
+    int32_t m_s32DuckDb = -12;           ///< 候选时压低播报的增益（dB）
+    int32_t m_s32ConfirmTimeoutMs = 1200; ///< 候选等待确认（KWS/声纹）的超时
+    int32_t m_s32RestoreMs = 150;        ///< 误触发后恢复音量的斜坡时长
+};
+
+/// 诊断选项：默认不落盘原始音频
+struct AudioDiagnosticsConfig {
+    int32_t m_s32WaveformSeconds = 10;   ///< 波形包络保留时长
+    bool m_bRecordingEnabled = false;    ///< 原始录音默认关闭
+    int32_t m_s32MaxRecordSeconds = 30;  ///< 单次诊断录音上限
+};
+
+/**
+ * @struct AudioProcessingConfig
+ * @brief 通用音频处理：回声参考选择、可切换 AEC 后端与打断参数
+ * @details 该段未出现在 JSON 中时 m_bConfigured=false，音频轨沿用旧路径；
+ *          出现后按 backend 解析（auto 的选择顺序见 docs/audio-processing.md）。
+ */
+struct AudioProcessingConfig {
+    bool m_bConfigured = false;
+    std::string m_sBackend = "auto";    ///< auto | bypass | legacy | webrtc
+    std::string m_sReference = "auto";  ///< auto | loopback | playback | none
+    bool m_bSystemLoopback = false;     ///< 是否允许采集系统回环作为参考
+    bool m_bNoiseSuppression = false;   ///< 降噪（P1，映射 APM noise_suppression）
+    bool m_bAgc2 = false;               ///< 自动增益（P1，映射 APM gain_controller2/adaptive_digital）
+    int32_t m_s32FrameMs = 10;          ///< 处理帧长
+    int32_t m_s32QueueMs = 300;         ///< 采集/参考队列容量
+    int32_t m_s32ReferenceHistoryMs = 2000; ///< 参考历史保留时长
+    int32_t m_s32PrerollMs = 2000;      ///< 近端预录缓存时长（P2，当前仅解析）
+    AudioBargeInConfig m_stBargeIn;
+    AudioDiagnosticsConfig m_stDiagnostics;
+};
+
 struct InteractionConfig {
     WorkspaceConfig m_stWorkspace;
     MemoryConfig m_stMemory;
@@ -297,6 +334,7 @@ struct InteractionConfig {
     DialogConfig m_stDialog;
     VoiceCloneConfig m_stVoiceClone;
     AttentionConfig m_stAttention;
+    AudioProcessingConfig m_stAudioProcessing;
 };
 
 struct AppConfig {

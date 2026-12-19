@@ -242,6 +242,29 @@
       "record_seconds": 5,
       "max_reference_seconds": 1.0,
       "prompt_text": "你好，我是娜娃，很高兴认识你。"
+    },
+    "audio_processing": {
+      "backend": "auto",
+      "reference": "auto",
+      "system_loopback": false,
+      "noise_suppression": false,
+      "agc2": false,
+      "frame_ms": 10,
+      "queue_ms": 300,
+      "reference_history_ms": 2000,
+      "preroll_ms": 2000,
+      "barge_in": {
+        "enabled": true,
+        "candidate_ms": 120,
+        "duck_db": -12,
+        "confirm_timeout_ms": 1200,
+        "restore_ms": 150
+      },
+      "diagnostics": {
+        "waveform_seconds": 10,
+        "recording_enabled": false,
+        "max_record_seconds": 30
+      }
     }
   }
 }

@@ -8,7 +8,7 @@ interaction.workspace.plugins 是启动时加载的内置插件 ID 数组。默�
 
 注册表按配置生成目录、校验白名单和执行入口。初始请求只带分组及工具名。模型可用 capability.list 刷新索引、用 capability.describe 和 {"groups":["desktop","workspace"]} 展开参数描述。插件在 src/workspace/plugins 中以编译期模块注册，添加新模块需重新编译。当前没有外部 DLL 热加载。
 
-在项目根目录运行 python scripts/test_workspace_plugins.py build/nawa_demo.exe 可使用真实模型测试无专业插件的路径。脚本临时启动两个独立进程的 WinForms 和 WPF 窗口，仅向模型提供窗口编号和目标，独立检查目标控件变化事件、工作区回执和数据库调用轨迹。python scripts/test_workspace_cross_app.py 显式启用 browser 和 office 做对照。两项都会调用本机配置的模型端点。
+在项目根目录运行 python scripts/test_workspace_plugins.py build/nawa.exe 可使用真实模型测试无专业插件的路径。脚本临时启动两个独立进程的 WinForms 和 WPF 窗口，仅向模型提供窗口编号和目标，独立检查目标控件变化事件、工作区回执和数据库调用轨迹。python scripts/test_workspace_cross_app.py 显式启用 browser 和 office 做对照。两项都会调用本机配置的模型端点。
 
 ### 本机已安装软件验收
 

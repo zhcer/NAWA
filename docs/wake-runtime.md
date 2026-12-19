@@ -6,7 +6,7 @@
 
 ~~~powershell
 ./scripts/fetch_wake_models.ps1 -Speaker
-build/nawa_demo.exe --config configs/local.json
+build/nawa.exe --config configs/local.json
 ~~~
 
 本机启用严格唤醒。可以说“娜娃，帮我整理今天的工作”，也可按 Ctrl+Alt+N 开启语音会话。快捷键由运行中的主循环检测。默认 30 秒内可连续说话，语音回合完成后重新计时。播报时请带名字插话，或用快捷键停止播报。打字不需要先唤醒。关闭 interaction.audio.enabled 可停用麦克风。
@@ -36,7 +36,7 @@ build/nawa_demo.exe --config configs/local.json
 实时监控下展开“模型调度”，查看累计次数和每秒调用频次，悬停查看最近耗时、原因。VAD 按输入块计，KWS 按语音段计，TTS 计播报区间，回声处理按相关块计。调用次数为进程内累计，频率不等于 CPU 或 GPU 使用率。接口为 GET /api/runtime/models，只允许本机访问。
 
 ~~~powershell
-build/nawa_demo.exe --config configs/local.json --wake-test build/wake16.wav
+build/nawa.exe --config configs/local.json --wake-test build/wake16.wav
 python scripts/test_wake_audio.py
 python scripts/test_wake_runtime.py
 ctest --test-dir build --output-on-failure

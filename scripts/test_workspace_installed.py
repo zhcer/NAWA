@@ -58,7 +58,7 @@ def main():
             profile=base/"profile.json"
             profile.write_text(json.dumps(cfg),"utf8")
             goal="请把 7-Zip 的 NAWA-orders 里 Order 订单文件名中的唯一编号（不含发票和物流编号）填到记事本 NAWA-receipt.txt 的正文。正文只保留编号，不含前缀和扩展名，不用保存。"
-            run(str(ROOT/"build/nawa_demo.exe"),profile,"--say",goal)
+            run(str(ROOT/"build/nawa.exe"),profile,"--say",goal)
             with closing(sqlite3.connect(work/".nawa/workspace-tasks.sqlite")) as db:
                 state,steps=db.execute("select state,steps from workspace_tasks order by rowid desc limit 1").fetchone()
             steps=json.loads(steps)

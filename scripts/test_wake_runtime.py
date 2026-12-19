@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory() as tmp,ThreadingHTTPServer(("127.0.0.1",0),Mo
     with socket.socket() as check:
         check.bind(("127.0.0.1",18891))
     with (root/"build/runtime-test.log").open("wb") as log:
-        proc=subprocess.Popen([root/"build/nawa_demo.exe","--config",path,"--seconds","15"],cwd=root,
+        proc=subprocess.Popen([root/"build/nawa.exe","--config",path,"--seconds","15"],cwd=root,
                               stdout=log,stderr=subprocess.STDOUT)
         try:
             for i in range(60):

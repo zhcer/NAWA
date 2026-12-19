@@ -5,6 +5,7 @@
  * @details 所有写操作只落到 RuntimeTunables 与 CommandQueue，不改动 AppConfig 本体
  */
 #include "nawa/audio/wake_runtime.h"
+#include "nawa/audio/processing/audio_processing.h"
 #include "nawa/control/control_api.h"
 
 #include <algorithm>
@@ -1713,6 +1714,11 @@ void registerControlRoutes(httplib::Server& stServer, ControlContext& stCtx) {
         append("YOLO",r.det); append("LLM",r.llm); append("TTS",r.tts);
         res.set_header("Cache-Control","no-store");
         res.set_content(out.dump(),getContentType());
+    });
+    stServer.Get("/api/runtime/audio", [](const httplib::Request& req, httplib::Response& res) {
+        if (!allowMemoryAccess(req)) {res.status=403; return;}
+        res.set_header("Cache-Control","no-store");
+        res.set_content(audioRuntimeSnapshotJson(),getContentType());
     });
     stServer.Get("/api/stats", [&stCtx](const httplib::Request&, httplib::Response& stRes) {
         stRes.set_content(handleStats(stCtx), getContentType());

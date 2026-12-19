@@ -63,6 +63,7 @@ struct WakeRuntime {
     std::atomic<bool> speaking{false}, ready{false}, listening{false};
     std::atomic<int64_t> until{0}, playbackEnd{0};
     std::atomic<int64_t> hits{0},denied{0},echoes{0},nextFace{0},ttsStart{0};
+    std::atomic<uint64_t> playbackGeneration{0};
     ModelMeter vad,kws,asr,speaker,llm,tts,face,det,emotion;
     std::atomic<bool> audioReady{false};
     std::atomic<bool> needObjects{false},needFace{false};

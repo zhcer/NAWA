@@ -12,11 +12,12 @@
 #include <string>
 
 #include "nawa/config/config.h"
+#include "nawa/audio/processing/audio_timebase.h"
 
 namespace nawa {
 
-/// PCM 回调：单声道 float 采样 + 时间戳（毫秒）
-using PcmHandler = std::function<void(const float* pSamples, int32_t s32Count, int64_t s64TsMs)>;
+/// PCM 回调：单声道 float 采样 + 设备位置/时间戳/标志/代次
+using PcmHandler = std::function<void(const AudioCaptureChunk&)>;
 
 /**
  * @class IAudioCapture

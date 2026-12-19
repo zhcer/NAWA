@@ -7,6 +7,7 @@
  */
 // [AI-BEGIN]
 #include "nawa/audio/wake_runtime.h"
+#include "nawa/audio/processing/audio_processing.h"
 #include "nawa/dialog/itts.h"
 
 #include <windows.h>
@@ -25,6 +26,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -444,6 +446,12 @@ bool loadWavFloat(const std::string& sPath, std::vector<float>& vecSamples,
  * @class WasapiRender
  * @brief WASAPI 共享模式播放器（16bit 单声道，系统负责重采样）
  */
+int64_t steadyNowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
 class WasapiRender {
 public:
     /**
@@ -515,10 +523,40 @@ public:
                 sErr = "GetService(IAudioRenderClient) failed";
                 break;
             }
+            // 打断 duck/restore：按会话主音量作用到已缓冲音频，避免只在下次写入生效
+            if (SUCCEEDED(m_pClient->GetService(__uuidof(ISimpleAudioVolume),
+                                                reinterpret_cast<void**>(&m_pVolume)))) {
+                m_stVolume.bind(
+                    [this]() {
+                        std::lock_guard<std::mutex> stLock(m_muVolume);
+                        float f32Current = 1.0F;
+
+                        if (nullptr != m_pVolume) {
+                            m_pVolume->GetMasterVolume(&f32Current);
+                        }
+                        return f32Current;
+                    },
+                    [this](float f32Gain) {
+                        std::lock_guard<std::mutex> stLock(m_muVolume);
+
+                        if (nullptr != m_pVolume) {
+                            m_pVolume->SetMasterVolume(f32Gain, nullptr);
+                        }
+                    });
+                setPlaybackGainHook(
+                    [this](float f32Relative) { m_stVolume.setRelativeGain(f32Relative); });
+            }
             hRes = m_pClient->GetBufferSize(&m_u32BufferFrames);
             if (FAILED(hRes) || 0 == m_u32BufferFrames) {
                 sErr = "IAudioClient::GetBufferSize failed";
                 break;
+            }
+            {
+                REFERENCE_TIME llLatency100ns = 0;
+
+                if (SUCCEEDED(m_pClient->GetStreamLatency(&llLatency100ns))) {
+                    m_s64StreamLatencyMs = static_cast<int64_t>(llLatency100ns / 10000);
+                }
             }
             m_s32SampleRate = s32SampleRate;
             bRet = true;
@@ -542,6 +580,16 @@ public:
      * @return 无
      */
     void close() {
+        setPlaybackGainHook(nullptr);
+        m_stVolume.unbind();
+        {
+            std::lock_guard<std::mutex> stLock(m_muVolume);
+
+            if (nullptr != m_pVolume) {
+                m_pVolume->Release();
+                m_pVolume = nullptr;
+            }
+        }
         if (nullptr != m_pClient) {
             m_pClient->Stop();
         }
@@ -558,6 +606,7 @@ public:
             m_bComReady = false;
         }
         m_u32BufferFrames = 0;
+        m_s64StreamLatencyMs = 0;
         m_bStreamStarted = false;
         return;
     }
@@ -610,6 +659,8 @@ public:
         BYTE* pData = nullptr;
         float f32Gain = 0.0F;
         bool bFailed = false;
+        UINT32 u32Ahead = 0;
+        int64_t s64PlayAtMs = 0;
 
         do {
             if (nullptr == m_pRender || nullptr == pSamples || s32Count <= 0) {
@@ -630,9 +681,13 @@ public:
             // 首次写入：先把音频预填进缓冲再 Start（不要整块灌静音，那会白等一个缓冲长度）
             if (false == m_bStreamStarted) {
                 u32Avail = m_u32BufferFrames - u32Pad;
+                u32Ahead = u32Pad;
                 while (0 < u32Avail && s32Written < s32Count) {
                     u32Write = std::min<UINT32>(u32Avail,
                                                 static_cast<UINT32>(s32Count - s32Written));
+                    s64PlayAtMs =
+                        steadyNowMs() + m_s64StreamLatencyMs +
+                        static_cast<int64_t>(u32Ahead) * 1000 / m_s32SampleRate;
                     if (FAILED(m_pRender->GetBuffer(u32Write, &pData)) || nullptr == pData) {
                         bFailed = true;
                         break;
@@ -640,9 +695,16 @@ public:
                     std::memcpy(pData, vecPcm.data() + s32Written,
                                 static_cast<size_t>(u32Write) * 2);
                     wakeRuntime().render(vecPcm.data()+s32Written,u32Write,m_s32SampleRate);
-                    m_pRender->ReleaseBuffer(u32Write, 0);
+                    if (FAILED(m_pRender->ReleaseBuffer(u32Write, 0))) {
+                        bFailed = true;
+                        break;
+                    }
+                    // 仅当 ReleaseBuffer 成功后才把已提交的 PCM 计入参考
+                    publishPlaybackTap(vecPcm.data() + s32Written, static_cast<int32_t>(u32Write),
+                                       m_s32SampleRate, s64PlayAtMs);
                     s32Written += static_cast<int32_t>(u32Write);
                     u32Avail -= u32Write;
+                    u32Ahead += u32Write;
                 }
                 if (true == bFailed) {
                     break;
@@ -667,13 +729,21 @@ public:
                     continue;
                 }
                 u32Write = std::min<UINT32>(u32Avail, static_cast<UINT32>(s32Count - s32Written));
+                s64PlayAtMs =
+                    steadyNowMs() + m_s64StreamLatencyMs +
+                    static_cast<int64_t>(u32Pad) * 1000 / m_s32SampleRate;
                 if (FAILED(m_pRender->GetBuffer(u32Write, &pData)) || nullptr == pData) {
                     bFailed = true;
                     break;
                 }
                 std::memcpy(pData, vecPcm.data() + s32Written, static_cast<size_t>(u32Write) * 2);
                 wakeRuntime().render(vecPcm.data()+s32Written,u32Write,m_s32SampleRate);
-                m_pRender->ReleaseBuffer(u32Write, 0);
+                if (FAILED(m_pRender->ReleaseBuffer(u32Write, 0))) {
+                    bFailed = true;
+                    break;
+                }
+                publishPlaybackTap(vecPcm.data() + s32Written, static_cast<int32_t>(u32Write),
+                                   m_s32SampleRate, s64PlayAtMs);
                 s32Written += static_cast<int32_t>(u32Write);
             }
             bRet = false == bFailed;
@@ -752,6 +822,10 @@ public:
 private:
     IAudioClient* m_pClient = nullptr;
     IAudioRenderClient* m_pRender = nullptr;
+    ISimpleAudioVolume* m_pVolume = nullptr;
+    std::mutex m_muVolume;
+    PlaybackVolume m_stVolume;
+    int64_t m_s64StreamLatencyMs = 0;
     UINT32 m_u32BufferFrames = 0;
     int32_t m_s32SampleRate = 24000;
     bool m_bComReady = false;

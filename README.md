@@ -64,7 +64,7 @@ scripts\build.cmd release         # Release（输出在 build-release\）
 scripts\build.cmd debug --clean   # 改过公共头文件后全量重编
 ```
 
-日志末尾出现 `[build] OK -> build\nawa_demo.exe`、`100% tests passed out of 5` 即成功。
+日志末尾出现 `[build] OK -> build\nawa.exe`、`100% tests passed out of 5` 即成功。
 （`build.cmd` 已含 CUDA DLL 拷贝；单独执行用 `pwsh scripts\stage_cuda_dlls.ps1 -Dest build`。）
 
 ### 4. 写一份本地配置
@@ -83,7 +83,7 @@ Copy-Item configs\template.json configs\local.json
 ### 5. 跑起来
 
 ```powershell
-.\build\nawa_demo.exe            # 自动读 configs\nawa.json → configs\local.json
+.\build\nawa.exe            # 自动读 configs\nawa.json → configs\local.json
 start http://127.0.0.1:8081/     # 网页调试台：实时画面 / 指标 / 切源 / 参数热改
 ```
 
@@ -92,11 +92,11 @@ start http://127.0.0.1:8081/     # 网页调试台：实时画面 / 指标 / 切
 ### 6. 分步自检（出问题先跑这几条）
 
 ```powershell
-.\build\nawa_demo.exe --frames 20                      # 只跑 20 帧就退出，验证采集+推理+上报
-.\build\nawa_demo.exe --asr "<16k.wav>"                # 离线音频诊断：VAD + SenseVoice（16 kHz 单声道 wav）
-.\build\nawa_demo.exe --tts "你好，我是娜娃。"           # 离线 TTS 出声
-.\build\nawa_demo.exe --tts "你好" --tts-out out\x.wav  # 只出 wav 不播放
-.\build\nawa_demo.exe --say "你好 娜娃"                 # 单轮对话（不启动采集）
+.\build\nawa.exe --frames 20                      # 只跑 20 帧就退出，验证采集+推理+上报
+.\build\nawa.exe --asr "<16k.wav>"                # 离线音频诊断：VAD + SenseVoice（16 kHz 单声道 wav）
+.\build\nawa.exe --tts "你好，我是娜娃。"           # 离线 TTS 出声
+.\build\nawa.exe --tts "你好" --tts-out out\x.wav  # 只出 wav 不播放
+.\build\nawa.exe --say "你好 娜娃"                 # 单轮对话（不启动采集）
 ```
 
 常见症状对照：`onnx: loaded ... (cpu)` 但期望 GPU → 重跑 `pwsh scripts\stage_cuda_dlls.ps1 -Dest build`；
@@ -163,7 +163,7 @@ start http://127.0.0.1:8081/     # 网页调试台：实时画面 / 指标 / 切
 ### 目录结构
 
 ```
-apps/nawa_demo/     命令行示例：装配六层组件 + 交互层、主循环、退出流程
+main.cpp            nawa 主程序：装配六层组件 + 交互层、主循环、退出流程
 include/nawa/       分层头文件（common/config/io/preprocess/model/postprocess/sched/pipeline/result/
                     report/preview/control/state/audio/dialog/memory/vision）
 src/                与 include 对应的实现
@@ -312,7 +312,7 @@ git update-index --no-skip-worktree models/sensevoice.int8.onnx.part1 models/tts
 ```powershell
 # 首次使用：先拉模型（幂等），零参数启动即为 COCO 模型
 .\scripts\fetch_models.ps1
-.\build\nawa_demo.exe
+.\build\nawa.exe
 start http://127.0.0.1:8081/
 ```
 
@@ -352,7 +352,7 @@ python scripts/export_onnx.py --model yolo11n --imgsz 640 --out models/yolo11n.o
 # 首次使用：复制模板 → 填 llm.api_key（或设环境变量 NAWA_LLM_API_KEY）
 Copy-Item configs\template.json configs\local.json
 
-.\build\nawa_demo.exe            # 自动读 configs\nawa.json → 它指向的 profile
+.\build\nawa.exe            # 自动读 configs\nawa.json → 它指向的 profile
 start http://127.0.0.1:8081/     # 网页调试台（指标 / 切源 / 参数热改）
 ```
 
@@ -583,7 +583,7 @@ Video Processor MFT，单次协商要 **4.8 s** 且会把热重开的流弄死�
 ```powershell
 New-Item -ItemType Directory -Force C:\deps\parity | Out-Null
 $env:NAWA_DUMP_DIR = 'C:\deps\parity'
-.\build\nawa_demo.exe --config configs\template.json --report stdout --backend cpu --frames 2
+.\build\nawa.exe --config configs\template.json --report stdout --backend cpu --frames 2
 Remove-Item Env:NAWA_DUMP_DIR
 python scripts\verify_parity.py --dir C:\deps\parity
 ```
