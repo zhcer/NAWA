@@ -71,6 +71,10 @@ set(NAWA_CORE_SOURCES
   src/dialog/speech_echo.cpp
   src/dialog/dialog_engine.cpp
   src/memory/memory_store.cpp
+  src/workspace/workspace_tools.cpp
+  src/workspace/workspace_journal.cpp
+  src/workspace/workbook.cpp
+  src/workspace/adapter.cpp
   src/audio/wasapi_capture.cpp
   src/audio/asr_sherpa.cpp
   src/audio/audio_track.cpp
@@ -94,7 +98,7 @@ target_include_directories(nawa_core PUBLIC
 
 if(WIN32)
   target_link_libraries(nawa_core PUBLIC
-    mf mfplat mfreadwrite mfuuid ole32 shlwapi winhttp windowscodecs ws2_32 sapi winsqlite3)
+    mf mfplat mfreadwrite mfuuid ole32 shlwapi winhttp windowscodecs ws2_32 sapi winsqlite3 shell32)
 endif()
 
 if(NAWA_WITH_PREVIEW)

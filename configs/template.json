@@ -166,6 +166,19 @@
       "silence_scale": 0.2,
       "volume": 100
     },
+    "workspace": {
+      "enabled": false,
+      "directory": "data/workspace",
+      "project_directory": "",
+      "git_executable": "",
+      "max_steps": 12,
+      "adapter_directory": "scripts",
+      "schedule_enabled": false,
+      "plugins": ["browser", "office", "git"],
+      "applications": ["notepad.exe", "calc.exe"],
+      "desktop_enabled": false,
+      "vision_enabled": false
+    },
     "memory": {
       "enabled": true,
       "database_path": "data/memory/nawa.db",

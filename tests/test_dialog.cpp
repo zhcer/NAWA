@@ -6,6 +6,9 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
+#include "nawa/workspace/workspace_tools.h"
+#include "nawa/workspace/workspace_journal.h"
 #include <cstdlib>
 #ifdef _MSC_VER
 #include <crtdbg.h>
@@ -137,6 +140,10 @@ int main() {
     const auto pathHttpMemory = std::filesystem::temp_directory_path() /
         ("nawa-memory-http-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     stCfg.m_stMemory.m_sPath = (pathHttpMemory / "test.db").u8string();
+    stCfg.m_stWorkspace.m_bEnabled = true;
+    stCfg.m_stWorkspace.m_s32MaxSteps = 5;
+    stCfg.m_stWorkspace.m_sDirectory = (pathHttpMemory / "workspace").u8string();
+    stCfg.m_stWorkspace.m_sProjectDirectory = (pathHttpMemory / "project").u8string();
     stCfg.m_stMemory.m_bAutoLearn = false;
     stCfg.m_stMemory.m_bCloudContext = true;
     stCfg.m_stTts.m_sEngine = "none";
@@ -148,10 +155,74 @@ int main() {
     });
     upEngine->setTurnHandler([&](const nawa::DialogTurnResult&) { ++s32Done; });
     stCtx.m_pDialog = upEngine.get();
+    stCtx.m_pInteractionCfg = &stCfg;
     stServer.Post("/chat/completions", [&](const httplib::Request& stReq, httplib::Response& stRes) {
         Json jMessages = Json::parse(stReq.body)["messages"];
 
         ++s32ModelCalls;
+        const auto sInput = jMessages.back()["content"].get<std::string>();
+        const auto jFeedback = Json::parse(sInput, nullptr, false);
+        if (jFeedback.is_object() && jFeedback.contains("last_result")) {
+            Json report = {{"act","answer"},{"confidence",0.99},{"plan",Json::array()},
+                {"slots",Json::object()},{"workspace_outcome","incomplete"},{"reply","目录已读取，结果未确认。"}};
+            stRes.set_content(Json{{"choices",Json::array({{{"message",{{"content",report.dump()}}}}})}}.dump(),"application/json");
+            return;
+        }
+        if (jFeedback.is_object() && jFeedback.contains("workspace_result") &&
+            std::any_of(jMessages.begin(),jMessages.end(),[](const Json& m){ return m["content"]=="验证截断反馈"; })) {
+            stRes.set_content(R"({"choices":[{"finish_reason":"length","message":{"content":""}}]})","application/json");
+            return;
+        }
+        if ("验证截断反馈" == sInput || "整理两份资料并生成周报" == sInput || "验证工作区步数限制" == sInput ||
+            "验证取消工作区任务" == sInput ||
+            (jFeedback.is_object() && jFeedback.contains("workspace_result"))) {
+            Json jIntent = {{"act","answer"},{"reply","周报已生成并核对。"},{"confidence",0.95},
+                            {"workspace_outcome","completed"},
+                            {"slots",Json::object()},{"plan",Json::array()}};
+            std::string sTool;
+            Json jArgs = Json::object();
+            const bool bLimit = std::any_of(jMessages.begin(), jMessages.end(), [](const Json& jMessage) {
+                return jMessage["content"] == "验证工作区步数限制";
+            });
+            const bool bCancel = std::any_of(jMessages.begin(), jMessages.end(), [](const Json& jMessage) {
+                return jMessage["content"] == "验证取消工作区任务";
+            });
+            if (bCancel && jFeedback.is_object()) {
+                const auto jSaved = nawa::loadWorkspaceTasks(stCfg.m_stWorkspace);
+                if (!jSaved["tasks"].empty()) {
+                    upEngine->cancelWorkspaceTask(jSaved["tasks"][0]["id"].get<std::string>());
+                }
+                sTool = "workspace.create";
+                jArgs = {{"name","should-not-exist.md"},{"content","取消后不应生成"}};
+            } else if (bLimit || bCancel || "验证截断反馈" == sInput) {
+                sTool = "workspace.list";
+            } else if ("整理两份资料并生成周报" == sInput) {
+                sTool = "workspace.list";
+            } else if (jFeedback["tool"] == "workspace.list") {
+                sTool = "workspace.read";
+                jArgs["name"] = "progress.md";
+            } else if (jFeedback["tool"] == "workspace.read" && jFeedback["workspace_result"]["name"] == "progress.md") {
+                sTool = "workspace.read";
+                jArgs["name"] = "tests.md";
+            } else if (jFeedback["tool"] == "workspace.read" && jFeedback["workspace_result"]["name"] == "tests.md") {
+                sTool = "workspace.create";
+                jArgs = {{"name","weekly.md"},{"content","完成导出功能，测试全部通过。"}};
+            } else if (jFeedback["tool"] == "workspace.create") {
+                sTool = "workspace.read";
+                jArgs["name"] = "weekly.md";
+            } else if (jFeedback["workspace_result"]["content"] != "完成导出功能，测试全部通过。") {
+                jIntent["reply"] = "回读失败。";
+            }
+            if (!sTool.empty()) {
+                jIntent["act"] = "request_action";
+                jIntent["reply"] = "继续处理。";
+                jIntent["slots"]["action"] = sTool;
+                jIntent["plan"].push_back({{"op","tool"},{"name",sTool},{"args",jArgs}});
+            }
+            const Json jResponse = {{"choices",Json::array({{{"message",{{"content",jIntent.dump()}}}}})}};
+            stRes.set_content(jResponse.dump(),"application/json");
+            return;
+        }
         for (const auto& jMessage : jMessages) {
             if ("assistant" == jMessage["role"]) {
                 const Json jHistory = Json::parse(jMessage["content"].get<std::string>(), nullptr, false);
@@ -355,6 +426,102 @@ int main() {
             !Json::parse(upEngine->manageMemory("{}"))["entries"].empty()) {
             break;
         }
+        upEngine->reset();
+        const auto& stWorkspace = stCfg.m_stWorkspace;
+        auto stScheduled = stWorkspace;
+        stScheduled.m_bScheduleEnabled = true;
+        const auto jCancelledPlan = nawa::executeScheduleTool(stScheduled,"schedule.create",
+            {{"delay_seconds",30},{"goal","cancel this fixture"}});
+        const auto jDuePlan = nawa::executeScheduleTool(stScheduled,"schedule.create",
+            {{"delay_seconds",1},{"goal","scheduled fixture"}});
+        if (!jCancelledPlan.value("ok",false) || !jDuePlan.value("ok",false) ||
+            nawa::executeScheduleTool(stScheduled,"schedule.cancel",{{"id",jCancelledPlan["id"]}})["ok"] != true) {
+            break;
+        }
+        Json jClaim;
+        for (int i = 0; i < 80 && jClaim.is_null(); ++i) {
+            jClaim = nawa::claimWorkspaceSchedule(stScheduled);
+            if (jClaim.is_null()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(25));
+            }
+        }
+        if (!jClaim.is_object() || jClaim["id"] != jDuePlan["id"] ||
+            !nawa::claimWorkspaceSchedule(stScheduled).is_null() ||
+            !nawa::finishWorkspaceSchedule(stScheduled,jClaim["id"].get<std::string>(),"reported","fixture-task")) {
+            break;
+        }
+        if (nawa::executeWorkspaceTool(stWorkspace, "workspace.create", {{"name","../escape.md"},{"content","x"}})["ok"] == true ||
+            nawa::executeWorkspaceTool(stWorkspace, "workspace.create", {{"name","progress.md"},{"content","完成导出功能"}})["ok"] != true ||
+            nawa::executeWorkspaceTool(stWorkspace, "workspace.create", {{"name","tests.md"},{"content","测试全部通过"}})["ok"] != true) {
+            break;
+        }
+        const auto pathProject = std::filesystem::u8path(stWorkspace.m_sProjectDirectory);
+        const auto pathRefs = pathProject / ".git" / "refs" / "heads";
+        std::filesystem::create_directories(pathRefs);
+        const std::string sRevision(40,'a');
+        std::ofstream(pathProject / ".git" / "HEAD") << "ref: refs/heads/main\n";
+        std::ofstream(pathRefs / "main") << sRevision << '\n';
+        auto stGeneric = stWorkspace;
+        stGeneric.m_vecPlugins.clear();
+        stGeneric.m_bDesktopEnabled = true;
+        const auto jIndex = nawa::workspaceIndex(stGeneric);
+        const auto jDetails = nawa::executeWorkspaceTool(stGeneric,"capability.describe",
+            {{"groups",Json::array({"desktop","office","browser","git"})}});
+        if (!jDetails.at("tools").contains("desktop.inspect") || jIndex.contains("office") ||
+            jIndex.contains("browser") || jIndex.contains("git")) { return 1; }
+        for (const char* pName : {"office.inspect","workspace.document","workspace.spreadsheet",
+                                  "project.head","browser.open","browser.navigate","desktop.input"}) {
+            if (jDetails.at("tools").contains(pName) || nawa::workspaceTools(stGeneric).contains(pName) ||
+                nawa::executeWorkspaceTool(stGeneric,pName,Json::object()).value("error","") != "tool_disabled") {
+                return 1;
+            }
+        }
+        const auto jHead = nawa::executeWorkspaceTool(stWorkspace, "project.head", Json::object());
+        const auto jCsv = nawa::executeWorkspaceTool(stWorkspace, "workspace.create",
+            {{"name","测试.csv"},{"content","name,count\r\n\"alpha, beta\",5\r\n\"two\nlines\",7"}});
+        const auto jTable = nawa::executeWorkspaceTool(stWorkspace, "workspace.table", {{"name","测试.csv"},{"offset",0}});
+        const auto jDocument = nawa::executeWorkspaceTool(stWorkspace, "workspace.document",
+            {{"name","周报.rtf"},{"content","中文{test}"}});
+        if (jHead.value("commit", "") != sRevision || jHead["branch"] != "main" || jCsv["ok"] != true ||
+            jTable["ok"] != true || jTable["rows"][0][0] != "alpha, beta" ||
+            jTable["rows"][1][0] != "two\nlines" || jDocument["ok"] != true ||
+            nawa::executeWorkspaceTool(stWorkspace, "workspace.read", {{"name","周报.rtf"}})
+                .value("content", "").find("\\{test\\}") == std::string::npos ||
+            nawa::executeWorkspaceTool(stWorkspace, "browser.open", {{"url","file:///bad"}})["ok"] == true) {
+            break;
+        }
+        for (const char* pText : {"整理两份资料并生成周报","验证工作区步数限制","验证取消工作区任务"}) {
+            const int s32Before = s32Done.load();
+            upEngine->submit(stSnap, 130 + s32Before, pText);
+            for (int s32Wait = 0; s32Wait < 300 && s32Before == s32Done; ++s32Wait) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+        }
+        jTurns = Json::parse(upEngine->traces());
+        if (jTurns.size() != 3 || jTurns[2]["reply"] != "周报已生成并核对。" ||
+            jTurns[2]["workspace_steps"].size() != 5 || jTurns[2]["workspace_steps"][4]["ok"] != true ||
+            jTurns[1]["workspace_steps"].size() != 5 || jTurns[1]["warnings"].back() != "workspace_step_limit" ||
+            jTurns[0]["workspace_steps"].size() != 1 || jTurns[0]["warnings"].back() != "workspace_cancelled" ||
+            std::filesystem::exists(std::filesystem::u8path(stWorkspace.m_sDirectory) / "should-not-exist.md") ||
+            nawa::executeWorkspaceTool(stWorkspace, "workspace.create", {{"name","weekly.md"},{"content","覆盖"}})["ok"] == true ||
+            nawa::executeWorkspaceTool(stWorkspace, "workspace.read", {{"name","weekly.md"}})["content"] != "完成导出功能，测试全部通过。") {
+            break;
+        }
+        const auto jTask = nawa::loadWorkspaceTasks(stWorkspace, jTurns[2]["workspace_task_id"].get<std::string>());
+        const auto jCancelled = nawa::loadWorkspaceTasks(stWorkspace, jTurns[0]["workspace_task_id"].get<std::string>());
+        if (jTask["ok"] != true || jTask["tasks"][0]["state"] != "reported" ||
+            jTask["tasks"][0]["steps"].size() != 5 || jCancelled["tasks"][0]["state"] != "cancelled") {
+            break;
+        }
+        const int beforeReport = s32Done.load();
+        upEngine->submit(stSnap,200,"验证截断反馈");
+        for (int i=0; i<300 && beforeReport==s32Done; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        jTurns = Json::parse(upEngine->traces());
+        if (jTurns[0]["reply"] != "目录已读取，结果未确认。" ||
+            jTurns[0]["workspace_steps"].size()!=1 ||
+            jTurns[0]["warnings"].back()!="workspace_partial_report") { break; }
         upEngine->reset();
         if (upEngine->history().empty() && "[]" == upEngine->traces()) {
             s32Ret = 0;

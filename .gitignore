@@ -35,3 +35,4 @@ configs/local.*.json
 configs/voice/
 # Local long-term memory and backups
 /data/memory/
+/data/workspace/

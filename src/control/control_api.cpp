@@ -6,6 +6,7 @@
  */
 #include "nawa/control/control_api.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -26,6 +27,7 @@
 #include "nawa/control/topology.h"
 #include "nawa/dialog/context_builder.h"
 #include "nawa/dialog/dialog_engine.h"
+#include "nawa/workspace/workspace_journal.h"
 #include "nawa/io/video_devices.h"
 #include "nawa/pipeline/orchestrator.h"
 #include "nawa/pipeline/runtime.h"
@@ -1562,10 +1564,12 @@ bool allowMemoryAccess(const httplib::Request& stReq) {
 }
 bool blockRemoteMemoryData(const ControlContext& stCtx, const httplib::Request& stReq,
                            httplib::Response& stRes) {
-    const bool bBlock = stCtx.m_pDialog && stCtx.m_pDialog->hasLocalMemory() && !allowMemoryAccess(stReq);
+    const bool bWorkspace = stCtx.m_pInteractionCfg && stCtx.m_pInteractionCfg->m_stWorkspace.m_bEnabled;
+    const bool bMemory = stCtx.m_pDialog && stCtx.m_pDialog->hasLocalMemory();
+    const bool bBlock = (bMemory || bWorkspace) && !allowMemoryAccess(stReq);
     if (bBlock) {
         stRes.status = 403;
-        stRes.set_content("{\"error\":\"启用长期记忆时，此数据只能从本机查看\"}", getContentType());
+        stRes.set_content("{\"error\":\"此数据只能从本机访问\"}", getContentType());
     }
     return bBlock;
 }
@@ -1589,6 +1593,100 @@ void registerControlRoutes(httplib::Server& stServer, ControlContext& stCtx) {
                               getContentType());
         }
     };
+    const auto fnRunWorkspaceTask = [&stCtx](const httplib::Request& stReq, httplib::Response& stRes) {
+        const bool bReplay = stReq.path == "/api/workspace/replay";
+        nlohmann::json jRet = {{"ok",false},{"error","workspace_unavailable"}};
+        stRes.set_header("Cache-Control", "no-store");
+        const auto sId = stReq.get_param_value("id");
+        if (!allowMemoryAccess(stReq)) {
+            stRes.status = 403;
+            jRet["error"] = "local_only";
+        } else if (stCtx.m_pDialog && stCtx.m_pInteractionCfg && stCtx.m_pInteractionCfg->m_stWorkspace.m_bEnabled &&
+                   sId.size() == 32 && sId.find_first_not_of("0123456789abcdef") == std::string::npos) {
+            const auto jRecord = loadWorkspaceTasks(stCtx.m_pInteractionCfg->m_stWorkspace, sId);
+            if (stCtx.m_pDialog->busy()) {
+                stRes.status = 409;
+                jRet["error"] = "dialog_busy";
+            } else if (jRecord.value("ok", false) && !jRecord["tasks"].empty() &&
+                       (jRecord["tasks"][0]["state"] == "reported") == bReplay) {
+                const auto s64Now = nowMs();
+                PersonSnapshot stSnap;
+                if (stCtx.m_pState) {
+                    stSnap = stCtx.m_pState->snapshot(s64Now, 0);
+                }
+                const std::string sInstruction = bReplay ?
+                    " 的原始目标和回执。用工作区当前资料重新完成同一目标，选择新文件名交付。" :
+                    " 的检查点并续做。先核对已生成的产物和可能未结案的操作，然后只执行剩余步骤。";
+                const bool bAccepted = stCtx.m_pDialog->submit(stSnap, s64Now,
+                    "请使用 workspace.tasks 读取任务 " + sId + sInstruction);
+                jRet = bAccepted ? nlohmann::json{{"ok",true}} :
+                    nlohmann::json{{"ok",false},{"error","queue_full"}};
+            } else {
+                stRes.status = 409;
+                jRet["error"] = "task_unavailable";
+            }
+        }
+        stRes.set_content(jRet.dump(), getContentType());
+    };
+    stServer.Post("/api/workspace/resume", fnRunWorkspaceTask);
+    stServer.Post("/api/workspace/replay", fnRunWorkspaceTask);
+    stServer.Post("/api/workspace/cancel", [&stCtx](const httplib::Request& stReq, httplib::Response& stRes) {
+        if (!allowMemoryAccess(stReq)) {
+            stRes.status = 403;
+        } else if (stCtx.m_pDialog && stCtx.m_pDialog->cancelWorkspaceTask(stReq.get_param_value("id"))) {
+            stRes.set_content("{\"ok\":true}", getContentType());
+            return;
+        } else {
+            stRes.status = 409;
+        }
+        stRes.set_content("{\"ok\":false,\"error\":\"task_not_active_or_access_denied\"}", getContentType());
+    });
+    const auto fnSchedule = [&stCtx](const httplib::Request& stReq, httplib::Response& stRes) {
+        stRes.set_header("Cache-Control", "no-store");
+        if (!allowMemoryAccess(stReq)) {
+            stRes.status = 403;
+            stRes.set_content("{\"ok\":false,\"error\":\"local_only\"}",getContentType());
+            return;
+        }
+        const auto jResult = stCtx.m_pInteractionCfg ?
+            executeScheduleTool(stCtx.m_pInteractionCfg->m_stWorkspace,
+                stReq.method == "GET" ? "schedule.list" : "schedule.cancel",
+                stReq.method == "GET" ? nlohmann::json::object() :
+                    nlohmann::json{{"id",stReq.get_param_value("id")}}) :
+            nlohmann::json{{"ok",false},{"error","schedule_disabled"}};
+        stRes.set_content(jResult.dump(),getContentType());
+    };
+    stServer.Get("/api/workspace/schedules", fnSchedule);
+    stServer.Post("/api/workspace/schedules/cancel", fnSchedule);
+    stServer.Get("/api/workspace/tasks", [&stCtx](const httplib::Request& stReq, httplib::Response& stRes) {
+        stRes.set_header("Cache-Control", "no-store");
+        if (!allowMemoryAccess(stReq)) {
+            stRes.status = 403;
+            stRes.set_content("{\"ok\":false,\"error\":\"local_only\"}", getContentType());
+        } else if (!stCtx.m_pInteractionCfg || !stCtx.m_pInteractionCfg->m_stWorkspace.m_bEnabled) {
+            stRes.set_content("{\"ok\":false,\"error\":\"workspace_disabled\"}", getContentType());
+        } else {
+            const auto sId = stReq.get_param_value("id");
+            const auto& cfg = stCtx.m_pInteractionCfg->m_stWorkspace;
+            auto data = loadWorkspaceTasks(cfg, sId);
+            if (sId.empty() && stReq.has_param("live") && data.value("ok",false)) {
+                const std::string active = stCtx.m_pDialog ? stCtx.m_pDialog->activeWorkspaceTask() : "";
+                data["active_id"] = active;
+                data["max_steps"] = std::clamp(cfg.m_s32MaxSteps,1,60);
+                if (!active.empty() || !data["tasks"].empty()) {
+                    const auto detail = loadWorkspaceTasks(cfg,active.empty() ?
+                        data["tasks"][0]["id"].get<std::string>() : active);
+                    if (detail.value("ok",false) && !detail["tasks"].empty()) {
+                        auto task = detail["tasks"][0];
+                        if (task["pending"].is_object()) { task["pending"].erase("args"); }
+                        data["current"] = std::move(task);
+                    }
+                }
+            }
+            stRes.set_content(data.dump(
+                -1, ' ', false, nlohmann::json::error_handler_t::replace), getContentType());
+        }
+    });
     stServer.Get("/api/memory", fnMemory);
     stServer.Post("/api/memory", fnMemory);
     stServer.Get("/", [](const httplib::Request&, httplib::Response& stRes) {
@@ -1660,9 +1758,7 @@ void registerControlRoutes(httplib::Server& stServer, ControlContext& stCtx) {
         stRes.set_content(handleDialogState(stCtx), getContentType());
     });
     stServer.Get("/api/dialog/traces", [&stCtx](const httplib::Request& stReq, httplib::Response& stRes) {
-        if (stCtx.m_pDialog && stCtx.m_pDialog->hasLocalMemory() && !allowMemoryAccess(stReq)) {
-            stRes.status = 403;
-            stRes.set_content("{\"error\":\"启用长期记忆时，对话原文只能从本机查看\"}", getContentType());
+        if (blockRemoteMemoryData(stCtx, stReq, stRes)) {
             return;
         }
         stRes.set_header("Cache-Control", "no-store");

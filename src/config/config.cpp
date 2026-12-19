@@ -197,6 +197,19 @@ void parseLlm(const Json& jNode, LlmConfig& stCfg) {
  * @return 无
  */
 void parseInteraction(const Json& jNode, InteractionConfig& stCfg) {
+    if (jNode.contains("workspace") && jNode["workspace"].is_object()) {
+        readValue(jNode["workspace"], "enabled", stCfg.m_stWorkspace.m_bEnabled);
+        readValue(jNode["workspace"], "directory", stCfg.m_stWorkspace.m_sDirectory);
+        readValue(jNode["workspace"], "project_directory", stCfg.m_stWorkspace.m_sProjectDirectory);
+        readValue(jNode["workspace"], "git_executable", stCfg.m_stWorkspace.m_sGitExecutable);
+        readValue(jNode["workspace"], "max_steps", stCfg.m_stWorkspace.m_s32MaxSteps);
+        readValue(jNode["workspace"], "adapter_directory", stCfg.m_stWorkspace.m_sAdapterDirectory);
+        readValue(jNode["workspace"], "schedule_enabled", stCfg.m_stWorkspace.m_bScheduleEnabled);
+        readValue(jNode["workspace"], "plugins", stCfg.m_stWorkspace.m_vecPlugins);
+        readValue(jNode["workspace"], "applications", stCfg.m_stWorkspace.m_vecApplications);
+        readValue(jNode["workspace"], "desktop_enabled", stCfg.m_stWorkspace.m_bDesktopEnabled);
+        readValue(jNode["workspace"], "vision_enabled", stCfg.m_stWorkspace.m_bVisionEnabled);
+    }
     if (jNode.contains("memory") && jNode["memory"].is_object()) {
         const Json& jMemory = jNode["memory"];
         readValue(jMemory, "enabled", stCfg.m_stMemory.m_bEnabled);

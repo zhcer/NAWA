@@ -110,6 +110,10 @@ start http://127.0.0.1:8081/     # 网页调试台：实时画面 / 指标 / 切
 
 可在 interaction.dialog.prompt_file 指定另一个 JSON 文件，相对路径以当前配置文件所在目录为准。当前配置中已有的非空字段优先。修改协议时应保留 C++ 解析依赖的字段和取值。实际提示词可在「对话调试」页面查看。
 
+## 本机执行与后台计划
+
+在本机配置的 interaction.workspace 启用 enabled，选择 directory，开启 schedule_enabled 后即可登记一次性后台计划。调试台「对话调试」下的工作区任务记录可以查看执行步骤、暂停后续做、重跑和取消未开始的计划。计划只有在 NAWA 或 --workspace-worker 运行时才会领取。完整配置和验收方式见 [执行能力设计](docs/nawa-agent-execution.md)。
+
 ## 本地长期记忆
 
 首次启用对话时，娜娃会在项目目录创建 `data/memory/nawa.db`。数据库及默认备份目录由 Git 忽略。程序重启后会继续读取同一份数据库。

@@ -277,6 +277,8 @@ struct Args {
     std::string m_sSource;
     std::string m_sBackend;
     std::string m_sReport;
+    bool m_bWorkspaceWorker = false;
+    bool m_bWorkspaceOnce = false;
     std::string m_sSay;     // 非空 = 单轮对话模式，不启动采集与推理
     std::string m_sAsrWav;  // 非空 = 离线音频诊断模式（wav 文件）
     std::string m_sCloneWav;  // 非空 = 音色克隆诊断模式（拿现成 wav 克隆）
@@ -854,6 +856,35 @@ int32_t runChatOnce(const nawa::AppConfig& stCfg, const std::string& sText) {
 }
 
 /**
+ * @brief 运行不依赖摄像头或麦克风的计划任务进程。
+ */
+int32_t runWorkspaceWorker(const nawa::AppConfig& stCfg, bool bOnce) {
+    int32_t s32Ret = 1;
+    std::string sErr;
+    std::atomic<bool> bDone{false};
+    auto upDialog = nawa::createDialogEngine(stCfg.m_stInteraction);
+    do {
+        if (!stCfg.m_stInteraction.m_bEnabled || !stCfg.m_stInteraction.m_stWorkspace.m_bEnabled ||
+            !stCfg.m_stInteraction.m_stWorkspace.m_bScheduleEnabled) {
+            std::fprintf(stderr,"workspace: enable interaction.workspace and schedule_enabled first\n");
+            break;
+        }
+        upDialog->setTurnHandler([&bDone](const nawa::DialogTurnResult&) { bDone = true; });
+        if (!upDialog->start(sErr)) {
+            std::fprintf(stderr,"workspace: %s\n",sErr.c_str());
+            break;
+        }
+        const auto tpDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
+        while (!g_bStop && (!bOnce || (!bDone && std::chrono::steady_clock::now() < tpDeadline))) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        s32Ret = !bOnce || bDone ? 0 : 1;
+    } while (0);
+    upDialog->stop();
+    return s32Ret;
+}
+
+/**
  * @fn ctrlHandler
  * @brief 控制台中断处理：置位停止标志
  * @param[in] u32Type 事件类型
@@ -955,7 +986,11 @@ bool parseArgs(int argc, char** argv, Args& stArgs, std::string& sErr) {
         bRet = true;
         for (s32Idx = 1; s32Idx < argc; ++s32Idx) {
             sArg = argv[s32Idx];
-            if ("--config" == sArg || "--source" == sArg || "--backend" == sArg ||
+            if ("--workspace-worker" == sArg || "--workspace-worker-once" == sArg) {
+                stArgs.m_bWorkspaceWorker = true;
+                stArgs.m_bWorkspaceOnce = ("--workspace-worker-once" == sArg);
+                continue;
+            } else if ("--config" == sArg || "--source" == sArg || "--backend" == sArg ||
                 "--report" == sArg || "--seconds" == sArg || "--frames" == sArg ||
                 "--say" == sArg || "--asr" == sArg || "--tts" == sArg || "--tts-out" == sArg ||
                 "--tts-family" == sArg || "--tts-model-dir" == sArg || "--tts-sid" == sArg ||
@@ -1009,6 +1044,7 @@ bool parseArgs(int argc, char** argv, Args& stArgs, std::string& sErr) {
                     "nawa_demo [--config <file>] [--source <uri|index>] [--backend cpu|gpu]\n"
                     "          [--report http|stdout] [--seconds N] [--frames N]\n"
                     "          [--say \"<text>\"]  单轮对话模式，不启动采集\n"
+                    "          [--workspace-worker|--workspace-worker-once]  后台计划队列\n"
                     "          [--asr <file.wav>] 离线音频诊断：VAD + SenseVoice 识别\n"
                     "          [--tts \"<text>\" [--tts-out <file.wav>]] 离线合成诊断：带 --tts-out 只出 wav 不播放\n"
                     "          [--tts-family <vits|kokoro|matcha|zipvoice>] [--tts-model-dir <dir>] 覆盖 tts 模型（听感 A/B）\n"
@@ -1179,6 +1215,12 @@ int main(int argc, char** argv) {
             resolveInteractionPaths(stCfg, vecRoots);
             stCfg.m_stInteraction.m_stMemory.m_sPath =
                 resolveOutDir(stCfg.m_stInteraction.m_stMemory.m_sPath, vecRoots);
+            stCfg.m_stInteraction.m_stWorkspace.m_sDirectory =
+                resolveOutDir(stCfg.m_stInteraction.m_stWorkspace.m_sDirectory, vecRoots);
+            stCfg.m_stInteraction.m_stWorkspace.m_sProjectDirectory =
+                resolveOutDir(stCfg.m_stInteraction.m_stWorkspace.m_sProjectDirectory, vecRoots);
+            stCfg.m_stInteraction.m_stWorkspace.m_sAdapterDirectory =
+                resolveExisting(stCfg.m_stInteraction.m_stWorkspace.m_sAdapterDirectory, vecRoots);
         }
         // 音色档案目录是产出物：相对路径挂到仓库根，避免从 build\ 启动时写到 build\out 里
         if (true == stCfg.m_stInteraction.m_stVoiceClone.m_bEnabled) {
@@ -1187,6 +1229,11 @@ int main(int argc, char** argv) {
         }
         // 日志级别必须在 --say/--asr 这些诊断模式之前生效，否则这些模式永远只有 INFO
         nawa::setLogLevel(toLogLevel(stCfg.m_stLogging.m_sLevel));
+
+        if (stArgs.m_bWorkspaceWorker) {
+            s32Ret = runWorkspaceWorker(stCfg, stArgs.m_bWorkspaceOnce);
+            break;
+        }
 
         // 单轮对话模式：验证 LLM 链路与提示词装配，不启动采集
         if (false == stArgs.m_sSay.empty()) {

@@ -23,6 +23,7 @@ namespace nawa {
 struct ChatMessage {
     std::string m_sRole;     ///< system | user | assistant
     std::string m_sContent;  ///< 文本内容
+    std::string m_sImageUrl{}; ///< 可选局部截图
 };
 
 /**

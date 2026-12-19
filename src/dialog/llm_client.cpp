@@ -40,6 +40,12 @@ std::string buildRequestBody(const ChatRequest& stReq) {
 
     for (const ChatMessage& stMsg : stReq.m_vecMessages) {
         jMessages.push_back({{"role", stMsg.m_sRole}, {"content", stMsg.m_sContent}});
+        if (!stMsg.m_sImageUrl.empty()) {
+            jMessages.back()["content"] = nlohmann::json::array({
+                {{"type","text"},{"text",stMsg.m_sContent}},
+                {{"type","image_url"},{"image_url",{{"url",stMsg.m_sImageUrl}}}}
+            });
+        }
     }
     jRoot["model"] = stReq.m_sModel;
     jRoot["messages"] = std::move(jMessages);

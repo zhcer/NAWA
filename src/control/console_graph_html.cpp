@@ -126,6 +126,20 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
 [data-health=warn] .g-status{color:var(--warn)}
 [data-health=error] .g-status{color:#ff9297}
 .gn.sel{box-shadow:0 0 0 2px var(--acc)}
+#exec-live{flex:none;min-width:0;background:#121b28;border-top:1px solid #354257;font-size:12px}
+#exec-live header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:7px 12px;background:#192536;height:auto}
+#exec-live strong{font-size:13px}
+#exec-live .goal{flex:1;min-width:90px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#exec-live .good{color:#69ddbf}
+#exec-live .bad{color:#ffaf82}
+#exec-live .live{color:#81c6ff}
+#exec-live .rail{display:flex;overflow:auto;gap:6px;padding:6px 12px}
+#exec-live .rail button{flex:none;text-align:left;background:#1c293b;border:1px solid #35475c;border-radius:5px;padding:5px 9px;font:12px/1.45 monospace}
+#exec-live .rail button[aria-pressed=true]{border-color:#87c7ff;background:#243d55}
+#exec-live .rail small{display:block;font:11px/1.5 system-ui}
+#exec-live .inspect{padding:2px 12px 7px;color:#c6d5eb;overflow-wrap:anywhere;max-height:68px;overflow:auto}
+#exec-live .inspect:empty{display:none}
+#exec-live [hidden]{display:none}
 #trace{flex:none;border-top:1px solid #354257;background:#141b25}
 .trace-head,.trace-row,.trace-bars,.neighbors{display:flex;align-items:center;gap:6px}
 .trace-head{color:#b5c1d2;font-size:11.5px}
@@ -986,6 +1000,7 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
     sizer.appendChild(inner);
     scroller.appendChild(sizer);
     card.appendChild(scroller);
+    buildExecution(card);
     buildTrace(card);
     pane.appendChild(card);
 
@@ -1103,6 +1118,101 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
     n.color = faults.length || (error && !m.errors) ? 'var(--err)' :
       n.alert ? 'var(--warn)' : changed ? 'var(--acc)' : '';
     n.note = faults.concat(badges,changes).join(' · ') || (n.alert ? '告警' : '—');
+  }
+
+  function buildExecution(card) {
+    const box = el('section'), head = el('header'), state = el('b'), goal = el('span','goal');
+    const stats = el('span'), toggle = el('button','mini','展开'), body = el('div');
+    const rail = el('div','rail'), detail = el('div','inspect'), follow = el('button','mini','跟随最新');
+    box.id = 'exec-live';
+    state.setAttribute('role','status');
+    head.append(el('strong','','任务执行'),state,goal,stats,follow,toggle);
+    body.append(rail,detail);
+    box.append(head,body);
+    card.append(box);
+    let busy=false, previous='', taskId='', selected=-1, userClosed=false;
+    const labels = {reported:'已提交答复',incomplete:'未完成',running:'未结案',cancelled:'已取消'};
+    const effects = {unknown:'结果未知',dispatched:'已派发',value_verified:'已回读',part_verified:'文件已回读',rejected:'已拒绝'};
+    function expand(open) {
+      body.hidden=!open;
+      toggle.textContent=open?'收起':'展开';
+      toggle.setAttribute('aria-expanded',String(open));
+      if(open && selected<0) rail.scrollLeft=rail.scrollWidth;
+    }
+    expand(false);
+    follow.hidden=true;
+    toggle.onclick=()=>{userClosed=!body.hidden;expand(!userClosed);};
+    follow.onclick=()=>{selected=-1;pick();};
+    function pick() {
+      follow.hidden=selected<0;
+      const index=selected<0?rail.children.length-1:selected;
+      Array.from(rail.children).forEach((btn,i)=>btn.setAttribute('aria-pressed',String(i===index)));
+      detail.textContent=rail.children[index]?.title || '';
+      if(selected<0) rail.scrollLeft=rail.scrollWidth;
+    }
+    function clear(message) {
+      state.textContent=message;
+      state.className='bad';
+      previous=taskId=stats.textContent=goal.textContent=goal.title=detail.textContent='';
+      rail.replaceChildren();
+      toggle.hidden=follow.hidden=true;
+      expand(false);
+    }
+    function paint(data) {
+      const t=data.current;
+      if(!data.ok || !t) {
+        clear(data.ok?'暂无任务':data.error==='workspace_disabled'?'执行模块未启用':'任务记录不可用');
+        return;
+      }
+      const active=t.state==='running' && data.active_id===t.id;
+      const pending=t.pending, steps=t.steps||[], last=steps[steps.length-1];
+      const signature=JSON.stringify([t,active,data.max_steps]);
+      if(signature===previous) return;
+      previous=signature;
+      if(taskId!==t.id) {
+        taskId=t.id;selected=-1;userClosed=false;
+        expand(active || t.state==='incomplete' || !!pending);
+      }
+      toggle.hidden=false;
+      goal.textContent=t.goal;
+      goal.title=t.goal+' · '+t.id+' · '+new Date(t.created_at*1000).toLocaleString();
+      state.textContent=active?(pending?'工具执行中':'等待模型决策'):pending?'待核对':labels[t.state]||t.state;
+      state.className=active?'live':t.state==='reported'?'good':'bad';
+      const failed=steps.filter(s=>!s.ok).length;
+      const ms=steps.reduce((sum,s)=>sum+(s.elapsed_ms||0),0);
+      stats.textContent=steps.length+(active?'/'+data.max_steps:'')+' 步 · 工具 '+ms+' ms'+
+        (failed?' · '+failed+' 次异常':'')+(last?.finish_reason==='length'?' · 输出截断':'');
+      const oldScroll=rail.scrollLeft;
+      rail.replaceChildren();
+      const rows=steps.slice();
+      if(pending && !(pending.effect==='unknown' && last?.effect==='unknown')) {
+        rows.push({tool:pending.tool,waiting:true});
+      }
+      rows.forEach((s,i)=>{
+        const status=s.waiting?(active?'执行中':'待核对'):effects[s.effect]||(s.ok?'已返回':'失败');
+        const btn=el('button',s.waiting&&active?'live':s.ok?'good':'bad',(i+1)+'  '+s.tool);
+        btn.append(el('small','',status+(s.elapsed_ms!=null?' · '+s.elapsed_ms+' ms':'')));
+        const fields=[s.tool,status,s.op,s.window!=null?'窗口 '+s.window:'',s.id!=null?'控件 '+s.id:'',
+          s.offset!=null?'偏移 '+s.offset:'',s.requested_name,s.error,s.snapshot?'快照 '+s.snapshot.slice(0,10):'',
+          s.part_sha256?'文件摘要 '+s.part_sha256.slice(0,12):'',s.task_warnings?.join(' / '),s.finish_reason];
+        btn.title=fields.filter(Boolean).join('  ·  ');
+        btn.onclick=()=>{selected=i;pick();};
+        rail.append(btn);
+      });
+      if(selected>=rows.length) selected=-1;
+      rail.scrollLeft=oldScroll;
+      pick();
+      if(!userClosed && active && body.hidden) expand(true);
+    }
+    async function pollExecution() {
+      if(busy || document.hidden || !card.parentElement?.classList.contains('active')) return;
+      busy=true;
+      try { paint(await api('/api/workspace/tasks?live=1')); }
+      catch(e){ clear(e.message==='403'?'仅限本机查看':'执行监控连接中断'); }
+      finally{busy=false;}
+    }
+    setTimeout(pollExecution,0);
+    setInterval(pollExecution,1000);
   }
 
   function buildTrace(card) {
