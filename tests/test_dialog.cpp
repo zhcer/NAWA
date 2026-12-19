@@ -3,6 +3,7 @@
  * @brief 用本地模型替身验证对话记忆、执行边界和调试接口
  * @date 2026-12-17
  */
+#include "nawa/audio/wake_runtime.h"
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -113,6 +114,26 @@ bool testLocalMemory() {
 }
 
 int main() {
+    {
+        nawa::WakeRuntime runtime;
+        runtime.echo=true;
+        runtime.proactive=true;
+        runtime.gazeWake=true;
+        runtime.observePresence(false,false,1000);
+        runtime.observePresence(true,true,62000);
+        runtime.observePresence(true,true,63000);
+        if (runtime.returnEvent!=62000 || runtime.gazeUntil!=65000) return 1;
+        runtime.playbackEnd=10000;
+        if (!runtime.overlap(8800) || runtime.overlap(11000)) return 1;
+        runtime.speaking=true;
+        std::vector<int16_t> pcm(1600);
+        std::vector<float> mic(320);
+        for(int i=0;i<1600;++i) pcm[i]=static_cast<int16_t>(((i/4)*7919)%20000-10000);
+        for(int i=0;i<320;++i) mic[i]=pcm[800+i]/65536.f;
+        runtime.render(pcm.data(),1600,16000);
+        runtime.cancel(mic.data(),320);
+        if (runtime.echoes!=1 || std::any_of(mic.begin(),mic.end(),[](float v){return std::abs(v)>0.001f;})) return 1;
+    }
 #ifdef _MSC_VER
     _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
     _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);

@@ -2,6 +2,7 @@
  * @file workspace_tools.cpp
  * @brief Windows 工作区列出、读取和创建文本文件
  */
+#include "nawa/audio/wake_runtime.h"
 #include "nawa/workspace/workspace_tools.h"
 #include "nawa/workspace/workspace_journal.h"
 #include "nawa/workspace/adapter.h"
@@ -338,6 +339,24 @@ Json discover(const WorkspaceConfig& stCfg,const std::string& sName,const Json& 
 #include "plugins/browser.inc"
 #include "plugins/office.inc"
 
+/// 只返回本次调度后完成的观察。
+Json observe(const WorkspaceConfig&,const std::string& name,const Json& args) {
+    if (!args.empty()) return {{"ok",false},{"error","invalid_arguments"}};
+    auto& r=wakeRuntime();
+    const bool objects=name=="perception.objects";
+    std::unique_lock<std::mutex> guard(r.visual);
+    auto& demand=objects?r.needObjects:r.needFace;
+    const auto& seq=objects?r.objectSeq:r.faceSeq;
+    const auto previous=seq;
+    demand=true;
+    if (!r.updated.wait_for(guard,std::chrono::milliseconds(2200),[&]{return previous!=seq;})) {
+        demand=false;
+        return {{"ok",false},{"error","no_fresh_frame"}};
+    }
+    if (objects) return {{"ok",true},{"counts",r.objects}};
+    return {{"ok",true},{"visible",r.visible},{"gaze",r.gaze},{"expression",r.expression}};
+}
+
 Registry buildRegistry(const WorkspaceConfig& stCfg) {
     Registry registry;
     if (!stCfg.m_bEnabled) { return registry; }
@@ -347,6 +366,10 @@ Registry buildRegistry(const WorkspaceConfig& stCfg) {
         const auto it = plugins.find(id);
         if (it != plugins.end()) { it->second(registry); }
     }
+    if (wakeRuntime().adaptive) {
+        registry.emplace("perception.objects",Capability{"perception","摄像头实时目标类别和数量 {}，非完整画面理解",observe});
+        registry.emplace("perception.face",Capability{"perception","摄像头人脸可见性、视线和表情估计 {}",observe});
+    }
     registry.emplace("capability.list",Capability{"capability","刷新能力索引 {}",discover});
     registry.emplace("capability.describe",Capability{"capability","查询工具 {groups:[组名,...]}",discover});
     if (!stCfg.m_vecApplications.empty()) {
@@ -354,7 +377,7 @@ Registry buildRegistry(const WorkspaceConfig& stCfg) {
     }
     if (stCfg.m_bDesktopEnabled) { registry.emplace("desktop.windows",Capability{"desktop","列可见窗口 {}",executeAdapter}); }
     if (stCfg.m_bDesktopEnabled) { registry.emplace("desktop.inspect",Capability{"desktop","控件树 {window,offset?} 返回 snapshot 和节点 id",executeAdapter}); }
-    if (stCfg.m_bDesktopEnabled) { registry.emplace("desktop.action",Capability{"desktop","{window,snapshot,id,offset?,op:invoke|select|toggle|set_value|focus,value?} 仅用最新观察，后续重新检查",executeAdapter,true}); }
+    if (stCfg.m_bDesktopEnabled) { registry.emplace("desktop.action",Capability{"desktop","{window,snapshot,id,offset?,op:invoke|select|toggle|set_value|focus|enter,value?} 仅用最新节点 ops。set_value 仅填值，enter 在前台目标控件按回车，执行后重新观察",executeAdapter,true}); }
     if (stCfg.m_bDesktopEnabled && stCfg.m_bVisionEnabled) { registry.emplace("desktop.capture",Capability{"desktop","前台窗口局部图 {window,x,y,w,h} 像素，最大640x480",executeAdapter}); }
     if (stCfg.m_bDesktopEnabled && stCfg.m_bVisionEnabled) { registry.emplace("desktop.input",Capability{"desktop","{window,x,y,w,h,frame,op:click|drag|wheel|type|key,px?,py?,tx?,ty?,value?} 图内坐标，key用pywinauto格式",executeAdapter,true}); }
     registry.emplace("routine.list",Capability{"routine","读取本地经验索引 {}，需要沿用习惯时查阅",executeAdapter});

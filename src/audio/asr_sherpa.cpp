@@ -5,9 +5,12 @@
  * @details VAD 与识别器均用 sherpa 的 C API；SenseVoice 自带 lang/emotion/event 标签
  */
 // [AI-BEGIN]
+#include "nawa/audio/wake_runtime.h"
 #include "nawa/audio/ispeech_recognizer.h"
 
 #include <chrono>
+#include <filesystem>
+#include <numeric>
 #include <cstring>
 #include <string>
 
@@ -70,6 +73,8 @@ public:
      * @return 无
      */
     ~SherpaRecognizer() override {
+        if (m_kws) SherpaOnnxDestroyKeywordSpotter(m_kws);
+        if (m_voice) SherpaOnnxDestroySpeakerEmbeddingExtractor(m_voice);
         if (nullptr != m_pAsr) {
             SherpaOnnxDestroyOfflineRecognizer(m_pAsr);
             m_pAsr = nullptr;
@@ -94,6 +99,10 @@ public:
         SherpaOnnxOfflineRecognizerConfig stAsrCfg;
 
         do {
+            if (stAsr.m_bLiveInput && stAsr.m_bWake && !initWake(stAsr)) {
+                sErr="wake or speaker model unavailable; check asr paths and 16k reference";
+                break;
+            }
             m_sVadModel = stVad.m_sModel;
             m_sModelPath = stAsr.m_sModel;
             m_sTokensPath = stAsr.m_sTokens;
@@ -157,8 +166,12 @@ public:
         if (nullptr == m_pVad || nullptr == m_pAsr || nullptr == pSamples || 0 >= s32Count) {
             return s32Ret;
         }
+        m_total+=s32Count;
         m_s64TsMs = s64TsMs;
-        SherpaOnnxVoiceActivityDetectorAcceptWaveform(m_pVad, pSamples, s32Count);
+        {
+            ModelCall vad(wakeRuntime().vad,"音频分帧");
+            SherpaOnnxVoiceActivityDetectorAcceptWaveform(m_pVad, pSamples, s32Count);
+        }
         s32Ret = drainSegments();
         return s32Ret;
     }
@@ -222,6 +235,14 @@ private:
             if (nullptr == pSeg) {
                 break;
             }
+            stUtt=Utterance();
+            const int64_t end=m_s64TsMs-std::max<int64_t>(0,m_total-pSeg->start-pSeg->n)*1000/16000;
+            stUtt.m_bAdmitted=m_kws!=nullptr;
+            if (m_kws && !admit(pSeg->samples,pSeg->n,end,stUtt.m_bKeyword)) {
+                SherpaOnnxDestroySpeechSegment(pSeg);
+                SherpaOnnxVoiceActivityDetectorPop(m_pVad);
+                continue;
+            }
             pStream = SherpaOnnxCreateOfflineStream(m_pAsr);
             if (nullptr == pStream) {
                 SherpaOnnxDestroySpeechSegment(pSeg);
@@ -231,11 +252,12 @@ private:
             {
                 std::chrono::steady_clock::time_point tpBegin = std::chrono::steady_clock::now();
 
+                ModelCall asr(wakeRuntime().asr,stUtt.m_bKeyword?"唤醒命中":m_kws?"会话或联合唤醒":"常规转写");
                 SherpaOnnxAcceptWaveformOffline(pStream, m_s32SampleRate, pSeg->samples, pSeg->n);
                 SherpaOnnxDecodeOfflineStream(m_pAsr, pStream);
                 pResult = SherpaOnnxGetOfflineStreamResult(pStream);
                 stUtt.m_s32Samples = pSeg->n;
-                stUtt.m_s64TsMs = m_s64TsMs;
+                stUtt.m_s64TsMs = end;
                 stUtt.m_s32LatencyMs = static_cast<int32_t>(
                     std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now() - tpBegin)
@@ -255,6 +277,7 @@ private:
             pSeg = nullptr;
             SherpaOnnxVoiceActivityDetectorPop(m_pVad);
             ++s32Ret;
+            if (stUtt.m_bKeyword && stUtt.m_sText.empty()) stUtt.m_sText=m_keyword;
             if (false == stUtt.m_sText.empty()) {
                 logMessage(LogLevel::NAWA_LOG_LEVEL_INFO, "[asr] \"%s\" (%d samples, %d ms)",
                            stUtt.m_sText.c_str(), stUtt.m_s32Samples, stUtt.m_s32LatencyMs);
@@ -277,6 +300,115 @@ private:
     std::string m_sModelPath;
     std::string m_sTokensPath;
     std::string m_sLang;
+    std::string m_keyword;
+    int64_t m_total=0;
+    const SherpaOnnxKeywordSpotter* m_kws=nullptr;
+    const SherpaOnnxSpeakerEmbeddingExtractor* m_voice=nullptr;
+    std::vector<float> m_reference;
+    float m_threshold=0.55f;
+
+    std::vector<float> embedding(const float* samples,int count) {
+        std::vector<float> out;
+        const auto* stream=SherpaOnnxSpeakerEmbeddingExtractorCreateStream(m_voice);
+        if(!stream) return out;
+        SherpaOnnxOnlineStreamAcceptWaveform(stream,16000,samples,count);
+        SherpaOnnxOnlineStreamInputFinished(stream);
+        if(SherpaOnnxSpeakerEmbeddingExtractorIsReady(m_voice,stream)) {
+            auto data=SherpaOnnxSpeakerEmbeddingExtractorComputeEmbedding(m_voice,stream);
+            if(data) {
+                out.assign(data,data+SherpaOnnxSpeakerEmbeddingExtractorDim(m_voice));
+                SherpaOnnxSpeakerEmbeddingExtractorDestroyEmbedding(data);
+                const float norm=std::sqrt(std::inner_product(out.begin(),out.end(),out.begin(),0.f));
+                if(norm>0) {for(auto& v:out) v/=norm;} else out.clear();
+            }
+        }
+        SherpaOnnxDestroyOnlineStream(stream);
+        return out;
+    }
+
+    bool initWake(const AsrConfig& cfg) {
+        const auto dir=cfg.m_sKwsDir+"/";
+        const auto enc=dir+"encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx";
+        const auto dec=dir+"decoder-epoch-12-avg-2-chunk-16-left-64.onnx";
+        const auto join=dir+"joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx";
+        const auto tokens=dir+"tokens.txt";
+        for(const auto& file:{enc,dec,join,tokens}) {
+            if(!std::filesystem::is_regular_file(std::filesystem::u8path(file))) return false;
+        }
+        if(cfg.m_sKeywords.empty() || cfg.m_f32SpeakerThreshold<0.f || cfg.m_f32SpeakerThreshold>1.f) return false;
+        SherpaOnnxKeywordSpotterConfig k{};
+        k.feat_config.sample_rate=16000;
+        k.feat_config.feature_dim=80;
+        k.model_config.transducer.encoder=enc.c_str();
+        k.model_config.transducer.decoder=dec.c_str();
+        k.model_config.transducer.joiner=join.c_str();
+        k.model_config.tokens=tokens.c_str();
+        k.model_config.provider="cpu";
+        k.model_config.num_threads=1;
+        k.max_active_paths=4;
+        k.keywords_score=3;
+        k.keywords_threshold=0.15f;
+        k.num_trailing_blanks=1;
+        k.keywords_buf=cfg.m_sKeywords.c_str();
+        k.keywords_buf_size=static_cast<int>(cfg.m_sKeywords.size());
+        m_kws=SherpaOnnxCreateKeywordSpotter(&k);
+        if(!m_kws) return false;
+        if(!cfg.m_sSpeakerReference.empty()) {
+            if(!std::filesystem::is_regular_file(std::filesystem::u8path(cfg.m_sSpeakerModel))) return false;
+            SherpaOnnxSpeakerEmbeddingExtractorConfig model{};
+            model.model=cfg.m_sSpeakerModel.c_str();
+            model.num_threads=1;
+            model.provider="cpu";
+            m_voice=SherpaOnnxCreateSpeakerEmbeddingExtractor(&model);
+            if(!m_voice) return false;
+            const auto* wave=SherpaOnnxReadWave(cfg.m_sSpeakerReference.c_str());
+            if(!wave) return false;
+            if(wave->sample_rate==16000) m_reference=embedding(wave->samples,wave->num_samples);
+            SherpaOnnxFreeWave(wave);
+            if(m_reference.empty()) return false;
+            m_threshold=cfg.m_f32SpeakerThreshold;
+        }
+        wakeRuntime().ready=true;
+        return true;
+    }
+
+    bool admit(const float* samples,int n,int64_t end,bool& keyword) {
+        auto& state=wakeRuntime();
+        const int64_t begin=end-n*1000LL/16000;
+        const bool gaze=m_voice && state.gazeWake && state.gazeUntil>=end;
+        const auto expires=state.until.load();
+        if(state.overlap(begin) || (!gaze && (expires<=begin || expires==0))) {
+            ModelCall kws(state.kws,state.overlap(begin)?"播报期间检测打断":"待机语音");
+            auto* stream=SherpaOnnxCreateKeywordStream(m_kws);
+            if(!stream) return false;
+            SherpaOnnxOnlineStreamAcceptWaveform(stream,16000,samples,n);
+            static const float tail[9600]={};
+            SherpaOnnxOnlineStreamAcceptWaveform(stream,16000,tail,9600);
+            bool hit=false;
+            while(!hit && SherpaOnnxIsKeywordStreamReady(m_kws,stream)) {
+                SherpaOnnxDecodeKeywordStream(m_kws,stream);
+                auto* result=SherpaOnnxGetKeywordResult(m_kws,stream);
+                hit=result && result->keyword && result->keyword[0];
+                if(hit) m_keyword=result->keyword;
+                if(result) SherpaOnnxDestroyKeywordResult(result);
+            }
+            SherpaOnnxDestroyOnlineStream(stream);
+            if(!hit) return false;
+            keyword=true;
+            ++state.hits;
+        }
+        if(m_voice) {
+            ModelCall speaker(state.speaker,"注册声纹核验");
+            const auto v=embedding(samples,n);
+            if(v.size()!=m_reference.size() ||
+               std::inner_product(v.begin(),v.end(),m_reference.begin(),0.f)<m_threshold) {
+                ++state.denied;
+                return false;
+            }
+        }
+        return true;
+    }
+
     int32_t m_s32SampleRate = 16000;
     int64_t m_s64TsMs = 0;
 };

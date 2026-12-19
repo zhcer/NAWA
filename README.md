@@ -613,3 +613,5 @@ python scripts\verify_parity.py --dir C:\deps\parity
 * **新增上报通道**：实现 `IHttpClient`（换传输）或 `IReporter`（换语义）。
 * **关闭音频**：`-DNAWA_WITH_AUDIO=OFF`，不链 sherpa-onnx，也不需要 ASR 模型；
   上下文槽位与 JSON 里的 `audio_events` 字段已就绪。
+
+唤醒词、连续会话、声纹和按需视觉配置见[唤醒与模型调度](docs/wake-runtime.md)。

@@ -4,6 +4,7 @@
  * @date 2026-12-06
  * @details 所有写操作只落到 RuntimeTunables 与 CommandQueue，不改动 AppConfig 本体
  */
+#include "nawa/audio/wake_runtime.h"
 #include "nawa/control/control_api.h"
 
 #include <algorithm>
@@ -1691,6 +1692,27 @@ void registerControlRoutes(httplib::Server& stServer, ControlContext& stCtx) {
     stServer.Post("/api/memory", fnMemory);
     stServer.Get("/", [](const httplib::Request&, httplib::Response& stRes) {
         stRes.set_content(getConsoleHtml(), "text/html; charset=utf-8");
+    });
+    stServer.Get("/api/runtime/models", [&stCtx](const httplib::Request& req, httplib::Response& res) {
+        if (!allowMemoryAccess(req)) {res.status=403; return;}
+        auto& r=wakeRuntime();
+        const auto remaining=std::max<int64_t>(0,r.until.load()-r.now());
+        const char* phase=r.speaking?"播报":r.listening?"检测到语音":
+            stCtx.m_pDialog && !stCtx.m_pDialog->activeWorkspaceTask().empty()?"执行":
+            stCtx.m_pDialog && stCtx.m_pDialog->busy()?"对话":remaining?"连续交互":"待机";
+        Json out={{"phase",phase},{"strict",r.enabled},{"kws_ready",r.ready.load()},
+            {"remaining_ms",remaining},{"adaptive",r.adaptive},{"hits",r.hits.load()},
+            {"echo_blocks",r.echoes.load()},{"speaker_rejected",r.denied.load()},
+            {"audio_ready",r.audioReady.load()}};
+        const auto append=[&](const char* key,const ModelMeter& m) {
+            out["calls"][key]=m.load();
+            out["details"][key]={{"active",m.active>0},{"reason",m.reason.load()},{"last_us",m.micros.load()}};
+        };
+        append("VAD",r.vad); append("KWS",r.kws); append("ASR",r.asr);
+        append("声纹",r.speaker); append("人脸",r.face); append("表情",r.emotion);
+        append("YOLO",r.det); append("LLM",r.llm); append("TTS",r.tts);
+        res.set_header("Cache-Control","no-store");
+        res.set_content(out.dump(),getContentType());
     });
     stServer.Get("/api/stats", [&stCtx](const httplib::Request&, httplib::Response& stRes) {
         stRes.set_content(handleStats(stCtx), getContentType());

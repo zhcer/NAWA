@@ -5,6 +5,7 @@
  * @details 单线程串行：历史在对话线程内独占，无需加锁；LLM 与 TTS 均在此线程阻塞
  */
 // [AI-BEGIN]
+#include "nawa/audio/wake_runtime.h"
 #include "nawa/dialog/dialog_engine.h"
 
 #include <algorithm>
@@ -38,6 +39,8 @@ namespace {
  * @brief 待执行的回合
  */
 struct TurnJob {
+    bool m_bPresenceEvent=false;
+    bool m_bKeyword=false;
     PersonSnapshot m_stSnap;
     int64_t m_s64NowMs = 0;
     std::string m_sUserText;
@@ -171,9 +174,10 @@ public:
      * @return true 已受理
      */
     bool submit(const PersonSnapshot& stSnap, int64_t s64NowMs,
-                const std::string& sUserText) override {
+                const std::string& sUserText, bool bKeyword) override {
         bool bRet = false;
         TurnJob stJob;
+        stJob.m_bKeyword=bKeyword;
 
         do {
             {
@@ -507,6 +511,18 @@ private:
                     bHasJob = true;
                 }
             }
+            if (!bHasJob && wakeRuntime().proactive) {
+                auto& runtime=wakeRuntime();
+                const auto event=runtime.returnEvent.exchange(0);
+                if (event>0 && runtime.now()-event<5000 && !runtime.awake() && !runtime.listening) {
+                    stJob=TurnJob();
+                    stJob.m_s64NowMs=runtime.now();
+                    stJob.m_bPresenceEvent=true;
+                    stJob.m_u64ActionEpoch=m_u64ActionEpoch.load();
+                    stJob.m_sUserText=R"({"event":"presence_returned"})";
+                    bHasJob=true;
+                }
+            }
             if (!bHasJob) {
                 continue;
             }
@@ -514,7 +530,9 @@ private:
             if (false == bHasInit || true == m_bTtsDirty.load()) {
                 initTts(bHasInit);
             }
+            const bool voiceSession=wakeRuntime().awake() && !stJob.m_bPresenceEvent && stJob.m_sScheduleId.empty();
             runTurn(stJob);
+            if (voiceSession) wakeRuntime().renew();
             m_bBusy = false;
         }
         m_bBusy = false;
@@ -886,11 +904,12 @@ private:
             if (bUnknown) { jAudit["effect"] = "unknown"; }
             jSteps.push_back(std::move(jAudit));
             if (bUnknown) {
-                saveWorkspaceTask(m_stCfg.m_stWorkspace,sTaskId,"incomplete",jSteps,
+                const bool saved = saveWorkspaceTask(m_stCfg.m_stWorkspace,sTaskId,"incomplete",jSteps,
                                   {{"tool",it->m_sName},{"args",jAuditArgs},{"effect","unknown"}});
                 stIntent = IntentResult();
                 stIntent.m_stIntent.m_sReply = "操作结果尚未确认，任务已暂停。";
-                stIntent.m_vecWarnings.push_back("workspace_checkpoint_failed");
+                stIntent.m_bOk = true;
+                stIntent.m_vecWarnings.push_back(saved ? "workspace_dispatch_unknown" : "workspace_checkpoint_failed");
                 break;
             }
             if (!saveWorkspaceTask(m_stCfg.m_stWorkspace, sTaskId, "running", jSteps, nullptr)) {
@@ -964,7 +983,9 @@ private:
             stIntent.m_stIntent.m_enAct = EIntentAct::NAWA_ACT_NOOP;
             stIntent.m_vecWarnings.push_back("workspace_cancelled");
         }
-        if (!sTaskId.empty() && std::find(stIntent.m_vecWarnings.begin(), stIntent.m_vecWarnings.end(),
+        if (!sTaskId.empty() &&
+            std::find(stIntent.m_vecWarnings.begin(),stIntent.m_vecWarnings.end(),"workspace_dispatch_unknown") == stIntent.m_vecWarnings.end() &&
+            std::find(stIntent.m_vecWarnings.begin(), stIntent.m_vecWarnings.end(),
                                         "workspace_checkpoint_failed") == stIntent.m_vecWarnings.end()) {
             const auto jFinal = nlohmann::json::parse(stripJsonFence(stResponse.m_sContent), nullptr, false);
             const bool bComplete = jFinal.is_object() && jFinal.contains("workspace_outcome") &&
@@ -1016,6 +1037,14 @@ private:
             u64Epoch = m_u64Epoch;
         }
         stReq.m_vecMessages = previewPrompt(stJob.m_stSnap, stJob.m_s64NowMs, stJob.m_sUserText);
+        if(stJob.m_bKeyword) {
+            stReq.m_vecMessages.front().m_sContent +=
+                "\n本轮本地声学模型检测到用户在呼唤你的名字，转写可能为近音或其他语言。请结合原句自行判断用户需求。";
+        }
+        if(stJob.m_bPresenceEvent) {
+            stReq.m_vecMessages.front().m_sContent +=
+                "\n这是设备的在场事件，身份未知。自行判断是否适合简短问候。只允许 answer 或 noop，plan 为空，不修改记忆。";
+        }
         {
             std::lock_guard<std::mutex> stLock(m_muHist);
             if (u64Epoch == m_u64Epoch) {
@@ -1029,7 +1058,13 @@ private:
                        stRes.m_sError.c_str());
         } else {
             stIntentRes = decideWorkspace(stReq, stResp, m_stCfg.m_stWorkspace.m_bEnabled);
-            if (m_stCfg.m_stWorkspace.m_bEnabled) {
+            if (stJob.m_bPresenceEvent) {
+                if (!stIntentRes.m_bOk || stIntentRes.m_stIntent.m_enAct!=EIntentAct::NAWA_ACT_ANSWER ||
+                    !stIntentRes.m_stIntent.m_vecPlan.empty() || wakeRuntime().listening) {
+                    stIntentRes.m_stIntent=Intent();
+                    stIntentRes.m_stIntent.m_enAct=EIntentAct::NAWA_ACT_NOOP;
+                }
+            } else if (m_stCfg.m_stWorkspace.m_bEnabled) {
                 s64ToolMs += runWorkspace(stJob, stReq, stResp, stIntentRes, jWorkspaceSteps, sWorkspaceTaskId);
             }
             if (!stIntentRes.m_bOk) {
@@ -1041,7 +1076,7 @@ private:
                 stIntentRes.m_stIntent.m_enAct = EIntentAct::NAWA_ACT_NOOP;
                 stIntentRes.m_vecWarnings.push_back("superseded_by_stop");
             }
-            if (jWorkspaceSteps.empty() && stIntentRes.m_bOk &&
+            if (!stJob.m_bPresenceEvent && jWorkspaceSteps.empty() && stIntentRes.m_bOk &&
                 EIntentAct::NAWA_ACT_ANSWER == stIntentRes.m_stIntent.m_enAct &&
                 stIntentRes.m_stIntent.m_vecPlan.empty() &&
                 stJob.m_u64ActionEpoch == m_u64ActionEpoch.load()) {
@@ -1120,6 +1155,7 @@ private:
             }
         }
         jTrace = describe(stResp, stIntentRes);
+        jTrace["wake_keyword"] = stJob.m_bKeyword;
         jTrace["user"] = stJob.m_sUserText;
         jTrace["ts_ms"] = stJob.m_s64NowMs;
         jTrace["llm_ms"] = stResp.m_bOk ? stRes.m_s32LatencyMs : stResp.m_s32LatencyMs;

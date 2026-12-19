@@ -5,6 +5,7 @@
  * @details 同一阶段实例会被多帧并发调用，阶段内需串行化状态
  */
 // [AI-BEGIN]
+#include "nawa/audio/wake_runtime.h"
 #include "nawa/pipeline/stage.h"
 
 #include <chrono>
@@ -170,6 +171,11 @@ public:
                 break;
             }
 
+            auto& runtime=wakeRuntime();
+            if (runtime.adaptive && !runtime.needObjects.load()) {
+                m_vecLast.clear();
+                break;
+            }
             // 热改参数每帧现读，nullptr 时退回构造期取值
             s32EveryN = (nullptr != m_pTune) ? m_pTune->m_s32EveryN.load() : m_s32EveryN;
             if (1 > s32EveryN) {
@@ -190,6 +196,7 @@ public:
                 break;
             }
 
+            ModelCall det(runtime.det,runtime.needObjects?"观察请求":"常规采样");
             tpPre = now();
             s64PreNs = toNs(tpPre);
             if (false == m_stPre.letterbox(stCtx.m_spImage->getView(), stPreOut, sErr)) {
@@ -223,12 +230,21 @@ public:
             // 多目标关联：给每个目标稳定 ID 与独立计时，供叠加框与报文使用
             m_tracker.update(vecDets, static_cast<double>(toNs(stCtx.m_tpCapture)) / 1e9);
 
-            if (nullptr != m_pStats) {
+            if (nullptr != m_pStats || runtime.needObjects) {
                 for (const auto& stDet : vecDets) {
                     mapPerClass[(true == stDet.m_sLabel.empty())
                                     ? ("class_" + std::to_string(stDet.m_s32ClassId))
                                     : stDet.m_sLabel] += 1;
                 }
+                if (runtime.needObjects) {
+                    std::lock_guard<std::mutex> guard(runtime.visual);
+                    runtime.objects=mapPerClass;
+                    ++runtime.objectSeq;
+                    runtime.needObjects=false;
+                    runtime.updated.notify_all();
+                }
+            }
+            if (m_pStats) {
                 m_pStats->setDetectTiming(d64PreMs, d64InferMs, d64PostMs);
                 m_pStats->setDetections(vecDets.size(), mapPerClass);
             }

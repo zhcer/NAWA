@@ -5,6 +5,7 @@
  * @details 退出顺序有硬约束：先停线程池再关 Media Foundation 源
  */
 // [AI-BEGIN]
+#include "nawa/audio/wake_runtime.h"
 #include <windows.h>
 
 #include <objbase.h>
@@ -56,9 +57,7 @@ namespace {
 
 std::atomic<bool> g_bStop{false};
 
-/// 自回声保护窗口：TTS 结束后这段时间内用内容判别区分回声与插话
-/// 需要覆盖 VAD 的 min_silence_ms(500) + 余量
-constexpr int64_t kSelfEchoGuardMs = 1500;
+
 /// 剥掉自己的声音后，至少要有这么多「实义字」才算用户真的在说话。
 /// ASR 对扬声器播放会幻觉出通顺短句，剥完常只剩 2~4 个字（"问我"/"懂想"），
 /// 这类碎片提交给 LLM 只会得到更短的回复、进而被再次误判，形成自言自语死循环
@@ -146,6 +145,9 @@ int32_t resolveInteractionPaths(nawa::AppConfig& stCfg,
     vecPaths.push_back(&stInt.m_stTts.m_sDecoder);
     vecPaths.push_back(&stInt.m_stTts.m_sReferenceAudio);
     vecPaths.push_back(&stInt.m_stVoiceClone.m_sModelDir);
+    vecPaths.push_back(&stInt.m_stAsr.m_sKwsDir);
+    vecPaths.push_back(&stInt.m_stAsr.m_sSpeakerModel);
+    if (!stInt.m_stAsr.m_sSpeakerReference.empty()) vecPaths.push_back(&stInt.m_stAsr.m_sSpeakerReference);
     vecPaths.push_back(&stInt.m_stAsr.m_sModel);
     vecPaths.push_back(&stInt.m_stAsr.m_sTokens);
     for (std::string* pPath : vecPaths) {
@@ -280,6 +282,7 @@ struct Args {
     bool m_bWorkspaceWorker = false;
     bool m_bWorkspaceOnce = false;
     std::string m_sSay;     // 非空 = 单轮对话模式，不启动采集与推理
+    bool m_bTestWake=false;
     std::string m_sAsrWav;  // 非空 = 离线音频诊断模式（wav 文件）
     std::string m_sCloneWav;  // 非空 = 音色克隆诊断模式（拿现成 wav 克隆）
     std::string m_sTtsText;  // 非空 = 离线合成诊断模式
@@ -418,7 +421,13 @@ int32_t runAsrOnce(const nawa::AppConfig& stCfg, const std::string& sWavPath) {
             break;
         }
         upRecognizer->setUtteranceHandler(
-            [&vecResults](const nawa::Utterance& stUtt) { vecResults.push_back(stUtt); });
+            [&vecResults](const nawa::Utterance& stUtt) {
+                vecResults.push_back(stUtt);
+                if (stUtt.m_bAdmitted) {
+                    auto& runtime=nawa::wakeRuntime();
+                    runtime.until=stUtt.m_s64TsMs+runtime.window;
+                }
+            });
         if (false == upRecognizer->init(stCfg.m_stInteraction.m_stVad,
                                        stCfg.m_stInteraction.m_stAsr, sErr)) {
             std::fprintf(stderr, "asr: init failed: %s\n", sErr.c_str());
@@ -427,12 +436,14 @@ int32_t runAsrOnce(const nawa::AppConfig& stCfg, const std::string& sWavPath) {
         while (s32Offset < static_cast<int32_t>(vecSamples.size())) {
             int32_t s32Count = std::min(s32Chunk, static_cast<int32_t>(vecSamples.size()) - s32Offset);
 
-            upRecognizer->acceptPcm(vecSamples.data() + s32Offset, s32Count, nowMs());
+            const int64_t mediaMs=1000000LL+(s32Offset+s32Count)*1000LL/s32SampleRate;
+            upRecognizer->acceptPcm(vecSamples.data() + s32Offset, s32Count, mediaMs);
             s32Offset += s32Count;
         }
         upRecognizer->flush();
         for (szIdx = 0; szIdx < vecResults.size(); ++szIdx) {
             jItems.push_back({{"text", vecResults[szIdx].m_sText},
+                              {"keyword",vecResults[szIdx].m_bKeyword},
                               {"lang", vecResults[szIdx].m_sLang},
                               {"emotion", vecResults[szIdx].m_sEmotion},
                               {"event", vecResults[szIdx].m_sEvent},
@@ -441,6 +452,9 @@ int32_t runAsrOnce(const nawa::AppConfig& stCfg, const std::string& sWavPath) {
         }
         jOut["file"] = sWavPath;
         jOut["utterances"] = jItems;
+        jOut["kws"]=nawa::wakeRuntime().kws.load();
+        jOut["asr"]=nawa::wakeRuntime().asr.load();
+        jOut["speaker_rejected"]=nawa::wakeRuntime().denied.load();
         std::printf("%s\n", jOut.dump(2).c_str());
         std::fflush(stdout);
         s32Ret = (false == vecResults.empty()) ? 0 : 1;
@@ -992,7 +1006,7 @@ bool parseArgs(int argc, char** argv, Args& stArgs, std::string& sErr) {
                 continue;
             } else if ("--config" == sArg || "--source" == sArg || "--backend" == sArg ||
                 "--report" == sArg || "--seconds" == sArg || "--frames" == sArg ||
-                "--say" == sArg || "--asr" == sArg || "--tts" == sArg || "--tts-out" == sArg ||
+                "--say" == sArg || "--wake-test" == sArg || "--asr" == sArg || "--tts" == sArg || "--tts-out" == sArg ||
                 "--tts-family" == sArg || "--tts-model-dir" == sArg || "--tts-sid" == sArg ||
                 "--tts-speed" == sArg || "--tts-ref" == sArg || "--tts-ref-text" == sArg ||
                 "--clone" == sArg) {
@@ -1012,7 +1026,8 @@ bool parseArgs(int argc, char** argv, Args& stArgs, std::string& sErr) {
                     stArgs.m_sReport = sValue;
                 } else if ("--say" == sArg) {
                     stArgs.m_sSay = sValue;
-                } else if ("--asr" == sArg) {
+                } else if ("--asr" == sArg || "--wake-test" == sArg) {
+                    stArgs.m_bTestWake = "--wake-test" == sArg;
                     stArgs.m_sAsrWav = sValue;
                 } else if ("--tts" == sArg) {
                     stArgs.m_sTtsText = sValue;
@@ -1045,6 +1060,7 @@ bool parseArgs(int argc, char** argv, Args& stArgs, std::string& sErr) {
                     "          [--report http|stdout] [--seconds N] [--frames N]\n"
                     "          [--say \"<text>\"]  单轮对话模式，不启动采集\n"
                     "          [--workspace-worker|--workspace-worker-once]  后台计划队列\n"
+                    "          [--wake-test <file.wav>] 离线唤醒检测与转写诊断\n"
                     "          [--asr <file.wav>] 离线音频诊断：VAD + SenseVoice 识别\n"
                     "          [--tts \"<text>\" [--tts-out <file.wav>]] 离线合成诊断：带 --tts-out 只出 wav 不播放\n"
                     "          [--tts-family <vits|kokoro|matcha|zipvoice>] [--tts-model-dir <dir>] 覆盖 tts 模型（听感 A/B）\n"
@@ -1230,6 +1246,14 @@ int main(int argc, char** argv) {
         // 日志级别必须在 --say/--asr 这些诊断模式之前生效，否则这些模式永远只有 INFO
         nawa::setLogLevel(toLogLevel(stCfg.m_stLogging.m_sLevel));
 
+        auto& wake = nawa::wakeRuntime();
+        const auto& asrCfg=stCfg.m_stInteraction.m_stAsr;
+        wake.enabled=stCfg.m_stInteraction.m_bEnabled && asrCfg.m_bWake;
+        wake.adaptive=stCfg.m_stInteraction.m_bEnabled && asrCfg.m_bAdaptive;
+        wake.echo=asrCfg.m_bEcho;
+        wake.gazeWake=asrCfg.m_bGazeWake && !asrCfg.m_sSpeakerReference.empty();
+        wake.proactive=asrCfg.m_bProactive;
+        wake.window=std::clamp(stCfg.m_stInteraction.m_stAttention.m_s32ConversationWindowMs,0,300000);
         if (stArgs.m_bWorkspaceWorker) {
             s32Ret = runWorkspaceWorker(stCfg, stArgs.m_bWorkspaceOnce);
             break;
@@ -1242,6 +1266,8 @@ int main(int argc, char** argv) {
         }
         // 离线音频诊断：用 wav 文件验证 VAD + 识别链路
         if (false == stArgs.m_sAsrWav.empty()) {
+            stCfg.m_stInteraction.m_stAsr.m_bLiveInput=stArgs.m_bTestWake;
+            if(stArgs.m_bTestWake) stCfg.m_stInteraction.m_stAsr.m_bWake=true;
             s32Ret = runAsrOnce(stCfg, resolveExisting(stArgs.m_sAsrWav, vecRoots));
             break;
         }
@@ -1559,14 +1585,15 @@ int main(int argc, char** argv) {
                             s64ListenOnlyUntil = stPerception.m_s64ListenOnlyUntilMs;
                             sLastBargeText = stPerception.m_sLastBargeText;
                         }
-                        if ((true == bTtsActive || (0 < s64TtsEndMs &&
-                                                    s64Now - s64TtsEndMs < kSelfEchoGuardMs)) &&
+                        const bool overlap = !jPayload.value("explicit",false) && (bTtsActive ||
+                            (s64TtsEndMs>0 && jPayload.value("begin_ms",s64Now) <= s64TtsEndMs+350));
+                        if (overlap &&
                             nullptr != upDialog.get()) {
                             // 上一句的回声常在下一句已经开播后才回来（reply 播完接着播工具提示），
                             // 只比对「当前这句」会把回声当成用户插话，把那句提示打断
                             const std::string sRec = jPayload.value("text", std::string());
                             std::vector<std::string> vecSpoken =
-                                upDialog->recentSpeech(kSelfEchoGuardMs * 2);
+                                upDialog->recentSpeech(30000);
                             float f32Best = -1.0F;
 
                             for (const std::string& sItem : vecSpoken) {
@@ -1584,12 +1611,11 @@ int main(int argc, char** argv) {
                         // 播报中 / 播报刚结束：都要先证明「这段真的是用户在说话」。
                         // ASR 对自己的播放会幻觉出通顺短句（实测"你想问我什么？"），
                         // 与播报文本相似度不高，所以不能只靠相似度，还要看剥完剩多少实义字。
-                        if (true == bTtsActive || (0 < s64TtsEndMs &&
-                                                   s64Now - s64TtsEndMs < kSelfEchoGuardMs)) {
+                        if (overlap) {
                             std::string sRecText = jPayload.value("text", std::string());
                             std::string sNovel;
                             size_t szContent = 0;
-                            bool bCommand = false;
+                            const bool admitted=jPayload.value("admitted",false);
 
                             if (true == nawa::looksLikePureSelfEcho(sRecText, sSpoken)) {
                                 NAWA_LOGI("asr dropped (pure echo): %s", sRecText.c_str());
@@ -1601,10 +1627,10 @@ int main(int argc, char** argv) {
                                 return;
                             }
                             szContent = nawa::countContentCodepoints(sNovel);
-                            bCommand = nawa::isBargeCommand(sNovel);
+
                             // 剥掉自己的声音后只剩 2~4 个字的碎片，多半是幻觉回声，
                             // 提交给 LLM 只会得到更离谱的回复，进而再次被误打断
-                            if (false == bCommand && szContent < kMinBargeChars) {
+                            if (!admitted && szContent < kMinBargeChars) {
                                 NAWA_LOGI("asr dropped (fragment after strip, %zu chars): %s",
                                           szContent, sNovel.c_str());
                                 return;
@@ -1702,7 +1728,9 @@ int main(int argc, char** argv) {
                         }
                         jObs["text"] = sText;
                         jObs["seq"] = u64Seq;
-                        jObs["explicit"] = jPayload.value("explicit", false);
+                        jObs["keyword"] = jPayload.value("keyword",false);
+                        jObs["admitted"] = jPayload.value("admitted",false);
+                        jObs["explicit"] = jPayload.value("explicit", false) || jPayload.value("admitted",false);
                         // 关键：vad 用「这句话说了多久」而不是「此刻是否在说」。
                         // ASR final 到达时说话已结束，若用实时 speaking 计时会立刻归零，
                         // 导致「有文本但分数塌掉」永远进不了 RESPOND。
@@ -1769,6 +1797,9 @@ int main(int argc, char** argv) {
                         bTtsActive = stPerception.m_bTtsActive;
                     }
 
+                    if (stMsg.m_sTopic=="perception") {
+                        nawa::wakeRuntime().observePresence(bFaceVisible,sGaze=="camera",nowMs());
+                    }
                     stObs.m_s64NowMs = (0 != stMsg.m_s64TsMs) ? stMsg.m_s64TsMs : nowMs();
                     // 带文本的观测（ASR final）用句子实际时长；纯视觉观测才用实时计时
                     if (true == jObs.contains("vad_ms")) {
@@ -1834,7 +1865,8 @@ int main(int argc, char** argv) {
                     }
                     // 忙碌时由 DialogEngine 排队（用户插话必须被处理，不能丢）
                     stSnap = upState->snapshot(stObs.m_s64NowMs, 0);
-                    if (true == upDialog->submit(stSnap, stObs.m_s64NowMs, stObs.m_sUttText)) {
+                    if (true == upDialog->submit(stSnap, stObs.m_s64NowMs, stObs.m_sUttText, jObs.value("keyword",false))) {
+                        if (jObs.value("admitted",false)) nawa::wakeRuntime().renew();
                         upState->publish("interaction.dialog_state",
                                          nawa::makeStateString("THINKING", 1.0F, "dialog",
                                                                stObs.m_s64NowMs));
@@ -1867,6 +1899,7 @@ int main(int argc, char** argv) {
                     nawa::OrchestratorMessage stMsg;
 
                     s64LastTurnEndMs = nowMs();
+
                     if (nullptr != upGate.get()) {
                         upGate->onTurnFinished(s64LastTurnEndMs.load());
                     }
@@ -1894,6 +1927,18 @@ int main(int argc, char** argv) {
             upDialog->setTtsStateHandler([&stPerception](bool bActive) {
                 std::lock_guard<std::mutex> stLock(stPerception.m_mu);
 
+                auto& runtime=nawa::wakeRuntime();
+                if (bActive) {
+                    ++runtime.tts.count;
+                    runtime.tts.active=1;
+                    runtime.ttsStart=nowMs();
+                    runtime.tts.reason="语音播报";
+                } else {
+                    runtime.playbackEnd=nowMs();
+                    runtime.tts.active=0;
+                    runtime.tts.micros=(nowMs()-runtime.ttsStart.load())*1000;
+                }
+                runtime.speaking=bActive;
                 stPerception.m_bTtsActive = bActive;
                 if (true == bActive) {
                     NAWA_LOGI("tts: speaking started (gate self_tts active)");
@@ -1937,6 +1982,9 @@ int main(int argc, char** argv) {
                 jPayload["lang"] = stUtt.m_sLang;
                 jPayload["emotion"] = stUtt.m_sEmotion;
                 jPayload["event"] = stUtt.m_sEvent;
+                jPayload["begin_ms"] = stUtt.m_s64TsMs - stUtt.m_s32Samples*1000LL/16000;
+                jPayload["keyword"] = stUtt.m_bKeyword;
+                jPayload["admitted"] = stUtt.m_bAdmitted;
                 jPayload["samples"] = stUtt.m_s32Samples;
                 jPayload["latency_ms"] = stUtt.m_s32LatencyMs;
                 stMsg.m_enKind = nawa::EMsgKind::NAWA_MSG_EVENT;
@@ -2136,7 +2184,16 @@ int main(int argc, char** argv) {
         tpLastStat = tpStart;
         NAWA_LOGI("running (Ctrl+C to stop)");
 
+        bool hotkeyDown=false;
         while (false == g_bStop.load()) {
+            const bool pressed=(GetAsyncKeyState(VK_CONTROL)&0x8000) && (GetAsyncKeyState(VK_MENU)&0x8000) &&
+                (GetAsyncKeyState('N')&0x8000);
+            if (wake.enabled && pressed && !hotkeyDown) {
+                wake.renew();
+                if(upDialog && wake.speaking) upDialog->interrupt();
+                NAWA_LOGI("wake: Ctrl+Alt+N");
+            }
+            hotkeyDown=pressed;
             s64ElapsedSec = std::chrono::duration_cast<std::chrono::seconds>(nawa::now() - tpStart).count();
             if (0 < stArgs.m_s32Seconds && s64ElapsedSec >= stArgs.m_s32Seconds) {
                 break;

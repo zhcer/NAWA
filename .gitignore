@@ -36,3 +36,5 @@ configs/voice/
 # Local long-term memory and backups
 /data/memory/
 /data/workspace/
+/models/kws/
+/models/speaker.onnx

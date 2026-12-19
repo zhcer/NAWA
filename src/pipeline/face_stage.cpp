@@ -5,6 +5,7 @@
  * @details 阶段本身不写状态，符合「中枢是唯一写者」；投递为深拷贝的小 JSON，不进数据面
  */
 // [AI-BEGIN]
+#include "nawa/audio/wake_runtime.h"
 #include <memory>
 #include <mutex>
 #include <string>
@@ -110,6 +111,12 @@ public:
                 0 != (stCtx.m_u64FrameId % static_cast<uint64_t>(m_s32EveryN))) {
                 break;
             }
+            auto& runtime=wakeRuntime();
+            if (runtime.adaptive && !runtime.needFace && !runtime.awake()) {
+                auto next=runtime.nextFace.load();
+                if (nowMs()<next || !runtime.nextFace.compare_exchange_strong(next,nowMs()+1000)) break;
+            }
+            ModelCall face(runtime.face,runtime.needFace?"观察请求":runtime.adaptive && !runtime.awake()?"待机采样":"常规采样");
             if (false == m_upAnalyzer->analyze(stCtx.m_spImage->getView(), stObs, sErr)) {
                 if (false == sErr.empty()) {
                     stCtx.setError("stage '" + m_sId + "': " + sErr);
@@ -117,6 +124,15 @@ public:
                 break;
             }
             s64Ts = nowMs();
+            if (runtime.needFace) {
+                std::lock_guard<std::mutex> guard(runtime.visual);
+                runtime.visible=stObs.m_bFaceVisible;
+                runtime.expression=stObs.m_sEmotion;
+                runtime.gaze=stObs.m_sGaze;
+                ++runtime.faceSeq;
+                runtime.needFace=false;
+                runtime.updated.notify_all();
+            }
             updateHold(stObs);
             if (nullptr == m_pOrch) {
                 break;
@@ -134,7 +150,7 @@ public:
             postBool("person.face_visible", stObs.m_bFaceVisible, s64Ts);
             if (true == stObs.m_bFaceVisible) {
                 postString("person.distance_band", distanceBand(stCtx, stObs), s64Ts);
-                postString("emotion.label", stObs.m_sEmotion, stObs.m_f32EmotionConf, s64Ts);
+                if (!stObs.m_sEmotion.empty()) postString("emotion.label", stObs.m_sEmotion, stObs.m_f32EmotionConf, s64Ts);
                 postNumber("emotion.conf", static_cast<double>(stObs.m_f32EmotionConf), s64Ts);
                 postNumber("emotion.held_ms", static_cast<double>(m_s64HeldMs), s64Ts);
                 postString("face.gaze", stObs.m_sGaze, s64Ts);

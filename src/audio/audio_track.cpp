@@ -4,6 +4,7 @@
  * @date 2026-12-13
  */
 // [AI-BEGIN]
+#include "nawa/audio/wake_runtime.h"
 #include "nawa/audio/audio_track.h"
 
 #include <atomic>
@@ -38,6 +39,10 @@ public:
                 sErr = "audio capture disabled by config";
                 break;
             }
+            if (!stCfg.m_stAsr.m_bEnabled || stCfg.m_stAudio.m_s32SampleRate!=16000) {
+                sErr="ASR disabled or sample rate is not 16000 Hz";
+                break;
+            }
             m_stCb = std::move(stCb);
             m_s32SampleRate = stCfg.m_stAudio.m_s32SampleRate;
             m_upRecognizer = createSpeechRecognizer();
@@ -45,7 +50,9 @@ public:
                 sErr = "speech recognizer unavailable";
                 break;
             }
-            if (false == m_upRecognizer->init(stCfg.m_stVad, stCfg.m_stAsr, sErr)) {
+            auto live=stCfg.m_stAsr;
+            live.m_bLiveInput=true;
+            if (false == m_upRecognizer->init(stCfg.m_stVad, live, sErr)) {
                 break;
             }
             m_upRecognizer->setUtteranceHandler([this](const Utterance& stUtt) {
@@ -66,6 +73,7 @@ public:
                              sErr)) {
                 break;
             }
+            wakeRuntime().audioReady=true;
             bRet = true;
         } while (0);
 
@@ -86,6 +94,9 @@ public:
             m_upCapture.reset();
         }
         m_upRecognizer.reset();
+        wakeRuntime().audioReady=false;
+        wakeRuntime().ready=false;
+        wakeRuntime().listening=false;
         m_bSpeaking = false;
         return;
     }
@@ -129,8 +140,16 @@ private:
         if (true == static_cast<bool>(m_stCb.m_fnPcm)) {
             m_stCb.m_fnPcm(pSamples, s32Count, s64TsMs);
         }
+        auto& wake=wakeRuntime();
+        std::vector<float> filtered;
+        if (wake.echo && wake.overlap(s64TsMs)) {
+            filtered.assign(pSamples,pSamples+s32Count);
+            wake.cancel(filtered.data(),s32Count);
+            pSamples=filtered.data();
+        }
         m_upRecognizer->acceptPcm(pSamples, s32Count, s64TsMs);
         bSpeaking = m_upRecognizer->isSpeaking();
+        wake.listening=bSpeaking;
         if (bSpeaking != m_bSpeaking.load()) {
             m_bSpeaking = bSpeaking;
             logMessage(LogLevel::NAWA_LOG_LEVEL_DEBUG, "[audio] speaking=%d",

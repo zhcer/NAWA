@@ -1,0 +1,45 @@
+# 唤醒和按需推理
+
+## 使用
+
+在 Windows 项目根目录运行以下命令安装声学模型。已有 VAD、SenseVoice、ZipVoice 和视觉模型继续使用原有路径。可选参数 -Speaker 安装声纹网络，安装本身不会建立个人声纹。脚本校验下载文件的 SHA256。
+
+~~~powershell
+./scripts/fetch_wake_models.ps1 -Speaker
+build/nawa_demo.exe --config configs/local.json
+~~~
+
+本机启用严格唤醒。可以说“娜娃，帮我整理今天的工作”，也可按 Ctrl+Alt+N 开启语音会话。快捷键由运行中的主循环检测。默认 30 秒内可连续说话，语音回合完成后重新计时。播报时请带名字插话，或用快捷键停止播报。打字不需要先唤醒。关闭 interaction.audio.enabled 可停用麦克风。
+
+## 配置
+
+以下字段位于 interaction.asr。重启生效。
+
+| 字段 | 作用 |
+|---|---|
+| strict_wake | 启用声学关键词检测。模板为 false，便于未安装模型时使用旧评分模式。启用后若模型加载失败则停用语音并记录错误 |
+| keywords | 用换行分隔的拼音 token 序列和标签，需符合 KWS 词表。旧 attention.wake_names 仅用于评分模式 |
+| kws_dir | 默认 models/kws，使用中文 Zipformer mobile 模型 |
+| speaker_reference | 可选本人清晰的 16 kHz 单声道 WAV 路径，留空不做声纹比对。请放在受忽略的 configs/voice/ 下。启动时提取参考向量，仅保存在进程内 |
+| speaker_model / speaker_threshold | 声纹模型和余弦相似度阈值，默认 0.55。需用本人和其他人的录音校准，不作为身份认证 |
+| gaze_wake | 严格模式配置声纹参考后，可选允许连续两次朝向摄像头且声纹通过时免叫名字。播报重叠段仍需关键词 |
+| echo_cancel | 以 Sherpa 合成器送入 WASAPI 的 PCM 为参考，按块估计延迟和增益，抵消强相关分量。主要处理直达回声，多径、混响及未接入参考的其他播放器仍可能残留 |
+| adaptive_vision | 待机人脸检测约每秒一次，发现人脸后仅在语音会话或明确的观察请求中做表情估计。YOLO 仅由 perception.objects 触发。关闭后按原帧间隔运行 |
+| proactive_return | 默认关闭。连续离开至少 60 秒再出现时，空闲才允许模型决定是否问候，冷却 30 分钟。只允许答复或静默，不派发动作或写入记忆 |
+
+会话时长使用 interaction.attention.conversation_window_ms。待机保留摄像头采集、预览、音频采集和已加载模型，降低推理频率。VAD 保留语音段，断句后 KWS 先检查整段，再决定是否将同段送入 ASR。使用声学命中标记辅助 LLM 理解短句，C++ 不根据转写决定业务动作。超长语音仍受 VAD 分段上限影响。声控打断要等待分段和识别完成。
+
+模型通过能力目录选择 perception.face 或 perception.objects，需开启 interaction.workspace.enabled 和 adaptive_vision。只返回一次新观察的结构化摘要，等待上限 2.2 秒。无可用画面时报告 no_fresh_frame。后台无摄像头的任务无法取得现场画面。启用云模型时，转写及所请求的观察摘要随对话发给模型。
+
+## 调试
+
+实时监控下展开“模型调度”，查看累计次数和每秒调用频次，悬停查看最近耗时、原因。VAD 按输入块计，KWS 按语音段计，TTS 计播报区间，回声处理按相关块计。调用次数为进程内累计，频率不等于 CPU 或 GPU 使用率。接口为 GET /api/runtime/models，只允许本机访问。
+
+~~~powershell
+build/nawa_demo.exe --config configs/local.json --wake-test build/wake16.wav
+python scripts/test_wake_audio.py
+python scripts/test_wake_runtime.py
+ctest --test-dir build --output-on-failure
+~~~
+
+--wake-test 接受 16 kHz WAV，并按文件时间模拟会话，未产生转写时返回码为 1。--asr 保留原始离线转写语义。音频测试临时合成正负样本并检查连续会话和声纹。整机测试需要摄像头、麦克风、扬声器和空闲的本机 18891 端口，会播报检查结果。它使用本地 HTTP 模型替身和临时任务目录，验证调用顺序与返回状态。实际房间噪声、真人插话、不同说话人的错误接受率和错误拒绝率仍需要单独评估。

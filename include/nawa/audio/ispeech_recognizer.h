@@ -26,6 +26,8 @@ struct Utterance {
     std::string m_sEvent;    ///< 音频事件标签（可能为空）
     int32_t m_s32Samples = 0;
     int64_t m_s64TsMs = 0;
+    bool m_bAdmitted = false;
+    bool m_bKeyword = false;
     int32_t m_s32LatencyMs = 0;
 };
 

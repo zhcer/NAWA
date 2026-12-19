@@ -5,6 +5,7 @@
  * @details 请求体按 OpenAI 标准构造；只取 choices[0].message.content，不做流式解析
  */
 // [AI-BEGIN]
+#include "nawa/audio/wake_runtime.h"
 #include "nawa/dialog/illm_client.h"
 
 #include <chrono>
@@ -147,6 +148,7 @@ public:
      * @return 响应
      */
     ChatResponse chat(const ChatRequest& stReq) override {
+        ModelCall llm(wakeRuntime().llm,"对话或工具决策");
         ChatResponse stRet;
         ChatRequest stReal = stReq;
         std::vector<std::pair<std::string, std::string>> vecHeaders;

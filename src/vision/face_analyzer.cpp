@@ -5,6 +5,7 @@
  * @details YuNet 输入拉伸到 NxN（不改宽高比），输出按 stride 分组解码；情绪只取最大人脸
  */
 // [AI-BEGIN]
+#include "nawa/audio/wake_runtime.h"
 #include "nawa/vision/face_analyzer.h"
 
 #include <algorithm>
@@ -279,6 +280,13 @@ public:
                     stBest.m_afKps[szIdx] * ((0 == (szIdx % 2)) ? f32ScaleX : f32ScaleY);
             }
             estimatePose(stOut);
+            auto& runtime=wakeRuntime();
+            if (runtime.adaptive && !runtime.needFace && !runtime.awake()) {
+                stOut.m_sEmotion.clear();
+                bRet=true;
+                break;
+            }
+            ModelCall emotion(runtime.emotion,"检测到人脸");
             bgraCropToGray(stView, stOut, vecGray);
             if (false == vecGray.empty() &&
                 true == m_upEmotion->infer(vecGray.data(), {1, 1, kEmotionSize, kEmotionSize},

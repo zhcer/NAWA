@@ -6,6 +6,7 @@
  *          sherpa 只负责出波形，播放器是本文件内的 WasapiRender
  */
 // [AI-BEGIN]
+#include "nawa/audio/wake_runtime.h"
 #include "nawa/dialog/itts.h"
 
 #include <windows.h>
@@ -638,6 +639,7 @@ public:
                     }
                     std::memcpy(pData, vecPcm.data() + s32Written,
                                 static_cast<size_t>(u32Write) * 2);
+                    wakeRuntime().render(vecPcm.data()+s32Written,u32Write,m_s32SampleRate);
                     m_pRender->ReleaseBuffer(u32Write, 0);
                     s32Written += static_cast<int32_t>(u32Write);
                     u32Avail -= u32Write;
@@ -670,6 +672,7 @@ public:
                     break;
                 }
                 std::memcpy(pData, vecPcm.data() + s32Written, static_cast<size_t>(u32Write) * 2);
+                wakeRuntime().render(vecPcm.data()+s32Written,u32Write,m_s32SampleRate);
                 m_pRender->ReleaseBuffer(u32Write, 0);
                 s32Written += static_cast<int32_t>(u32Write);
             }

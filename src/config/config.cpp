@@ -238,6 +238,16 @@ void parseInteraction(const Json& jNode, InteractionConfig& stCfg) {
         readValue(jNode["vad"], "max_segment_ms", stCfg.m_stVad.m_s32MaxSegmentMs);
     }
     if (jNode.contains("asr")) {
+        readValue(jNode["asr"], "keywords", stCfg.m_stAsr.m_sKeywords);
+        readValue(jNode["asr"], "gaze_wake", stCfg.m_stAsr.m_bGazeWake);
+        readValue(jNode["asr"], "proactive_return", stCfg.m_stAsr.m_bProactive);
+        readValue(jNode["asr"], "strict_wake", stCfg.m_stAsr.m_bWake);
+        readValue(jNode["asr"], "adaptive_vision", stCfg.m_stAsr.m_bAdaptive);
+        readValue(jNode["asr"], "echo_cancel", stCfg.m_stAsr.m_bEcho);
+        readValue(jNode["asr"], "kws_dir", stCfg.m_stAsr.m_sKwsDir);
+        readValue(jNode["asr"], "speaker_model", stCfg.m_stAsr.m_sSpeakerModel);
+        readValue(jNode["asr"], "speaker_reference", stCfg.m_stAsr.m_sSpeakerReference);
+        readValue(jNode["asr"], "speaker_threshold", stCfg.m_stAsr.m_f32SpeakerThreshold);
         readValue(jNode["asr"], "enabled", stCfg.m_stAsr.m_bEnabled);
         readValue(jNode["asr"], "model", stCfg.m_stAsr.m_sModel);
         readValue(jNode["asr"], "tokens", stCfg.m_stAsr.m_sTokens);
@@ -365,6 +375,12 @@ Json interactionToJson(const InteractionConfig& stCfg) {
                    {"min_silence_ms", stCfg.m_stVad.m_s32MinSilenceMs},
                    {"min_speech_ms", stCfg.m_stVad.m_s32MinSpeechMs}};
     jRet["asr"] = {{"enabled", stCfg.m_stAsr.m_bEnabled},
+                   {"strict_wake",stCfg.m_stAsr.m_bWake},
+                   {"echo_cancel",stCfg.m_stAsr.m_bEcho},
+                   {"adaptive_vision",stCfg.m_stAsr.m_bAdaptive},
+                   {"speaker_enabled",!stCfg.m_stAsr.m_sSpeakerReference.empty()},
+                   {"gaze_wake",stCfg.m_stAsr.m_bGazeWake},
+                   {"proactive_return",stCfg.m_stAsr.m_bProactive},
                    {"model", stCfg.m_stAsr.m_sModel},
                    {"tokens", stCfg.m_stAsr.m_sTokens},
                    {"language", stCfg.m_stAsr.m_sLanguage},

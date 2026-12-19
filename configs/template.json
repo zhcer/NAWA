@@ -136,6 +136,16 @@
       "max_segment_ms": 8000
     },
     "asr": {
+      "keywords": "n à w á @nawa\nn ā w ā @nawa\nn à w ā @nawa",
+      "gaze_wake": false,
+      "proactive_return": false,
+      "strict_wake": false,
+      "adaptive_vision": true,
+      "echo_cancel": true,
+      "kws_dir": "models/kws",
+      "speaker_model": "models/speaker.onnx",
+      "speaker_reference": "",
+      "speaker_threshold": 0.55,
       "enabled": true,
       "model": "models/sensevoice.int8.onnx",
       "tokens": "models/sensevoice.tokens.txt",

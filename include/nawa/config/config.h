@@ -156,6 +156,12 @@ struct VadConfig {
 };
 
 struct AsrConfig {
+    bool m_bLiveInput=false;
+    bool m_bGazeWake=false, m_bProactive=false;
+    std::string m_sKeywords="n à w á @nawa\nn ā w ā @nawa\nn à w ā @nawa";
+    bool m_bWake=false, m_bAdaptive=false, m_bEcho=false;
+    std::string m_sKwsDir="models/kws", m_sSpeakerModel="models/speaker.onnx", m_sSpeakerReference;
+    float m_f32SpeakerThreshold=0.55f;
     bool m_bEnabled = true;
     std::string m_sModel = "models/sensevoice.int8.onnx";
     std::string m_sTokens = "models/sensevoice.tokens.txt";

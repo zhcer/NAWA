@@ -35,7 +35,7 @@ $f.Add_Shown({$f.Activate();[Console]::WriteLine($f.Handle.ToInt64())})
         print(call("desktop.action",**params,op="focus"))
         region=dict(window=window,x=0,y=0,w=180,h=100)
         shot=call("desktop.capture",**region)
-        assert shot["ok"] or shot["error"]=="stale_target",shot.get("error")
+        assert shot["ok"] or shot["error"] in ("stale_target","window_not_foreground"),shot.get("error")
         result=call("desktop.action",**params,op="set_value",value="NAWA")
         assert result["ok"],result
         assert call("desktop.action",**params,op="set_value",value="wrong").get("error")=="stale_target"

@@ -80,7 +80,8 @@ def desktop(tool, a):
     rect = win.rectangle()
     identity = [hwnd,win.process_id(),win.window_text(),str(rect)]
     def foreground():
-        require(win32gui.GetForegroundWindow() == hwnd and str(win.rectangle()) == str(rect), "stale_target")
+        require(win32gui.GetForegroundWindow() == hwnd, "window_not_foreground")
+        require(str(win.rectangle()) == str(rect), "stale_target")
     if tool in ("desktop.capture","desktop.input"):
         from PIL import ImageGrab
         foreground()
@@ -138,22 +139,44 @@ def desktop(tool, a):
         node = dict(id=index,role=c.element_info.control_type,enabled=c.is_enabled(),
                     label="" if hidden else c.window_text()[:100],bounds=str(c.rectangle()),
                     automation_id=c.element_info.automation_id[:80],password=bool(hidden))
-        if not hidden:
+        ops = []
+        if not hidden and node["enabled"]:
+            if c.element_info.element.CurrentIsKeyboardFocusable:
+                ops.extend(["focus","enter"])
+            for op,attr in (("invoke","iface_invoke"),("toggle","iface_toggle"),("select","iface_selection_item")):
+                with contextlib.suppress(Exception):
+                    if getattr(c,attr):
+                        ops.append(op)
             with contextlib.suppress(Exception):
-                node["value"] = c.iface_value.CurrentValue[:180]
+                value = c.iface_value
+                node["value"] = value.CurrentValue[:180]
+                if not value.CurrentIsReadOnly:
+                    ops.append("set_value")
+        node["ops"] = ops
         nodes.append(node)
     snapshot = digest([identity,nodes])
     if tool == "desktop.inspect":
-        return dict(nodes=nodes,snapshot=snapshot,total=len(controls),offset=offset)
+        return dict(nodes=nodes,snapshot=snapshot,total=len(controls),offset=offset,
+                    action_help="desktop.action op must be in node.ops. set_value edits only. enter focuses and presses Enter. Inspect again to verify the effect.")
     require(tool == "desktop.action" and a.get("op") in
-            ("invoke","toggle","select","set_value","focus"),"expected_op_invoke_toggle_select_set_value_focus")
+            ("invoke","toggle","select","set_value","focus","enter"),"expected_op_invoke_toggle_select_set_value_focus_enter")
     require("id" in a and "snapshot" in a, "required_id_and_snapshot_from_inspect")
     require(a["op"] != "set_value" or isinstance(a.get("value"),str),"required_string_value")
     index = int(a["id"])
     require(snapshot == a["snapshot"] and offset <= index < offset+len(nodes),"stale_target")
     target = controls[index]
     require(not nodes[index-offset]["password"] and target.is_enabled(),"unavailable_node")
-    if a["op"] == "focus":
+    ops = nodes[index-offset]["ops"]
+    if a["op"] not in ops:
+        return dict(ok=False,effect="rejected",error="unsupported_operation",available_ops=ops)
+    if a["op"] == "enter":
+        foreground()
+        if not target.element_info.element.CurrentHasKeyboardFocus:
+            target.set_focus()
+        foreground()
+        require(target.element_info.element.CurrentHasKeyboardFocus, "focus_not_confirmed")
+        keyboard.send_keys("{ENTER}",pause=0.02)
+    elif a["op"] == "focus":
         win.set_focus()
         target.set_focus()
         foreground()
@@ -185,11 +208,11 @@ def execute(req):
 
 if __name__ == "__main__":
     try:
-        result = json.dumps(dict(ok=True,**execute(json.load(sys.stdin.buffer))))
+        result = json.dumps({"ok":True,**execute(json.load(sys.stdin.buffer))})
         require(len(result)<65535,"reduce_region_or_page")
         print(result)
     except Exception as error:
         reason = str(error)[:200] if isinstance(error,ValueError) else type(error).__name__
-        rejected = reason in {"stale_target","outside_session","unavailable_node","required_string_value",
-                              "expected_op_invoke_toggle_select_set_value_focus","required_id_and_snapshot_from_inspect"}
+        rejected = reason in {"window_not_foreground","focus_not_confirmed","stale_target","outside_session","unavailable_node","required_string_value",
+                              "expected_op_invoke_toggle_select_set_value_focus_enter","required_id_and_snapshot_from_inspect"}
         print(json.dumps(dict(ok=False,error=reason,effect="rejected" if rejected else "unknown")))

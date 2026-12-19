@@ -1000,6 +1000,43 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
     sizer.appendChild(inner);
     scroller.appendChild(sizer);
     card.appendChild(scroller);
+    const models=el('details'), modelTitle=el('summary','trace-head','唤醒与调度'), counts=el('div','trace-head');
+    models.id='model-live';
+    models.style.cssText='flex:none;background:#141b25;cursor:pointer';
+    counts.style.cssText='flex-wrap:wrap;max-height:90px;overflow:auto';
+    models.append(modelTitle,counts);
+    card.append(models);
+    let sample=null, polling=false;
+    async function pollModels() {
+      if(polling || document.hidden || !pane.classList.contains('active')) return;
+      polling=true;
+      try {
+        const data=await api('/api/runtime/models');
+        if(!data.calls) return;
+        const now=performance.now();
+        const mode=data.audio_ready===false?"麦克风未运行":data.strict?(data.kws_ready?'严格唤醒':'唤醒未就绪'):'评分唤醒';
+        modelTitle.textContent=(models.open?'▾ ':'▸ ')+'模型调度 · '+data.phase+' · '+mode+
+          ' · 会话 '+Math.ceil(data.remaining_ms/1000)+'s · 命中 '+data.hits+
+          ' · 回声处理 '+data.echo_blocks+' 块 · 声纹拒绝 '+data.speaker_rejected+
+          (data.adaptive?' · 按需视觉':' · 常规视觉');
+        counts.replaceChildren();
+        for(const [key,value] of Object.entries(data.calls)){
+          const speed=sample?Math.max(0,(value-sample.calls[key])*1000/(now-sample.time)):0;
+          const label=el('span','',key+' '+value+' / '+speed.toFixed(1)+' Hz');
+          const meta=data.details?.[key];
+          if(meta) {
+            label.title=meta.reason+(meta.last_us>=0?' · 最近 '+(meta.last_us/1000).toFixed(2)+' ms':'');
+            label.textContent=(meta.active?'● ':'')+label.textContent;
+          }
+          label.style.color=speed||meta?.active?'#69ddbf':'#a4b4c8';
+          counts.append(label);
+        }
+        sample={time:now,calls:data.calls};
+      }catch(e){modelTitle.textContent='模型调度 · 暂无法读取';counts.replaceChildren();sample=null;}
+      finally{polling=false;}
+    }
+    setTimeout(pollModels,0);
+    setInterval(pollModels,1000);
     buildExecution(card);
     buildTrace(card);
     pane.appendChild(card);
