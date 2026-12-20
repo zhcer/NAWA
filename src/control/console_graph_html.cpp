@@ -1004,7 +1004,26 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
     models.id='model-live';
     models.style.cssText='flex:none;background:#141b25;cursor:pointer';
     counts.style.cssText='flex-wrap:wrap;max-height:90px;overflow:auto';
-    models.append(modelTitle,counts);
+    const speech=el('div'), replay=el('audio'), play=el('button','','回放最近录音');
+    speech.style.cssText='white-space:pre-wrap;overflow:auto;max-height:115px;padding:6px 12px;color:#b9dbff;line-height:1.6;cursor:auto';
+    play.hidden=true;
+    replay.controls=true;
+    replay.hidden=true;
+    play.onclick=()=>{replay.hidden=false;replay.src='/api/runtime/sample.wav?t='+Date.now();replay.play().catch(()=>{});};
+    const compare=el('button','','对比本机模型'), results=el('pre');
+    compare.hidden=true;
+    results.style.cssText='max-height:80px;overflow:auto;white-space:pre-wrap';
+    compare.onclick=async()=>{
+      compare.disabled=true;
+      results.textContent='正在重跑最近一段录音…';
+      try {
+        const response=await fetch('/api/runtime/compare',{method:'POST'});
+        if(!response.ok) throw Error(response.status);
+        results.textContent=(await response.json()).map(r=>r.model+' · '+r.ms+' ms  '+r.text).join('\n');
+      } catch(e) { results.textContent='复核失败 '+e.message; }
+      finally { compare.disabled=false; }
+    };
+    models.append(modelTitle,counts,speech,play,compare,replay,results);
     card.append(models);
     let sample=null, polling=false;
     async function pollModels() {
@@ -1013,6 +1032,13 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
       try {
         const data=await api('/api/runtime/models');
         if(!data.calls) return;
+        compare.hidden=play.hidden=!data.has_sample;
+        const a=data.speech,v=a?.voice_event;
+        speech.textContent=v?[
+          v.event+' · '+(v.keyword||'未命中')+' · '+Math.round(a.samples/16)+' ms'+(a.last_token_ms>=0?' · 末音起点 '+a.last_token_ms+' ms':''),
+          a.backend+' '+(v.lang||'—')+' · '+a.latency_ms+' ms  '+(v.transcript??'—'),
+          a.alternate_ms>=0?'第二模型复核 · '+a.alternate_ms+' ms  '+(v.alternate||'空结果'):'未调用复核'
+        ].join('\n'):'等待语音输入';
         const now=performance.now();
         const mode=data.audio_ready===false?"麦克风未运行":data.strict?(data.kws_ready?'严格唤醒':'唤醒未就绪'):'评分唤醒';
         modelTitle.textContent=(models.open?'▾ ':'▸ ')+'模型调度 · '+data.phase+' · '+mode+
@@ -1229,7 +1255,7 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
         const status=s.waiting?(active?'执行中':'待核对'):effects[s.effect]||(s.ok?'已返回':'失败');
         const btn=el('button',s.waiting&&active?'live':s.ok?'good':'bad',(i+1)+'  '+s.tool);
         btn.append(el('small','',status+(s.elapsed_ms!=null?' · '+s.elapsed_ms+' ms':'')));
-        const fields=[s.tool,status,s.op,s.window!=null?'窗口 '+s.window:'',s.id!=null?'控件 '+s.id:'',
+        const fields=[s.tool,status,s.decision,s.args?JSON.stringify(s.args):null,s.result?JSON.stringify(s.result):null,s.outcome,s.op,s.window!=null?'窗口 '+s.window:'',s.id!=null?'控件 '+s.id:'',
           s.offset!=null?'偏移 '+s.offset:'',s.requested_name,s.error,s.snapshot?'快照 '+s.snapshot.slice(0,10):'',
           s.part_sha256?'文件摘要 '+s.part_sha256.slice(0,12):'',s.task_warnings?.join(' / '),s.finish_reason];
         btn.title=fields.filter(Boolean).join('  ·  ');

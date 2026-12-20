@@ -79,7 +79,8 @@ public:
      * @return true 已受理
      */
     virtual bool submit(const PersonSnapshot& stSnap, int64_t s64NowMs,
-                        const std::string& sUserText, bool bKeyword=false) = 0;
+                        const std::string& sUserText, bool bKeyword=false,
+                        const std::string& voiceEvent={}) = 0;
 
     /**
      * @fn setTurnHandler

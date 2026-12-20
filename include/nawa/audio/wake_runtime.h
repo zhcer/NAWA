@@ -33,6 +33,8 @@ struct ModelCall {
 };
 /// 本机实时音频和推理调度的共享计数器，时间均为 steady_clock 毫秒。
 struct WakeRuntime {
+    std::mutex sampleMutex;
+    std::string lastSpeech, sampleWav;
     static int64_t now() {
         return std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();

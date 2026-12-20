@@ -54,6 +54,36 @@ def digest(obj):
     return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()
 
 
+def applications(tool, a):
+    import os
+    from urllib.parse import urlsplit
+    require("NAWA_DESKTOP_PIDS" not in os.environ, "outside_session")
+    if tool == "app.link":
+        url = a["url"]
+        parsed = urlsplit(url)
+        require(url.startswith("https://") and parsed.hostname and not parsed.username
+                and not any(c.isspace() or c in '"\\' for c in url), "invalid_https_url")
+        if a.get("params"):
+            from urllib.parse import urlencode, urlunsplit
+            require(isinstance(a["params"],dict),"invalid_params")
+            url=urlunsplit(parsed._replace(query="&".join(filter(None,[parsed.query,urlencode(a["params"])]))))
+        os.startfile(url)
+        return dict(effect="dispatched")
+    links = {}
+    for key in ("ProgramData", "APPDATA"):
+        folder = Path(os.environ[key])/"Microsoft/Windows/Start Menu/Programs"
+        for path in folder.rglob("*.lnk"):
+            links[digest(str(path))[:16]] = path
+    if tool == "app.launch":
+        require(a.get("id") in links, "refresh_app_catalog")
+        os.startfile(str(links[a["id"]]))
+        return dict(effect="dispatched")
+    items = [dict(id=k,name=v.stem) for k,v in links.items()
+             if a.get("query","").casefold() in v.stem.casefold()]
+    offset = max(0,int(a.get("offset",0)))
+    return dict(items=items[offset:offset+80],total=len(items))
+
+
 def desktop(tool, a):
     import ctypes
     import contextlib
@@ -62,7 +92,7 @@ def desktop(tool, a):
     ctypes.windll.user32.SetProcessDpiAwarenessContext(-4)
     from pywinauto import Desktop, keyboard, mouse
     lock = win32event.CreateMutex(None, False, "Local\\NawaDesktop")
-    require(win32event.WaitForSingleObject(lock, 0) in (0,128), "desktop_busy")
+    require(win32event.WaitForSingleObject(lock, 2000) in (0,128), "desktop_busy")
     import os
     ui = Desktop(backend="uia")
     # Optional process boundary for isolated desktop sessions.
@@ -70,8 +100,10 @@ def desktop(tool, a):
     allowed = set(map(int,scope.split(","))) if scope is not None else None
     def permitted(w):
         return allowed is None or w.process_id() in allowed
+    if tool in ("app.catalog","app.launch","app.link"):
+        return applications(tool,a)
     if tool == "desktop.windows":
-        windows = [dict(window=w.handle,title=w.window_text()[:120],pid=w.process_id())
+        windows = [dict(window=w.handle,title=w.window_text()[:120],pid=w.process_id(),foreground=w.handle==win32gui.GetForegroundWindow())
                    for w in ui.windows() if w.handle and permitted(w)]
         return dict(windows=windows[:60],total=len(windows))
     hwnd = int(a["window"])
@@ -82,6 +114,15 @@ def desktop(tool, a):
     def foreground():
         require(win32gui.GetForegroundWindow() == hwnd, "window_not_foreground")
         require(str(win.rectangle()) == str(rect), "stale_target")
+    if tool in ("desktop.activate","desktop.shortcut"):
+        require(not os.environ.get("NAWA_DESKTOP_ROLES"), "outside_session")
+        if win32gui.GetForegroundWindow()!=hwnd:
+            win.set_focus()
+        require(win32gui.GetForegroundWindow()==hwnd,"focus_not_confirmed")
+        if tool=="desktop.shortcut":
+            require(isinstance(a.get("keys"),str) and len(a["keys"])<=64,"invalid_keys")
+            keyboard.send_keys(a["keys"],pause=.04)
+        return dict(effect="dispatched",foreground=win32gui.GetForegroundWindow())
     if tool in ("desktop.capture","desktop.input"):
         from PIL import ImageGrab
         foreground()
@@ -127,12 +168,34 @@ def desktop(tool, a):
         else:
             raise ValueError("invalid_operation")
         return dict(effect="dispatched")
-    offset = int(a.get("offset",0))
+    token=str(a.get("snapshot",""))
+    issued_offset=token.partition("-")[0] if "-" in token else 0
+    offset = int(a.get("offset",issued_offset))
     require(offset >= 0,"invalid_offset")
     controls = [win]+win.descendants()
     roles = os.environ.get("NAWA_DESKTOP_ROLES")
     if roles:
         controls = [win]+[c for c in controls[1:] if c.element_info.control_type in roles.split(",")]
+    if tool=="desktop.text":
+        items=[]
+        context=[]
+        query=a.get("query","").casefold()
+        for i,c in enumerate(controls):
+            with contextlib.suppress(Exception):
+                if c.element_info.element.CurrentIsPassword:
+                    continue
+                label=c.window_text().strip()
+                if label and query in label.casefold():
+                    items.append([i,c.element_info.control_type,label[:240]])
+                    if query and len(context)<8 and len(items)>offset:
+                        parent=c.parent()
+                        context.append(dict(id=i,own_class=c.element_info.element.CurrentClassName[:180],
+                            parent_class=parent.element_info.element.CurrentClassName[:180],
+                            parent_role=parent.element_info.control_type))
+        page=items[offset:offset+100]
+        while page and len(json.dumps([page,context]))>60000:
+            page.pop()
+        return dict(items=page,context=context,total=len(items),next_offset=offset+len(page) if offset+len(page)<len(items) else None)
     nodes = []
     for index,c in enumerate(controls[offset:offset+30],offset):
         hidden = c.element_info.element.CurrentIsPassword
@@ -141,6 +204,15 @@ def desktop(tool, a):
                     automation_id=c.element_info.automation_id[:80],password=bool(hidden))
         ops = []
         if not hidden and node["enabled"]:
+            with contextlib.suppress(Exception):
+                node["selected"]=bool(c.iface_selection_item.CurrentIsSelected)
+            with contextlib.suppress(Exception):
+                status=c.element_info.element.CurrentItemStatus
+                if status:
+                    node["status"]=status[:100]
+                cls=c.element_info.element.CurrentClassName
+                if cls:
+                    node["class"]=cls[:180]
             if c.element_info.element.CurrentIsKeyboardFocusable:
                 ops.extend(["focus","enter"])
             for op,attr in (("invoke","iface_invoke"),("toggle","iface_toggle"),("select","iface_selection_item")):
@@ -154,7 +226,7 @@ def desktop(tool, a):
                     ops.append("set_value")
         node["ops"] = ops
         nodes.append(node)
-    snapshot = digest([identity,nodes])
+    snapshot = str(offset)+"-"+digest([identity,nodes])[:24]
     if tool == "desktop.inspect":
         return dict(nodes=nodes,snapshot=snapshot,total=len(controls),offset=offset,
                     action_help="desktop.action op must be in node.ops. set_value edits only. enter focuses and presses Enter. Inspect again to verify the effect.")
@@ -190,7 +262,8 @@ def desktop(tool, a):
                 expected = expected.replace("\r\n","\n").replace("\r","\n")
             require(actual == expected,"readback_mismatch")
             return dict(effect="value_verified")
-        foreground()
+        # UIA patterns address the validated node directly without sending global input.
+        require(win32gui.IsWindow(hwnd) and permitted(target), "stale_target")
         {"invoke":lambda:target.iface_invoke.Invoke(),
          "toggle":lambda:target.iface_toggle.Toggle(),
          "select":lambda:target.iface_selection_item.Select()}[a["op"]]()
@@ -213,6 +286,11 @@ if __name__ == "__main__":
         print(result)
     except Exception as error:
         reason = str(error)[:200] if isinstance(error,ValueError) else type(error).__name__
-        rejected = reason in {"window_not_foreground","focus_not_confirmed","stale_target","outside_session","unavailable_node","required_string_value",
+        rejected = reason in {"invalid_https_url","invalid_params","invalid_keys","refresh_app_catalog","window_not_foreground","focus_not_confirmed","stale_target","outside_session","unavailable_node","required_string_value",
                               "expected_op_invoke_toggle_select_set_value_focus_enter","required_id_and_snapshot_from_inspect"}
-        print(json.dumps(dict(ok=False,error=reason,effect="rejected" if rejected else "unknown")))
+        reply=dict(ok=False,error=reason,effect="rejected" if rejected else "unknown")
+        if reason in ("window_not_foreground","focus_not_confirmed"):
+            reply["constraints"]="Foreground unavailable. Avoid focus, keyboard and mouse retries. app.link opens HTTPS with optional params. desktop.text, inspect and UIA invoke work in background."
+        if reason=="stale_target":
+            reply["constraints"]="Read fresh controls and copy matching snapshot and id. Page offsets are embedded in the snapshot."
+        print(json.dumps(reply))

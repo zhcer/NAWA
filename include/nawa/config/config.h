@@ -169,6 +169,13 @@ struct AsrConfig {
     bool m_bEnabled = true;
     std::string m_sModel = "models/sensevoice.int8.onnx";
     std::string m_sTokens = "models/sensevoice.tokens.txt";
+    std::string m_sVoicePrompt = "wake_word_detected 表示用户只叫了你的名字娜娃，简短自然地回应，只用 answer 或 noop，plan 为空，不操作记忆。voice_request 中 transcript 和 alternate 是同一段语音的候选，keyword 是声学命中。结合语境判断原意，有歧义先确认，别念出字段或描述识别流程。";
+    std::string m_sBackend = "sensevoice";
+    std::string m_sSecondaryModel = "";
+    std::string m_sSecondaryTokens = "";
+    std::vector<std::string> m_vecVocabulary = {};
+    bool m_bCaptureSample = false;
+    int m_s32WakeTailMs = 360;
     std::string m_sLanguage = "auto";
     bool m_bUseItn = true;
     int32_t m_s32Threads = 2;
@@ -282,7 +289,7 @@ struct WorkspaceConfig {
     int32_t m_s32MaxSteps = 12;
     std::string m_sAdapterDirectory = "scripts";
     bool m_bScheduleEnabled = false;
-    std::vector<std::string> m_vecPlugins{"browser","office","git"}; ///< 启用的专业插件
+    std::vector<std::string> m_vecPlugins{}; ///< 启用的专业插件
     std::vector<std::string> m_vecApplications{"notepad.exe","calc.exe"}; ///< 系统应用文件名
     bool m_bDesktopEnabled = false; ///< 允许交互桌面
     bool m_bVisionEnabled = false; ///< 允许发送局部截图

@@ -150,6 +150,8 @@ int32_t resolveInteractionPaths(nawa::AppConfig& stCfg,
     if (!stInt.m_stAsr.m_sSpeakerReference.empty()) vecPaths.push_back(&stInt.m_stAsr.m_sSpeakerReference);
     vecPaths.push_back(&stInt.m_stAsr.m_sModel);
     vecPaths.push_back(&stInt.m_stAsr.m_sTokens);
+    vecPaths.push_back(&stInt.m_stAsr.m_sSecondaryModel);
+    vecPaths.push_back(&stInt.m_stAsr.m_sSecondaryTokens);
     for (std::string* pPath : vecPaths) {
         std::string sResolved;
 
@@ -387,6 +389,15 @@ bool readWavMono16k(const std::string& sPath, std::vector<float>& vecSamples,
     return bRet;
 }
 
+nlohmann::json speechEvent(const nawa::Utterance& stUtt) {
+    nlohmann::json voice={{"event",stUtt.wakeOnly?"wake_word_detected":"voice_request"},
+                          {"keyword",stUtt.keywordLabel},{"lang",stUtt.m_sLang},
+                          {"transcript",stUtt.primary}};
+    if(stUtt.wakeOnly || stUtt.primary.empty()) voice["transcript"]=nullptr;
+    if(!stUtt.alternate.empty()) voice["alternate"]=stUtt.alternate;
+    return voice;
+}
+
 /**
  * @fn runAsrOnce
  * @brief 离线音频诊断：读一个 wav 走完 VAD 断句 + 识别，打印结果
@@ -444,11 +455,24 @@ int32_t runAsrOnce(const nawa::AppConfig& stCfg, const std::string& sWavPath) {
         for (szIdx = 0; szIdx < vecResults.size(); ++szIdx) {
             jItems.push_back({{"text", vecResults[szIdx].m_sText},
                               {"keyword",vecResults[szIdx].m_bKeyword},
+                              {"wake_only",vecResults[szIdx].wakeOnly},
+                              {"voice_event",speechEvent(vecResults[szIdx])},
+                              {"backend",vecResults[szIdx].backend},
+                              {"last_token_ms",vecResults[szIdx].lastTokenMs},
+                              {"alternate",vecResults[szIdx].alternate},
+                              {"alternate_ms",vecResults[szIdx].alternateMs},
                               {"lang", vecResults[szIdx].m_sLang},
                               {"emotion", vecResults[szIdx].m_sEmotion},
                               {"event", vecResults[szIdx].m_sEvent},
                               {"samples", vecResults[szIdx].m_s32Samples},
                               {"latency_ms", vecResults[szIdx].m_s32LatencyMs}});
+        }
+        if(stCfg.m_stInteraction.m_stAsr.m_bCaptureSample) {
+            const auto& wav=nawa::wakeRuntime().sampleWav;
+            for(const auto& result:nawa::compareSpeechSample(stCfg.m_stInteraction.m_stAsr,wav)) {
+                jOut["sample_comparison"].push_back({{"backend",result.backend},{"text",result.m_sText},
+                                                      {"ms",result.m_s32LatencyMs}});
+            }
         }
         jOut["file"] = sWavPath;
         jOut["utterances"] = jItems;
@@ -842,7 +866,7 @@ int32_t runChatOnce(const nawa::AppConfig& stCfg, const std::string& sText) {
         }
         {
             std::unique_lock<std::mutex> stLock(muResult);
-            for (s32Spin = 0; s32Spin < 900 && false == bDone; ++s32Spin) {
+            for (s32Spin = 0; s32Spin < (stCfg.m_stInteraction.m_stWorkspace.m_bEnabled ? 18000 : 900) && false == bDone; ++s32Spin) {
                 cvResult.wait_for(stLock, std::chrono::milliseconds(100));
             }
         }
@@ -1061,7 +1085,7 @@ bool parseArgs(int argc, char** argv, Args& stArgs, std::string& sErr) {
                     "          [--say \"<text>\"]  单轮对话模式，不启动采集\n"
                     "          [--workspace-worker|--workspace-worker-once]  后台计划队列\n"
                     "          [--wake-test <file.wav>] 离线唤醒检测与转写诊断\n"
-                    "          [--asr <file.wav>] 离线音频诊断：VAD + SenseVoice 识别\n"
+                    "          [--asr <file.wav>] 离线音频诊断：VAD + 本地 ASR 识别\n"
                     "          [--tts \"<text>\" [--tts-out <file.wav>]] 离线合成诊断：带 --tts-out 只出 wav 不播放\n"
                     "          [--tts-family <vits|kokoro|matcha|zipvoice>] [--tts-model-dir <dir>] 覆盖 tts 模型（听感 A/B）\n"
                     "          [--tts-sid N] [--tts-speed F] [--tts-ref <wav>] [--tts-ref-text <text>]\n"
@@ -1688,6 +1712,7 @@ int main(int argc, char** argv) {
                                     stPerception.m_sLastBargeText = sNovel;
                                 }
                             }
+                            jPayload["original_text"]=jPayload["text"];
                             jPayload["text"] = sNovel;
                         }
                     }
@@ -1729,6 +1754,14 @@ int main(int argc, char** argv) {
                         jObs["text"] = sText;
                         jObs["seq"] = u64Seq;
                         jObs["keyword"] = jPayload.value("keyword",false);
+                        if(jPayload.contains("voice_event")) {
+                            auto voice=jPayload["voice_event"];
+                            if(voice["event"]=="voice_request" && jPayload.value("original_text",sText)!=sText) {
+                                voice["transcript"]=sText;
+                                voice.erase("alternate");
+                            }
+                            jObs["voice_event"]=voice.dump();
+                        }
                         jObs["admitted"] = jPayload.value("admitted",false);
                         jObs["explicit"] = jPayload.value("explicit", false) || jPayload.value("admitted",false);
                         // 关键：vad 用「这句话说了多久」而不是「此刻是否在说」。
@@ -1865,7 +1898,8 @@ int main(int argc, char** argv) {
                     }
                     // 忙碌时由 DialogEngine 排队（用户插话必须被处理，不能丢）
                     stSnap = upState->snapshot(stObs.m_s64NowMs, 0);
-                    if (true == upDialog->submit(stSnap, stObs.m_s64NowMs, stObs.m_sUttText, jObs.value("keyword",false))) {
+                    if (true == upDialog->submit(stSnap, stObs.m_s64NowMs, stObs.m_sUttText, jObs.value("keyword",false),
+                                                  jObs.value("voice_event",std::string()))) {
                         if (jObs.value("admitted",false)) nawa::wakeRuntime().renew();
                         upState->publish("interaction.dialog_state",
                                          nawa::makeStateString("THINKING", 1.0F, "dialog",
@@ -1985,9 +2019,18 @@ int main(int argc, char** argv) {
                 jPayload["event"] = stUtt.m_sEvent;
                 jPayload["begin_ms"] = stUtt.m_s64TsMs - stUtt.m_s32Samples*1000LL/16000;
                 jPayload["keyword"] = stUtt.m_bKeyword;
+                jPayload["voice_event"]=speechEvent(stUtt);
+                jPayload["last_token_ms"]=stUtt.lastTokenMs;
+                jPayload["alternate_ms"]=stUtt.alternateMs;
+                jPayload["backend"]=stUtt.backend;
                 jPayload["admitted"] = stUtt.m_bAdmitted;
                 jPayload["samples"] = stUtt.m_s32Samples;
                 jPayload["latency_ms"] = stUtt.m_s32LatencyMs;
+                {
+                    auto& runtime=nawa::wakeRuntime();
+                    std::lock_guard<std::mutex> lock(runtime.sampleMutex);
+                    runtime.lastSpeech=jPayload.dump();
+                }
                 stMsg.m_enKind = nawa::EMsgKind::NAWA_MSG_EVENT;
                 stMsg.m_sTopic = "asr.final";
                 stMsg.m_sPayload = jPayload.dump();

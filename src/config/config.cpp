@@ -255,6 +255,13 @@ void parseInteraction(const Json& jNode, InteractionConfig& stCfg) {
         readValue(jNode["asr"], "enabled", stCfg.m_stAsr.m_bEnabled);
         readValue(jNode["asr"], "model", stCfg.m_stAsr.m_sModel);
         readValue(jNode["asr"], "tokens", stCfg.m_stAsr.m_sTokens);
+        readValue(jNode["asr"], "backend", stCfg.m_stAsr.m_sBackend);
+        readValue(jNode["asr"], "secondary_model", stCfg.m_stAsr.m_sSecondaryModel);
+        readValue(jNode["asr"], "secondary_tokens", stCfg.m_stAsr.m_sSecondaryTokens);
+        readValue(jNode["asr"], "vocabulary", stCfg.m_stAsr.m_vecVocabulary);
+        readValue(jNode["asr"], "capture_sample", stCfg.m_stAsr.m_bCaptureSample);
+        readValue(jNode["asr"], "wake_tail_ms", stCfg.m_stAsr.m_s32WakeTailMs);
+        readValue(jNode["asr"], "voice_prompt", stCfg.m_stAsr.m_sVoicePrompt);
         readValue(jNode["asr"], "language", stCfg.m_stAsr.m_sLanguage);
         readValue(jNode["asr"], "use_itn", stCfg.m_stAsr.m_bUseItn);
         readValue(jNode["asr"], "threads", stCfg.m_stAsr.m_s32Threads);
@@ -418,6 +425,13 @@ Json interactionToJson(const InteractionConfig& stCfg) {
                    {"proactive_return",stCfg.m_stAsr.m_bProactive},
                    {"model", stCfg.m_stAsr.m_sModel},
                    {"tokens", stCfg.m_stAsr.m_sTokens},
+                   {"backend", stCfg.m_stAsr.m_sBackend},
+                   {"secondary_model", stCfg.m_stAsr.m_sSecondaryModel},
+                   {"secondary_tokens", stCfg.m_stAsr.m_sSecondaryTokens},
+                   {"vocabulary", stCfg.m_stAsr.m_vecVocabulary},
+                   {"capture_sample", stCfg.m_stAsr.m_bCaptureSample},
+                   {"wake_tail_ms", stCfg.m_stAsr.m_s32WakeTailMs},
+                   {"voice_prompt", stCfg.m_stAsr.m_sVoicePrompt},
                    {"language", stCfg.m_stAsr.m_sLanguage},
                    {"threads", stCfg.m_stAsr.m_s32Threads}};
     jRet["face"] = {{"face_model", stCfg.m_stFace.m_sFaceModel},

@@ -8,6 +8,7 @@
 #include "nawa/workspace/adapter.h"
 #include "nawa/workspace/workbook.h"
 
+#include <fstream>
 #include <windows.h>
 #include <shellapi.h>
 
@@ -256,7 +257,7 @@ Json runFiles(const WorkspaceConfig& stCfg, const std::string& sName, const Json
         }
         const bool bList = "workspace.list" == sName;
         const bool bDocument = "workspace.document" == sName;
-        const bool bWorkbook = "workspace.spreadsheet" == sName;
+        const bool bWorkbook = "workspace.spreadsheet" == sName || "dataset.export_xlsx" == sName;
         const bool bCreate = "workspace.create" == sName || bDocument || bWorkbook;
         const bool bTable = "workspace.table" == sName;
         if ((bList && !jArgs.empty()) || (!bList &&
@@ -289,6 +290,17 @@ Json runFiles(const WorkspaceConfig& stCfg, const std::string& sName, const Json
             const std::string sWorkbook = pathFile.extension() == ".xlsx" ? buildWorkbook(jArgs["rows"]) : "";
             jRet = sWorkbook.empty() ? Json{{"ok",false},{"error","invalid_workbook"}} :
                 createText(pathFile, sWorkbook, 65536);
+            if (sName=="dataset.export_xlsx" && jRet.value("ok",false)) {
+                std::ifstream file(pathFile,std::ios::binary);
+                std::string data(sWorkbook.size(),0);
+                file.read(data.data(),static_cast<std::streamsize>(data.size()));
+                const bool verified=file && data==sWorkbook && file.peek()==std::char_traits<char>::eof();
+                jRet["ok"]=verified;
+                jRet["verified"]=verified;
+                jRet["row_count"]=jArgs["rows"].size();
+                jRet["name"]=sFile;
+                if(!verified) jRet["error"]="readback_failed";
+            }
         } else if (bDocument) {
             const auto sContent = jArgs["content"].get<std::string>();
             jRet = pathFile.extension() == ".rtf" && sContent.size() <= kWriteLimit ?
@@ -375,6 +387,15 @@ Registry buildRegistry(const WorkspaceConfig& stCfg) {
     if (!stCfg.m_vecApplications.empty()) {
         registry.emplace("app.open",Capability{"app","启动系统程序 {app_id:文件名}，可选 "+Json(stCfg.m_vecApplications).dump(),runApplication});
     }
+    if (stCfg.m_bDesktopEnabled) {
+        registry.emplace("app.catalog",Capability{"app","枚举本机开始菜单快捷方式 {query?:名称子串,offset?:起始位置}",executeAdapter});
+        registry.emplace("app.launch",Capability{"app","启动已发现的应用 {id:catalog返回的字符串}",executeAdapter,true});
+        registry.emplace("app.link",Capability{"app","系统默认应用打开网页 {url:完整HTTPS地址,params?:查询参数对象，自动编码}，只确认已发出请求",executeAdapter,true});
+        registry.emplace("desktop.activate",Capability{"desktop","切换到目标窗口 {window}",executeAdapter,true});
+        registry.emplace("desktop.shortcut",Capability{"desktop","激活窗口并发送快捷键 {window,keys:pywinauto格式如 ^l 或 {PGDN}}",executeAdapter,true});
+        registry.emplace("desktop.text",Capability{"desktop","批量读取可访问文本 {window,query?:子串,offset?:结果偏移}，返回[控件id,角色,文本]，操作前用inspect定位",executeAdapter});
+    }
+    registry.emplace("dataset.export_xlsx",Capability{"dataset","导出新表格 {name:以.xlsx结尾的文件名,rows:含表头的二维数组}，最多100行26列，返回落盘校验",runFiles,true});
     if (stCfg.m_bDesktopEnabled) { registry.emplace("desktop.windows",Capability{"desktop","列可见窗口 {}",executeAdapter}); }
     if (stCfg.m_bDesktopEnabled) { registry.emplace("desktop.inspect",Capability{"desktop","控件树 {window,offset?} 返回 snapshot 和节点 id",executeAdapter}); }
     if (stCfg.m_bDesktopEnabled) { registry.emplace("desktop.action",Capability{"desktop","{window,snapshot,id,offset?,op:invoke|select|toggle|set_value|focus|enter,value?} 仅用最新节点 ops。set_value 仅填值，enter 在前台目标控件按回车，执行后重新观察",executeAdapter,true}); }

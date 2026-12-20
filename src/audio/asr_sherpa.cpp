@@ -6,6 +6,7 @@
  */
 // [AI-BEGIN]
 #include "nawa/audio/wake_runtime.h"
+#include <fstream>
 #include "nawa/audio/ispeech_recognizer.h"
 
 #include <chrono>
@@ -61,6 +62,44 @@ std::string normalizeTag(const std::string& sTag) {
     return sRet;
 }
 
+const SherpaOnnxOfflineRecognizer* createModel(const AsrConfig& cfg,const std::string& backend,
+                                                const std::string& model,const std::string& tokens) {
+    if(!std::ifstream(model) || !std::ifstream(tokens)) return nullptr;
+    SherpaOnnxOfflineRecognizerConfig c{};
+    c.feat_config.sample_rate=16000;
+    c.feat_config.feature_dim=80;
+    if(backend=="paraformer") c.model_config.paraformer.model=model.c_str();
+    else {
+        c.model_config.sense_voice.model=model.c_str();
+        c.model_config.sense_voice.language=cfg.m_sLanguage.c_str();
+        c.model_config.sense_voice.use_itn=cfg.m_bUseItn;
+    }
+    c.model_config.tokens=tokens.c_str();
+    c.model_config.num_threads=cfg.m_s32Threads>0?cfg.m_s32Threads:2;
+    c.model_config.provider="cpu";
+    c.decoding_method="greedy_search";
+    c.max_active_paths=4;
+    return SherpaOnnxCreateOfflineRecognizer(&c);
+}
+
+void decode(const SherpaOnnxOfflineRecognizer* model,const float* samples,int count,Utterance& u) {
+    const auto start=std::chrono::steady_clock::now();
+    if(auto stream=SherpaOnnxCreateOfflineStream(model)) {
+        SherpaOnnxAcceptWaveformOffline(stream,16000,samples,count);
+        SherpaOnnxDecodeOfflineStream(model,stream);
+        if(auto result=SherpaOnnxGetOfflineStreamResult(stream)) {
+            u.m_sText=safeText(result->text);
+            u.m_sLang=normalizeTag(safeText(result->lang));
+            u.m_sEmotion=normalizeTag(safeText(result->emotion));
+            u.m_sEvent=normalizeTag(safeText(result->event));
+            SherpaOnnxDestroyOfflineRecognizerResult(result);
+        }
+        SherpaOnnxDestroyOfflineStream(stream);
+    }
+    u.m_s32LatencyMs=int(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now()-start).count());
+}
+
 /**
  * @class SherpaRecognizer
  * @brief sherpa-onnx VAD + 离线识别
@@ -73,6 +112,7 @@ public:
      * @return 无
      */
     ~SherpaRecognizer() override {
+        if (secondary) SherpaOnnxDestroyOfflineRecognizer(secondary);
         if (m_kws) SherpaOnnxDestroyKeywordSpotter(m_kws);
         if (m_voice) SherpaOnnxDestroySpeakerEmbeddingExtractor(m_voice);
         if (nullptr != m_pAsr) {
@@ -96,7 +136,7 @@ public:
     bool init(const VadConfig& stVad, const AsrConfig& stAsr, std::string& sErr) override {
         bool bRet = false;
         SherpaOnnxVadModelConfig stVadCfg;
-        SherpaOnnxOfflineRecognizerConfig stAsrCfg;
+
 
         do {
             if (stAsr.m_bLiveInput && stAsr.m_bWake && !initWake(stAsr)) {
@@ -105,8 +145,6 @@ public:
             }
             m_sVadModel = stVad.m_sModel;
             m_sModelPath = stAsr.m_sModel;
-            m_sTokensPath = stAsr.m_sTokens;
-            m_sLang = stAsr.m_sLanguage;
             m_s32SampleRate = 16000;
 
             std::memset(&stVadCfg, 0, sizeof(stVadCfg));
@@ -136,19 +174,22 @@ public:
                 break;
             }
 
-            std::memset(&stAsrCfg, 0, sizeof(stAsrCfg));
-            stAsrCfg.feat_config.sample_rate = m_s32SampleRate;
-            stAsrCfg.feat_config.feature_dim = 80;
-            stAsrCfg.model_config.sense_voice.model = m_sModelPath.c_str();
-            stAsrCfg.model_config.sense_voice.language = m_sLang.c_str();
-            stAsrCfg.model_config.sense_voice.use_itn = (true == stAsr.m_bUseItn) ? 1 : 0;
-            stAsrCfg.model_config.tokens = m_sTokensPath.c_str();
-            stAsrCfg.model_config.num_threads = (0 < stAsr.m_s32Threads) ? stAsr.m_s32Threads : 2;
-            stAsrCfg.model_config.provider = "cpu";
-            stAsrCfg.model_config.debug = 0;
-            stAsrCfg.decoding_method = "greedy_search";
-            stAsrCfg.max_active_paths = 4;
-            m_pAsr = SherpaOnnxCreateOfflineRecognizer(&stAsrCfg);
+            cfg=stAsr;
+            if(cfg.m_sBackend!="sensevoice" && cfg.m_sBackend!="paraformer") {
+                sErr="Unsupported ASR backend";
+                break;
+            }
+            m_pAsr=createModel(cfg,cfg.m_sBackend,cfg.m_sModel,cfg.m_sTokens);
+            if(!cfg.m_sSecondaryModel.empty()) {
+                const std::string other=cfg.m_sBackend=="sensevoice"?"paraformer":"sensevoice";
+                secondary=createModel(cfg,other,cfg.m_sSecondaryModel,cfg.m_sSecondaryTokens);
+                if(!secondary) logMessage(LogLevel::NAWA_LOG_LEVEL_WARN,"[asr] secondary unavailable");
+                if(!m_pAsr && secondary) {
+                    std::swap(m_pAsr,secondary);
+                    cfg.m_sBackend=other;
+                    logMessage(LogLevel::NAWA_LOG_LEVEL_WARN,"[asr] fallback to %s",other.c_str());
+                }
+            }
             if (nullptr == m_pAsr) {
                 sErr = "create recognizer failed: " + m_sModelPath;
                 break;
@@ -257,8 +298,6 @@ private:
     int32_t drainSegments() {
         int32_t s32Ret = 0;
         const SherpaOnnxSpeechSegment* pSeg = nullptr;
-        const SherpaOnnxOfflineStream* pStream = nullptr;
-        const SherpaOnnxOfflineRecognizerResult* pResult = nullptr;
         Utterance stUtt;
         UtteranceHandler fnHandler;
 
@@ -279,36 +318,46 @@ private:
                 true == static_cast<bool>(m_fnKeywordConfirmed)) {
                 m_fnKeywordConfirmed();
             }
-            pStream = SherpaOnnxCreateOfflineStream(m_pAsr);
-            if (nullptr == pStream) {
-                SherpaOnnxDestroySpeechSegment(pSeg);
-                SherpaOnnxVoiceActivityDetectorPop(m_pVad);
-                continue;
+            stUtt.m_s32Samples=pSeg->n;
+            stUtt.m_s64TsMs=end;
+            if(stUtt.m_bKeyword) {
+                stUtt.keywordLabel=m_keyword;
+                stUtt.lastTokenMs=lastMs;
+                const int duration=pSeg->n/16;
+                stUtt.wakeOnly=firstMs>=0 && firstMs<=240 && lastMs>=firstMs &&
+                    duration<=950 && duration>=lastMs && duration-lastMs<=std::clamp(cfg.m_s32WakeTailMs,0,500);
             }
-            {
-                std::chrono::steady_clock::time_point tpBegin = std::chrono::steady_clock::now();
-
-                ModelCall asr(wakeRuntime().asr,stUtt.m_bKeyword?"唤醒命中":m_kws?"会话或联合唤醒":"常规转写");
-                SherpaOnnxAcceptWaveformOffline(pStream, m_s32SampleRate, pSeg->samples, pSeg->n);
-                SherpaOnnxDecodeOfflineStream(m_pAsr, pStream);
-                pResult = SherpaOnnxGetOfflineStreamResult(pStream);
-                stUtt.m_s32Samples = pSeg->n;
-                stUtt.m_s64TsMs = end;
-                stUtt.m_s32LatencyMs = static_cast<int32_t>(
-                    std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::steady_clock::now() - tpBegin)
-                        .count());
-                if (nullptr != pResult) {
-                    stUtt.m_sText = safeText(pResult->text);
-                    stUtt.m_sLang = normalizeTag(safeText(pResult->lang));
-                    stUtt.m_sEmotion = normalizeTag(safeText(pResult->emotion));
-                    stUtt.m_sEvent = normalizeTag(safeText(pResult->event));
-                    SherpaOnnxDestroyOfflineRecognizerResult(pResult);
-                    pResult = nullptr;
+            stUtt.backend=cfg.m_sBackend;
+            if(!stUtt.wakeOnly) {
+                {
+                    ModelCall call(wakeRuntime().asr,stUtt.m_bKeyword?"唤醒命中":"常规转写");
+                    decode(m_pAsr,pSeg->samples,pSeg->n,stUtt);
+                    stUtt.primary=stUtt.m_sText;
+                }
+                if(secondary && (pSeg->n<=16000 || stUtt.primary.empty() ||
+                    (cfg.m_sBackend=="sensevoice" && stUtt.m_sLang!="zh"))) {
+                    ModelCall call(wakeRuntime().asr,"第二模型复核");
+                    Utterance result;
+                    decode(secondary,pSeg->samples,pSeg->n,result);
+                    stUtt.alternate=result.m_sText;
+                    stUtt.alternateMs=result.m_s32LatencyMs;
+                    if(stUtt.primary.empty()) stUtt.m_sText=stUtt.alternate;
                 }
             }
-            SherpaOnnxDestroyOfflineStream(pStream);
-            pStream = nullptr;
+            if(cfg.m_bCaptureSample && (stUtt.m_bKeyword || !stUtt.m_sText.empty())) {
+                const int size=std::min(pSeg->n,160000)*2;
+                std::string wav("RIFF....WAVEfmt \x10\0\0\0\1\0\1\0\x80\x3e\0\0\0\x7d\0\0\2\0\x10\0" "data....",44);
+                const int total=size+36;
+                std::memcpy(wav.data()+4,&total,4);
+                std::memcpy(wav.data()+40,&size,4);
+                for(int i=0;i<size/2;++i) {
+                    const auto v=int16_t(std::clamp(pSeg->samples[i],-1.f,1.f)*32767);
+                    wav.append(reinterpret_cast<const char*>(&v),2);
+                }
+                auto& rt=wakeRuntime();
+                std::lock_guard<std::mutex> lock(rt.sampleMutex);
+                rt.sampleWav=std::move(wav);
+            }
             SherpaOnnxDestroySpeechSegment(pSeg);
             pSeg = nullptr;
             SherpaOnnxVoiceActivityDetectorPop(m_pVad);
@@ -335,8 +384,9 @@ private:
     KeywordConfirmedHandler m_fnKeywordConfirmed;
     std::string m_sVadModel;
     std::string m_sModelPath;
-    std::string m_sTokensPath;
-    std::string m_sLang;
+    AsrConfig cfg;
+    const SherpaOnnxOfflineRecognizer* secondary=nullptr;
+    int firstMs=-1,lastMs=-1;
     std::string m_keyword;
     int64_t m_total=0;
     const SherpaOnnxKeywordSpotter* m_kws=nullptr;
@@ -422,7 +472,14 @@ private:
             SherpaOnnxDecodeKeywordStream(m_kws,stream);
             auto* result=SherpaOnnxGetKeywordResult(m_kws,stream);
             hit=result && result->keyword && result->keyword[0];
-            if(hit) m_keyword=result->keyword;
+            if(hit) {
+                m_keyword=result->keyword;
+                firstMs=lastMs=-1;
+                if(result->count>0 && result->timestamps) {
+                    firstMs=int(1000*(result->start_time+result->timestamps[0]));
+                    lastMs=int(1000*(result->start_time+result->timestamps[result->count-1]));
+                }
+            }
             if(result) SherpaOnnxDestroyKeywordResult(result);
         }
         SherpaOnnxDestroyOnlineStream(stream);
@@ -434,10 +491,11 @@ private:
         const int64_t begin=end-n*1000LL/16000;
         const bool gaze=m_voice && state.gazeWake && state.gazeUntil>=end;
         const auto expires=state.until.load();
-        if(state.overlap(begin) || (!gaze && (expires<=begin || expires==0))) {
-            ModelCall kws(state.kws,state.overlap(begin)?"播报期间检测打断":"待机语音");
+        const bool required=state.overlap(begin) || (!gaze && (expires<=begin || expires==0));
+        if(required || n<=16000) {
+            ModelCall kws(state.kws,state.overlap(begin)?"播报期间检测打断":required?"待机语音":"会话短句");
             bool hit=detectKeyword(samples,n);
-            // 仅待机首轮未命中时复查句首。声纹和 ASR 始终使用原始语速。
+            // 非播报期间未命中时复查句首。声纹和 ASR 始终使用原始语速。
             if(!hit && m_retrySpeed<1.f && !state.overlap(begin) && n>1) {
                 const int limit=std::min(n,24000);
                 std::vector<float> slower;
@@ -448,10 +506,11 @@ private:
                     slower.push_back(samples[j]+(pos-j)*(samples[j+1]-samples[j]));
                 }
                 hit=detectKeyword(slower.data(),static_cast<int>(slower.size()));
+                if(hit && firstMs>=0) { firstMs=int(firstMs*m_retrySpeed); lastMs=int(lastMs*m_retrySpeed); }
             }
-            if(!hit) return false;
-            keyword=true;
-            ++state.hits;
+            if(!hit && required) return false;
+            keyword=hit;
+            if(hit) ++state.hits;
         }
         if(m_voice) {
             ModelCall speaker(state.speaker,"注册声纹核验");
@@ -472,6 +531,31 @@ private:
 #endif  // NAWA_WITH_AUDIO
 
 }  // namespace
+
+std::vector<Utterance> compareSpeechSample(const AsrConfig& cfg,const std::string& wav) {
+    std::vector<Utterance> out;
+#ifdef NAWA_WITH_AUDIO
+    if(wav.size()<=44) return out;
+    std::vector<float> samples((wav.size()-44)/2);
+    for(size_t i=0;i<samples.size();++i) {
+        int16_t value;
+        std::memcpy(&value,wav.data()+44+2*i,2);
+        samples[i]=value/32768.f;
+    }
+    for(bool other:{false,true}) {
+        const std::string backend=other?(cfg.m_sBackend=="sensevoice"?"paraformer":"sensevoice"):cfg.m_sBackend;
+        auto model=createModel(cfg,backend,other?cfg.m_sSecondaryModel:cfg.m_sModel,
+                               other?cfg.m_sSecondaryTokens:cfg.m_sTokens);
+        if(!model) continue;
+        Utterance u;
+        decode(model,samples.data(),int(samples.size()),u);
+        SherpaOnnxDestroyOfflineRecognizer(model);
+        u.backend=backend;
+        out.push_back(std::move(u));
+    }
+#endif
+    return out;
+}
 
 /**
  * @fn createSpeechRecognizer

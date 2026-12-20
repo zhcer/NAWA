@@ -1,4 +1,4 @@
-param([switch]$Speaker, [string]$Proxy = "")
+param([switch]$Speaker, [switch]$Asr, [switch]$CompareAsr, [string]$Proxy = "")
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 $models = Join-Path $root "models"
@@ -21,4 +21,21 @@ tar.exe -xf $archive -C $target --strip-components 1
 if ($LASTEXITCODE -ne 0) { throw "KWS model extraction failed" }
 if ($Speaker) {
     Get-NawaVerifiedModel "$source/speaker-recongition-models/wespeaker_zh_cnceleb_resnet34_LM.onnx" (Join-Path $models "speaker.onnx") "AD912392602573E08DC7A9F53DA5B64588413AC135D62490B86EAD7EB6E28381"
+}
+
+if ($Asr -or $CompareAsr) {
+    $packages = @{
+        "paraformer-zh-small-2024-03-09" = "DA92B3DB5218C5BE53AAD53E57D1B6E63E7FC98A0E054FBDD6DBE18E9C6B1450"
+    }
+    if ($CompareAsr) {
+        $packages["paraformer-zh-int8-2025-10-07"] = "A071EE5419E14ADB34D7F970AB98105A45E6608018B168F023CA2E4810744ABE"
+    }
+    foreach ($name in $packages.Keys) {
+        $file = Join-Path $root "build/$name.tar.bz2"
+        $folder = Join-Path $models $name
+        Get-NawaVerifiedModel "$source/asr-models/sherpa-onnx-$name.tar.bz2" $file $packages[$name]
+        New-Item -ItemType Directory -Force -Path $folder | Out-Null
+        tar.exe -xf $file -C $folder --strip-components 1
+        if ($LASTEXITCODE -ne 0) { throw "Extraction failed for $name" }
+    }
 }

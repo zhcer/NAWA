@@ -38,3 +38,5 @@ configs/voice/
 /data/workspace/
 /models/kws/
 /models/speaker.onnx
+
+/models/paraformer-*/

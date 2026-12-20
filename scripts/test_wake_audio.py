@@ -1,4 +1,4 @@
-"""Offline real ZipVoice -> VAD -> KWS -> optional speaker -> SenseVoice."""
+"""Offline real ZipVoice -> VAD -> KWS -> optional speaker -> local ASR."""
 import array
 import json
 import subprocess
@@ -37,6 +37,27 @@ with tempfile.TemporaryDirectory() as tmp:
         assert result["kws"]>0 and result["asr"]==asr and result["speaker_rejected"]==rejected
     check(positive,1)
     check(negative,0)
+    single=generate("name","娜娃")
+    repeat=Path(tmp)/"repeat.wav"
+    with wave.open(str(single)) as a,wave.open(str(repeat),"wb") as out:
+        out.setparams(a.getparams())
+        out.writeframes(a.readframes(a.getnframes())*2)
+    result=invoke("--wake-test",repeat)
+    assert len(result["utterances"])==2 and result["asr"]==0 and all(
+        u["wake_only"] and u["voice_event"]["transcript"] is None and u["last_token_ms"]>=0 for u in result["utterances"]),result
+    brief=generate("brief","娜娃，停")
+    result=invoke("--wake-test",brief)
+    assert result["utterances"] and not result["utterances"][0]["wake_only"],result
+    if (root/cfg["interaction"]["asr"]["model"]).exists():
+        assert result["asr"]==2 and result["utterances"][0]["alternate_ms"]>=0,result
+        cfg["interaction"]["asr"]["capture_sample"]=True
+        replay=invoke("--wake-test",single)
+        assert {r["backend"] for r in replay["sample_comparison"]}=={"paraformer","sensevoice"}
+        cfg["interaction"]["asr"]["capture_sample"]=False
+        model=cfg["interaction"]["asr"]["model"]
+        cfg["interaction"]["asr"]["model"]="missing.onnx"
+        check(positive,1)
+        cfg["interaction"]["asr"]["model"]=model
     combined=Path(tmp)/"conversation.wav"
     with wave.open(str(positive)) as a,wave.open(str(negative)) as b,wave.open(str(combined),"wb") as out:
         out.setparams(a.getparams())

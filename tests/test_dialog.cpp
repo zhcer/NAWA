@@ -162,6 +162,7 @@ int main() {
         ("nawa-memory-http-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     stCfg.m_stMemory.m_sPath = (pathHttpMemory / "test.db").u8string();
     stCfg.m_stWorkspace.m_bEnabled = true;
+    stCfg.m_stWorkspace.m_vecPlugins={"browser","office","git"}; // Explicit opt-in for plugin regression cases.
     stCfg.m_stWorkspace.m_s32MaxSteps = 5;
     stCfg.m_stWorkspace.m_sDirectory = (pathHttpMemory / "workspace").u8string();
     stCfg.m_stWorkspace.m_sProjectDirectory = (pathHttpMemory / "project").u8string();
@@ -183,6 +184,11 @@ int main() {
         ++s32ModelCalls;
         const auto sInput = jMessages.back()["content"].get<std::string>();
         const auto jFeedback = Json::parse(sInput, nullptr, false);
+        if(jFeedback.is_object() && jFeedback.contains("event")) {
+            Json answer={{"act","answer"},{"confidence",1.0},{"reply","在呀！"},{"plan",Json::array()}};
+            stRes.set_content(Json{{"choices",Json::array({{{"message",{{"content",answer.dump()}}}}})}}.dump(),"application/json");
+            return;
+        }
         if (jFeedback.is_object() && jFeedback.contains("last_result")) {
             Json report = {{"act","answer"},{"confidence",0.99},{"plan",Json::array()},
                 {"slots",Json::object()},{"workspace_outcome","incomplete"},{"reply","目录已读取，结果未确认。"}};
@@ -327,6 +333,16 @@ int main() {
         }
         stThread = std::thread([&]() { stServer.listen_after_bind(); });
         stServer.wait_until_ready();
+        const auto emptyWav=stClient.Get("/api/runtime/sample.wav");
+        const auto denied=stClient.Post("/api/runtime/compare",{{"Host","example.invalid"}},"","application/json");
+        if(!emptyWav || emptyWav->status!=404 || !denied || denied->status!=403) break;
+        {
+            auto& rt=nawa::wakeRuntime();
+            std::lock_guard<std::mutex> lock(rt.sampleMutex);
+            rt.sampleWav="RIFF";
+        }
+        const auto sample=stClient.Get("/api/runtime/sample.wav");
+        if(!sample || sample->body!="RIFF" || sample->get_header_value("Cache-Control")!="no-store") break;
         const auto stSpoof = stClient.Get("/api/memory", {{"Host", "example.invalid"}});
         const auto stRemoteInput = stClient.Post("/api/dialog/input", {{"Host", "example.invalid"}},
                                                  R"({"text":"忘掉称呼"})", "application/json");
@@ -486,6 +502,13 @@ int main() {
         stGeneric.m_vecPlugins.clear();
         stGeneric.m_bDesktopEnabled = true;
         const auto jIndex = nawa::workspaceIndex(stGeneric);
+        const auto genericTools=nawa::workspaceTools(stGeneric);
+        for(const auto key:{"app.catalog","app.launch","app.link","desktop.text","desktop.activate","desktop.shortcut","dataset.export_xlsx"})
+            if(!genericTools.contains(key)) return 1;
+        const Json exportArgs={{"name","generic.xlsx"},{"rows",Json::array({Json::array({"姓名","成绩"}),Json::array({"甲",99})})}};
+        const auto exported=nawa::executeWorkspaceTool(stGeneric,"dataset.export_xlsx",exportArgs);
+        if(!exported.value("verified",false) || exported.value("row_count",0)!=2 ||
+           nawa::executeWorkspaceTool(stGeneric,"dataset.export_xlsx",exportArgs).value("ok",false)) return 1;
         const auto jDetails = nawa::executeWorkspaceTool(stGeneric,"capability.describe",
             {{"groups",Json::array({"desktop","office","browser","git"})}});
         if (!jDetails.at("tools").contains("desktop.inspect") || jIndex.contains("office") ||
@@ -543,6 +566,18 @@ int main() {
         if (jTurns[0]["reply"] != "目录已读取，结果未确认。" ||
             jTurns[0]["workspace_steps"].size()!=1 ||
             jTurns[0]["warnings"].back()!="workspace_partial_report") { break; }
+        const Json wake={{"event","wake_word_detected"},{"keyword","nawa"},{"transcript",nullptr}};
+        const Json spoken={{"event","voice_request"},{"keyword","nawa"},{"transcript","甲"},{"alternate","乙"}};
+        for(const auto& event:{wake,spoken}) {
+            const int before=s32Done.load();
+            upEngine->submit(stSnap,201,"nawa",true,event.dump());
+            for(int i=0;i<300 && before==s32Done;++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            const auto sent=upEngine->lastRequest();
+            if(before==s32Done || sent.empty() || sent.back().m_sContent!=event.dump()) break;
+        }
+        jTurns=Json::parse(upEngine->traces());
+        if(jTurns.size()<2 || jTurns[1]["voice_event"]!=wake || jTurns[0]["voice_event"]!=spoken ||
+           !jTurns[1]["workspace_steps"].empty() || jTurns[0]["reply"]!="在呀！") break;
         upEngine->reset();
         if (upEngine->history().empty() && "[]" == upEngine->traces()) {
             s32Ret = 0;

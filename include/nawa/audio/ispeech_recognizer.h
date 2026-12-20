@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "nawa/config/config.h"
 
@@ -28,8 +29,14 @@ struct Utterance {
     int64_t m_s64TsMs = 0;
     bool m_bAdmitted = false;
     bool m_bKeyword = false;
+    bool wakeOnly=false;
+    int lastTokenMs=-1;
+    std::string alternate, keywordLabel, primary, backend;
+    int alternateMs=-1;
     int32_t m_s32LatencyMs = 0;
 };
+
+std::vector<Utterance> compareSpeechSample(const AsrConfig& cfg,const std::string& wav);
 
 /// 一句话识别完成回调（在送音频的线程上触发）
 using UtteranceHandler = std::function<void(const Utterance&)>;

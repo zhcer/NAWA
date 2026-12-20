@@ -5,6 +5,7 @@
  * @details 所有写操作只落到 RuntimeTunables 与 CommandQueue，不改动 AppConfig 本体
  */
 #include "nawa/audio/wake_runtime.h"
+#include "nawa/audio/ispeech_recognizer.h"
 #include "nawa/audio/processing/audio_processing.h"
 #include "nawa/control/control_api.h"
 
@@ -1694,6 +1695,32 @@ void registerControlRoutes(httplib::Server& stServer, ControlContext& stCtx) {
     stServer.Get("/", [](const httplib::Request&, httplib::Response& stRes) {
         stRes.set_content(getConsoleHtml(), "text/html; charset=utf-8");
     });
+    stServer.Post("/api/runtime/compare", [&stCtx](const httplib::Request& req, httplib::Response& res) {
+        if(!allowMemoryAccess(req)) { res.status=403; return; }
+        static std::mutex comparing;
+        std::unique_lock<std::mutex> guard(comparing,std::try_to_lock);
+        if(!guard) { res.status=409; return; }
+        auto& r=wakeRuntime();
+        std::string wav;
+        {
+            std::lock_guard<std::mutex> lock(r.sampleMutex);
+            wav=r.sampleWav;
+        }
+        if(wav.empty() || !stCtx.m_pInteractionCfg) { res.status=404; return; }
+        Json rows=Json::array();
+        for(const auto& u:compareSpeechSample(stCtx.m_pInteractionCfg->m_stAsr,wav)) {
+            rows.push_back({{"model",u.backend},{"text",u.m_sText},{"ms",u.m_s32LatencyMs}});
+        }
+        res.set_content(rows.dump(),"application/json");
+    });
+    stServer.Get("/api/runtime/sample.wav", [](const httplib::Request& req, httplib::Response& res) {
+        if(!allowMemoryAccess(req)) { res.status=403; return; }
+        auto& r=wakeRuntime();
+        std::lock_guard<std::mutex> lock(r.sampleMutex);
+        if(r.sampleWav.empty()) { res.status=404; return; }
+        res.set_header("Cache-Control","no-store");
+        res.set_content(r.sampleWav,"audio/wav");
+    });
     stServer.Get("/api/runtime/models", [&stCtx](const httplib::Request& req, httplib::Response& res) {
         if (!allowMemoryAccess(req)) {res.status=403; return;}
         auto& r=wakeRuntime();
@@ -1705,6 +1732,12 @@ void registerControlRoutes(httplib::Server& stServer, ControlContext& stCtx) {
             {"remaining_ms",remaining},{"adaptive",r.adaptive},{"hits",r.hits.load()},
             {"echo_blocks",r.echoes.load()},{"speaker_rejected",r.denied.load()},
             {"audio_ready",r.audioReady.load()}};
+        {
+            std::lock_guard<std::mutex> lock(r.sampleMutex);
+            if(!r.lastSpeech.empty()) out["speech"]=Json::parse(r.lastSpeech);
+            out["has_sample"]=!r.sampleWav.empty();
+        }
+        res.set_header("Cache-Control","no-store");
         const auto append=[&](const char* key,const ModelMeter& m) {
             out["calls"][key]=m.load();
             out["details"][key]={{"active",m.active>0},{"reason",m.reason.load()},{"last_us",m.micros.load()}};
