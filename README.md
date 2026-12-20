@@ -61,13 +61,27 @@ pwsh scripts\fetch_deps.ps1            # ONNX Runtime GPU（NuGet）→ C:\deps\
 ### 3. 编译 + 自测
 
 ```powershell
-scripts\build.cmd                 # Debug：配置 → 编译 → 拷 CUDA DLL → 跑 ctest（5 个测试）
+scripts\build.cmd                 # Debug：配置 → 编译 → 拷 CUDA DLL → 跑 ctest
 scripts\build.cmd release         # Release（输出在 build-release\）
 scripts\build.cmd debug --clean   # 改过公共头文件后全量重编
 ```
 
-日志末尾出现 `[build] OK -> build\nawa.exe`、`100% tests passed out of 5` 即成功。
+日志末尾出现 `[build] OK -> build\nawa.exe`、`100% tests passed` 即成功。
 （`build.cmd` 已含 CUDA DLL 拷贝；单独执行用 `pwsh scripts\stage_cuda_dlls.ps1 -Dest build`。）
+
+#### 摄像头激活时报 0x80070005
+
+先检查 Windows 相机权限。若桌面应用访问已开启，运行 `icacls .\build\nawa.exe` 检查程序是否继承了低完整性标记（Low Mandatory Level）。清理后重建的文件可能从项目目录继承该标记。在 VS 开发者 PowerShell 中，从仓库根目录使用独立构建目录进行对照。以下命令不修改系统权限。
+
+```powershell
+cmake --preset user-local
+cmake --build --preset user-local
+ctest --preset user-local
+pwsh scripts/stage_cuda_dlls.ps1 -Dest "$env:LOCALAPPDATA\NAWA\build"
+& "$env:LOCALAPPDATA\NAWA\build\nawa.exe" --config configs/template.json --frames 60
+```
+
+日常运行从仓库根目录执行 `& "$env:LOCALAPPDATA\NAWA\build\nawa.exe"`，沿用仓库中的配置、模型和记忆。后续编译继续使用 `user-local` 预设。使用 WebRTC APM 时，首次配置需同时传入 `-DNAWA_WITH_WEBRTC_APM=ON` 和 `-DNAWA_WEBRTC_APM_ROOT=<安装目录>`。
 
 ### 4. 写一份本地配置
 

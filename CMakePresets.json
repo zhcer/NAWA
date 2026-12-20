@@ -15,6 +15,13 @@
       }
     },
     {
+      "name": "user-local",
+      "displayName": "Ninja Debug (LocalAppData)",
+      "inherits": "default",
+      "binaryDir": "$env{LOCALAPPDATA}/NAWA/build",
+      "condition": { "type": "notEquals", "lhs": "$env{LOCALAPPDATA}", "rhs": "" }
+    },
+    {
       "name": "release",
       "displayName": "Ninja Release",
       "inherits": "default",
@@ -25,10 +32,12 @@
     }
   ],
   "buildPresets": [
+    { "name": "user-local", "configurePreset": "user-local" },
     { "name": "default", "configurePreset": "default" },
     { "name": "release", "configurePreset": "release" }
   ],
   "testPresets": [
+    { "name": "user-local", "configurePreset": "user-local", "output": { "outputOnFailure": true } },
     { "name": "default", "configurePreset": "default", "output": { "outputOnFailure": true } }
   ]
 }

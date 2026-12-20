@@ -2187,7 +2187,7 @@ int main(int argc, char** argv) {
         // 图像输入层
         upSource = nawa::createMediaFoundationSource();
         if (false == upSource->open(stCfg.m_stSource, sErr)) {
-            std::fprintf(stderr, "source open failed: %s\n", sErr.c_str());
+            NAWA_LOGE("source open failed: %s", sErr.c_str());
             s32Ret = 1;
             break;
         }
