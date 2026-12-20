@@ -238,6 +238,10 @@ void parseInteraction(const Json& jNode, InteractionConfig& stCfg) {
         readValue(jNode["vad"], "max_segment_ms", stCfg.m_stVad.m_s32MaxSegmentMs);
     }
     if (jNode.contains("asr")) {
+        readValue(jNode["asr"], "wake_vad_threshold", stCfg.m_stAsr.m_f32WakeVadThreshold);
+        readValue(jNode["asr"], "wake_min_speech_ms", stCfg.m_stAsr.m_s32WakeMinSpeechMs);
+        readValue(jNode["asr"], "kws_threshold", stCfg.m_stAsr.m_f32KwsThreshold);
+        readValue(jNode["asr"], "kws_retry_speed", stCfg.m_stAsr.m_f32KwsRetrySpeed);
         readValue(jNode["asr"], "keywords", stCfg.m_stAsr.m_sKeywords);
         readValue(jNode["asr"], "gaze_wake", stCfg.m_stAsr.m_bGazeWake);
         readValue(jNode["asr"], "proactive_return", stCfg.m_stAsr.m_bProactive);

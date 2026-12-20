@@ -116,6 +116,13 @@ public:
                 static_cast<float>(stVad.m_s32MinSilenceMs) / 1000.0F;
             stVadCfg.silero_vad.min_speech_duration =
                 static_cast<float>(stVad.m_s32MinSpeechMs) / 1000.0F;
+            // 仅唤醒识别器使用短语音参数，保留普通转写和克隆录音原有配置。
+            if (m_kws && stAsr.m_f32WakeVadThreshold>0 && stAsr.m_f32WakeVadThreshold<1) {
+                stVadCfg.silero_vad.threshold=stAsr.m_f32WakeVadThreshold;
+            }
+            if (m_kws && stAsr.m_s32WakeMinSpeechMs>0 && stAsr.m_s32WakeMinSpeechMs<stVad.m_s32MaxSegmentMs) {
+                stVadCfg.silero_vad.min_speech_duration=stAsr.m_s32WakeMinSpeechMs/1000.f;
+            }
             stVadCfg.silero_vad.max_speech_duration =
                 static_cast<float>(stVad.m_s32MaxSegmentMs) / 1000.0F;
             stVadCfg.silero_vad.window_size = kSileroWindow;
@@ -336,6 +343,7 @@ private:
     const SherpaOnnxSpeakerEmbeddingExtractor* m_voice=nullptr;
     std::vector<float> m_reference;
     float m_threshold=0.55f;
+    float m_retrySpeed=1.f;
 
     std::vector<float> embedding(const float* samples,int count) {
         std::vector<float> out;
@@ -377,7 +385,8 @@ private:
         k.model_config.num_threads=1;
         k.max_active_paths=4;
         k.keywords_score=3;
-        k.keywords_threshold=0.15f;
+        k.keywords_threshold=std::clamp(cfg.m_f32KwsThreshold,0.05f,1.f);
+        m_retrySpeed=std::clamp(cfg.m_f32KwsRetrySpeed,0.70f,1.f);
         k.num_trailing_blanks=1;
         k.keywords_buf=cfg.m_sKeywords.c_str();
         k.keywords_buf_size=static_cast<int>(cfg.m_sKeywords.size());
@@ -402,6 +411,24 @@ private:
         return true;
     }
 
+    bool detectKeyword(const float* samples,int n) {
+        auto* stream=SherpaOnnxCreateKeywordStream(m_kws);
+        if(!stream) return false;
+        SherpaOnnxOnlineStreamAcceptWaveform(stream,16000,samples,n);
+        static const float tail[9600]={};
+        SherpaOnnxOnlineStreamAcceptWaveform(stream,16000,tail,9600);
+        bool hit=false;
+        while(!hit && SherpaOnnxIsKeywordStreamReady(m_kws,stream)) {
+            SherpaOnnxDecodeKeywordStream(m_kws,stream);
+            auto* result=SherpaOnnxGetKeywordResult(m_kws,stream);
+            hit=result && result->keyword && result->keyword[0];
+            if(hit) m_keyword=result->keyword;
+            if(result) SherpaOnnxDestroyKeywordResult(result);
+        }
+        SherpaOnnxDestroyOnlineStream(stream);
+        return hit;
+    }
+
     bool admit(const float* samples,int n,int64_t end,bool& keyword) {
         auto& state=wakeRuntime();
         const int64_t begin=end-n*1000LL/16000;
@@ -409,20 +436,19 @@ private:
         const auto expires=state.until.load();
         if(state.overlap(begin) || (!gaze && (expires<=begin || expires==0))) {
             ModelCall kws(state.kws,state.overlap(begin)?"播报期间检测打断":"待机语音");
-            auto* stream=SherpaOnnxCreateKeywordStream(m_kws);
-            if(!stream) return false;
-            SherpaOnnxOnlineStreamAcceptWaveform(stream,16000,samples,n);
-            static const float tail[9600]={};
-            SherpaOnnxOnlineStreamAcceptWaveform(stream,16000,tail,9600);
-            bool hit=false;
-            while(!hit && SherpaOnnxIsKeywordStreamReady(m_kws,stream)) {
-                SherpaOnnxDecodeKeywordStream(m_kws,stream);
-                auto* result=SherpaOnnxGetKeywordResult(m_kws,stream);
-                hit=result && result->keyword && result->keyword[0];
-                if(hit) m_keyword=result->keyword;
-                if(result) SherpaOnnxDestroyKeywordResult(result);
+            bool hit=detectKeyword(samples,n);
+            // 仅待机首轮未命中时复查句首。声纹和 ASR 始终使用原始语速。
+            if(!hit && m_retrySpeed<1.f && !state.overlap(begin) && n>1) {
+                const int limit=std::min(n,24000);
+                std::vector<float> slower;
+                slower.reserve(static_cast<size_t>(limit/m_retrySpeed)+1);
+                for(int i=0;i*m_retrySpeed<limit-1;++i) {
+                    const float pos=i*m_retrySpeed;
+                    const auto j=static_cast<int>(pos);
+                    slower.push_back(samples[j]+(pos-j)*(samples[j+1]-samples[j]));
+                }
+                hit=detectKeyword(slower.data(),static_cast<int>(slower.size()));
             }
-            SherpaOnnxDestroyOnlineStream(stream);
             if(!hit) return false;
             keyword=true;
             ++state.hits;

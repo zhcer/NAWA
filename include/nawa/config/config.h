@@ -159,6 +159,10 @@ struct AsrConfig {
     bool m_bLiveInput=false;
     bool m_bGazeWake=false, m_bProactive=false;
     std::string m_sKeywords="n à w á @nawa\nn ā w ā @nawa\nn à w ā @nawa";
+    float m_f32WakeVadThreshold=-1.f;
+    int32_t m_s32WakeMinSpeechMs=0;
+    float m_f32KwsThreshold=0.15f;
+    float m_f32KwsRetrySpeed=1.f;
     bool m_bWake=false, m_bAdaptive=false, m_bEcho=false;
     std::string m_sKwsDir="models/kws", m_sSpeakerModel="models/speaker.onnx", m_sSpeakerReference;
     float m_f32SpeakerThreshold=0.55f;

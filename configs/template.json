@@ -136,7 +136,11 @@
       "max_segment_ms": 8000
     },
     "asr": {
-      "keywords": "n à w á @nawa\nn ā w ā @nawa\nn à w ā @nawa",
+      "keywords": "n à w á @nawa\nn ā w ā @nawa\nn à w ā @nawa\nn ǎ w á @nawa\nn á w á @nawa\nn ā w á @nawa",
+      "wake_vad_threshold": 0.32,
+      "wake_min_speech_ms": 128,
+      "kws_threshold": 0.15,
+      "kws_retry_speed": 0.78,
       "gaze_wake": false,
       "proactive_return": false,
       "strict_wake": false,

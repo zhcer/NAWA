@@ -2,12 +2,14 @@
 
 验收对象为 61e7946 之后的本机未提交工作树，含 src/audio/processing 及两个新增测试。结论为基础集成通过，P0 至 P4 整体验收未通过。本次未改产品实现或本地配置。
 
+本记录保留首次验收的数据。后续修复和当前进度见[音频处理](audio-processing.md)，下列问题对应首次验收时的代码。
+
 ## 实测
 
 - build 的 CMake 缓存中 NAWA_WITH_WEBRTC_APM=ON。重新执行 Ninja，CTest 通过 7/7，离线比较通过 32/32。固定种子 20261220，10 秒合成信号，16 kHz，160 样本一帧。
 - 使用 scripts/test_wake_runtime.py 的临时副本，分别移除 interaction.audio_processing 和指定 backend=webrtc、system_loopback=false。使用真实麦克风、摄像头和播报，本地 HTTP 替身提供固定对话决策。两次均正常退出。未开启系统回环，未保存原始音频。
 - 本机 configs/local.json 无该配置段。缺段对照中 /api/runtime/audio 返回 available=false，原因 audio processing not started。resolveAudioBackend 在未配置时返回 LEGACY。编译支持和运行启用是两个独立条件。
-- 显式配置组的最后一个采样显示 processor=webrtc，处理 965 帧，丢包、丢帧均为零，处理器 P95 为 0.588 ms，P99 为 0.648 ms。该耗时仅覆盖处理器调用。45 次轮询中 6 次参考有效，采样包含静音时段，不能据此推断播放期覆盖率。delay_ms=-1，barge_actions=0。本机临时证据在 build/review-legacy.txt、build/review-webrtc.txt 和对应日志。
+- 显式配置组的最后一个采样显示 processor=webrtc，处理 965 帧，丢包、丢帧均为零，处理器 P95 为 0.588 ms，P99 为 0.648 ms。该耗时仅覆盖处理器调用。45 次轮询中 6 次参考有效，采样包含静音时段，不能据此推断播放期覆盖率。delay_ms=-1，barge_actions=0。临时日志已清理，统计保留于此。
 
 | 离线组 | 远端衰减 dB | 轻声输出 RMS | 双讲相关性 |
 |---|---:|---:|---:|

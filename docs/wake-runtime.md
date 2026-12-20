@@ -19,6 +19,9 @@ build/nawa.exe --config configs/local.json
 |---|---|
 | strict_wake | 启用声学关键词检测。模板为 false，便于未安装模型时使用旧评分模式。启用后若模型加载失败则停用语音并记录错误 |
 | keywords | 用换行分隔的拼音 token 序列和标签，需符合 KWS 词表。旧 attention.wake_names 仅用于评分模式 |
+| wake_vad_threshold / wake_min_speech_ms | 唤醒识别器专用语音门槛，模板为 0.32 和 128 ms，旧配置未指定时沿用 vad。普通离线转写不受影响 |
+| kws_threshold | 关键词门槛，默认 0.15。降低可能增加误唤醒 |
+| kws_retry_speed | 待机首轮未命中时按该速度复查前 1.5 秒，模板为 0.78，设 1 禁用。重采样也会改变音高。播报重叠段不复查，声纹和完整转写使用原速。KWS 调用计数按语音段统计 |
 | kws_dir | 默认 models/kws，使用中文 Zipformer mobile 模型 |
 | speaker_reference | 可选本人清晰的 16 kHz 单声道 WAV 路径，留空不做声纹比对。请放在受忽略的 configs/voice/ 下。启动时提取参考向量，仅保存在进程内 |
 | speaker_model / speaker_threshold | 声纹模型和余弦相似度阈值，默认 0.55。需用本人和其他人的录音校准，不作为身份认证 |
