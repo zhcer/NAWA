@@ -23,6 +23,7 @@ models/tts/**/lexicon-gb-en.txt
 models/tts/**/lexicon-us-en.txt
 
 # runtime artifacts
+/.nawa/tasks/
 *.jsonl
 *.sdp
 logs/
