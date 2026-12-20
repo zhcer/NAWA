@@ -1218,6 +1218,7 @@ int main(int argc, char** argv) {
         }
         if (false == sErr.empty()) {
             NAWA_LOGW("%s", sErr.c_str());
+            sErr.clear();
         }
 
         // 交互层模型路径与视觉流水线一致地做相对路径解析（从 build\ 启动也能找到 models\）

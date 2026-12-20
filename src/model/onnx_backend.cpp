@@ -8,6 +8,7 @@
 #include "nawa/model/infer_backend.h"
 
 #include <chrono>
+#include <filesystem>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -126,7 +127,7 @@ bool checkCudaDependencies(std::string& sErr) {
             if (0 == s32MissCount) {
                 sMissing = "missing CUDA runtime DLL(s): ";
             }
-            sMissing += std::string(1, ' ') + std::string(apDlls[szIdx], apDlls[szIdx] + wcslen(apDlls[szIdx]));
+            sMissing += " " + std::filesystem::path(apDlls[szIdx]).u8string();
             ++s32MissCount;
             continue;
         }
@@ -141,7 +142,7 @@ bool checkCudaDependencies(std::string& sErr) {
             } else {
                 sMissing += ", ";
             }
-            sMissing += std::string(1, ' ') + std::string(apCudnnDeps[szIdx], apCudnnDeps[szIdx] + wcslen(apCudnnDeps[szIdx]));
+            sMissing += " " + std::filesystem::path(apCudnnDeps[szIdx]).u8string();
             ++s32MissCount;
             continue;
         }
@@ -165,6 +166,7 @@ public:
      * @return true 成功
      */
     bool init(const BackendOptions& stOpt, std::string& sErr) override {
+        sErr.clear();
         bool bRet = false;
         bool bUseCuda = DeviceKind::NAWA_DEVICE_GPU == stOpt.m_enDevice;
         std::string sCudaErr;

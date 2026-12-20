@@ -368,7 +368,7 @@ void testWebrtcAecIfAvailable() {
                         ? 0.5F * vecRef[szRefIdx + static_cast<size_t>(s64Delay)]
                         : 0.0F;
 
-                vecCap[s32I] = f32Echo + 0.002F * std::sin(0.01 * static_cast<double>(s32F * 160 + s32I));
+                vecCap[s32I] = static_cast<float>(f32Echo + 0.002F * std::sin(0.01 * (s32F * 160 + s32I)));
             }
             const float* pRef[1] = {nullptr};
             std::vector<float> vecRefFrame(160, 0.0F);

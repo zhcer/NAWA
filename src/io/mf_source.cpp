@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -616,7 +617,11 @@ private:
      */
     bool openDevice(int32_t s32Index, std::string& sErr) {
         bool bRet = false;
-        bool bActivated = false;
+        auto errorCode = [](HRESULT hr) {
+            char code[32]{};
+            std::snprintf(code, sizeof(code), " (HRESULT 0x%08lX)", static_cast<unsigned long>(hr));
+            return std::string(code);
+        };
         ComPtr<IMFAttributes> spAttrs;
         IMFActivate** ppDevices = nullptr;
         UINT32 u32Count = 0;
@@ -630,18 +635,27 @@ private:
             spAttrs->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
                              MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
 
-            if (FAILED(MFEnumDeviceSources(spAttrs.Get(), &ppDevices, &u32Count)) ||
-                0 == u32Count || nullptr == ppDevices) {
+            HRESULT hr = MFEnumDeviceSources(spAttrs.Get(), &ppDevices, &u32Count);
+            if (FAILED(hr)) {
+                sErr = "camera enumeration failed" + errorCode(hr);
+                break;
+            }
+            if (0 == u32Count || nullptr == ppDevices) {
                 sErr = "no video capture devices found";
                 break;
             }
-            if (0 <= s32Index && u32Count > static_cast<UINT32>(s32Index)) {
-                bActivated = SUCCEEDED(
-                    ppDevices[s32Index]->ActivateObject(IID_PPV_ARGS(m_spSource.ReleaseAndGetAddressOf())));
-            }
-            if (false == bActivated) {
-                sErr = "failed to activate camera index " + std::to_string(s32Index) + " (found " +
+            if (s32Index < 0 || static_cast<UINT32>(s32Index) >= u32Count) {
+                sErr = "invalid camera index " + std::to_string(s32Index) + " (found " +
                        std::to_string(u32Count) + ")";
+                break;
+            }
+            hr = ppDevices[s32Index]->ActivateObject(IID_PPV_ARGS(m_spSource.ReleaseAndGetAddressOf()));
+            if (FAILED(hr)) {
+                sErr = "failed to activate camera index " + std::to_string(s32Index) + errorCode(hr);
+                if (E_ACCESSDENIED == hr) {
+                    sErr += ": access denied. Check Windows camera permissions for desktop apps "
+                            "(ms-settings:privacy-webcam) and application restrictions.";
+                }
                 break;
             }
             bRet = true;
