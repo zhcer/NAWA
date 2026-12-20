@@ -3,7 +3,7 @@
  * @brief 音色克隆服务：录一段麦克风声音 → 落盘 wav → 识别参考文本 → 生成音色档案
  * @date 2026-12-18
  * @details 采集线程只负责往缓冲里塞样本（acceptPcm），对话线程负责 begin/finish，
- *          两者用互斥锁隔开；识别沿用 SenseVoice（与 ASR 同一条链路）
+ *          两者用互斥锁隔开；参考音转写复用本地 ASR 配置
  */
 #pragma once
 

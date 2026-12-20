@@ -9,7 +9,7 @@
 build/nawa.exe --config configs/local.json
 ~~~
 
-本机启用严格唤醒。可以说“娜娃，帮我整理今天的工作”，也可按 Ctrl+Alt+N 开启语音会话。快捷键由运行中的主循环检测。默认 30 秒内可连续说话，语音回合完成后重新计时。播报时请带名字插话，或用快捷键停止播报。打字不需要先唤醒。关闭 interaction.audio.enabled 可停用麦克风。
+本机启用严格唤醒。可以说“娜娃，你能看见我吗”，也可按 Ctrl+Alt+N 开启语音会话。快捷键由运行中的主循环检测。默认 30 秒内可连续说话，语音回合完成后重新计时。播报时请带名字插话，或用快捷键停止播报。打字不需要先唤醒。关闭 interaction.audio.enabled 可停用麦克风。
 
 ## 配置
 
@@ -32,7 +32,7 @@ build/nawa.exe --config configs/local.json
 
 会话时长使用 interaction.attention.conversation_window_ms。待机保留摄像头采集、预览、音频采集和已加载模型，降低推理频率。VAD 保留语音段，断句后 KWS 先检查整段，再决定是否将同段送入 ASR。使用声学命中标记辅助 LLM 理解短句，C++ 不根据转写决定业务动作。超长语音仍受 VAD 分段上限影响。声控打断要等待分段和识别完成。
 
-模型通过能力目录选择 perception.face 或 perception.objects，需开启 interaction.workspace.enabled 和 adaptive_vision。只返回一次新观察的结构化摘要，等待上限 2.2 秒。无可用画面时报告 no_fresh_frame。后台无摄像头的任务无法取得现场画面。启用云模型时，转写及所请求的观察摘要随对话发给模型。
+开启 interaction.asr.adaptive_vision 后，对话模型可按需请求 perception.face 和 perception.objects，每轮各一次。只返回一次新观察的结构化摘要，等待上限 2.2 秒。无可用画面时报告 no_fresh_frame。没有可用摄像头时不能获取现场画面。启用云模型时，转写及所请求的观察摘要随对话发给模型。
 
 ## 调试
 
@@ -45,7 +45,7 @@ python scripts/test_wake_runtime.py
 ctest --test-dir build --output-on-failure
 ~~~
 
---wake-test 接受 16 kHz WAV，并按文件时间模拟会话，未产生转写时返回码为 1。--asr 保留原始离线转写语义。音频测试临时合成正负样本并检查连续会话和声纹。整机测试需要摄像头、麦克风、扬声器和空闲的本机 18891 端口，会播报检查结果。它使用本地 HTTP 模型替身和临时任务目录，验证调用顺序与返回状态。实际房间噪声、真人插话、不同说话人的错误接受率和错误拒绝率仍需要单独评估。
+--wake-test 接受 16 kHz WAV，并按文件时间模拟会话，没有输出任何语音事件时返回码为 1，单独唤醒可成功且转写为空。--asr 保留原始离线转写语义。音频测试临时合成正负样本并检查连续会话和声纹。整机测试需要摄像头、麦克风、扬声器和空闲的本机 18891 端口，会播报检查结果。它使用本地 HTTP 模型替身和临时配置，验证调用顺序与返回状态。实际房间噪声、真人插话、不同说话人的错误接受率和错误拒绝率仍需要单独评估。
 
 ## 语音事件与本机模型选型
 

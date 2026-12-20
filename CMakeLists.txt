@@ -88,10 +88,6 @@ set(NAWA_CORE_SOURCES
   src/dialog/speech_echo.cpp
   src/dialog/dialog_engine.cpp
   src/memory/memory_store.cpp
-  src/workspace/workspace_tools.cpp
-  src/workspace/workspace_journal.cpp
-  src/workspace/workbook.cpp
-  src/workspace/adapter.cpp
   src/audio/wasapi_capture.cpp
   src/audio/asr_sherpa.cpp
   src/audio/audio_track.cpp
@@ -154,7 +150,7 @@ if(NAWA_WITH_ORT)
   endif()
 endif()
 
-# --- sherpa-onnx (静态库包，含 c-api 头；用于 VAD + SenseVoice 离线识别) ---
+# --- sherpa-onnx (静态库包，含 c-api 头；用于断句、关键词检测、声纹与本地 ASR) ---
 if(NAWA_WITH_AUDIO)
   set(NAWA_SHERPA_ROOT "$ENV{NAWA_SHERPA_ROOT}" CACHE PATH "sherpa-onnx root with include/ lib/")
   if(NOT NAWA_SHERPA_ROOT)
@@ -271,7 +267,10 @@ add_test(NAME nawa_state_tests COMMAND nawa_state_tests)
 add_executable(nawa_dialog_tests tests/test_dialog.cpp)
 target_link_libraries(nawa_dialog_tests PRIVATE nawa_core)
 add_test(NAME nawa_dialog_tests COMMAND nawa_dialog_tests)
-set_tests_properties(nawa_dialog_tests PROPERTIES TIMEOUT 30)
+# Isolate temporary SQLite databases and backups from the system temp directory.
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/dialog-test-tmp")
+set_tests_properties(nawa_dialog_tests PROPERTIES TIMEOUT 30
+  ENVIRONMENT "TEMP=${CMAKE_CURRENT_BINARY_DIR}/dialog-test-tmp;TMP=${CMAKE_CURRENT_BINARY_DIR}/dialog-test-tmp")
 
 add_executable(nawa_audio_tests
   tests/test_audio_processing.cpp

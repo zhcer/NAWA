@@ -1,6 +1,6 @@
 /**
  * @file ispeech_recognizer.h
- * @brief VAD 断句 + 离线语音识别（sherpa-onnx / SenseVoice）
+ * @brief VAD 断句 + 离线语音识别（sherpa-onnx，支持 Paraformer 与 SenseVoice）
  * @date 2026-12-13
  * @details 输入 16kHz 单声道 float PCM，输出一句完整话语的识别结果
  */

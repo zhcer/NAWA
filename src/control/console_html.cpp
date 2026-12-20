@@ -19,7 +19,7 @@ const char* kConsoleHtml = R"HTML(<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>nawa 调试台</title>
+<title>NAWA · 数字伙伴调试台</title>
 <style>
 :root{--bg:#0f1115;--panel:#171a21;--line:#2a2f3a;--fg:#d7dce5;--dim:#8b94a5;--ok:#3ddc84;--warn:#ffb020;--err:#ff5c5c;--acc:#4fc3f7}
 *{box-sizing:border-box}
@@ -135,7 +135,7 @@ button.mini{padding:1px 7px;font-size:11px}
 <body>
 <header>
   <span class="dot" id="dot"></span>
-  <h1>nawa 调试台</h1>
+  <h1>NAWA 调试台</h1>
   <span class="kv" id="uptime"></span>
   <span class="spacer"></span>
   <a href="/stream.sdp" target="_blank">SDP</a>
@@ -284,23 +284,8 @@ button.mini{padding:1px 7px;font-size:11px}
       <div id="turn-stats"></div><div id="turn-reply"></div><div id="turn-alert"></div>
       <details><summary>实际请求 · 人设、状态、历史与本轮输入</summary><pre id="turn-request"></pre></details>
       <details><summary>模型原始输出</summary><pre id="turn-raw"></pre></details>
-      <details open><summary>校验后意图与工具回执</summary><pre id="turn-intent"></pre></details>
+      <details open><summary>对话决策与回执</summary><pre id="turn-intent"></pre></details>
     </div>
-    <details id="workspace-journal">
-      <summary>工作区任务记录</summary>
-      <button id="workspace-refresh">刷新任务</button>
-      <select id="workspace-task" aria-label="选择工作区任务"></select>
-      <button id="workspace-cancel" disabled>取消任务</button>
-      <button id="workspace-resume" disabled>按检查点续做</button>
-      <button id="workspace-replay" disabled>用当前资料重跑</button>
-      <pre id="workspace-task-data"></pre>
-      <div class="row">
-        <button id="workspace-schedules-refresh">刷新后台计划</button>
-        <select id="workspace-schedules" aria-label="后台计划"></select>
-        <button id="workspace-schedules-cancel" disabled>取消未开始计划</button>
-      </div>
-      <pre id="workspace-schedules-data"></pre>
-    </details>
     <details id="dialog-ab">
       <summary>提示词 A/B 对比</summary>
       <div class="kv" id="ab-source">载入当前提示词后显示配置来源</div>
@@ -459,112 +444,6 @@ $('memory-restore').onclick = () => {
 };
 $('memory-clear').onclick = () => {
   if (confirm('清空当前长期记忆？已有备份会保留。')) saveMemory({op:'clear',confirm:true});
-};
-const taskStates = {running:'未结案',incomplete:'已暂停或未完成',cancelled:'已取消',reported:'已提交答复'};
-async function loadWorkspaceTask(id) {
-  const box = $('workspace-task-data');
-  try {
-    const result = await getJson('/api/workspace/tasks?id=' + encodeURIComponent(id));
-    if (!result.ok || !result.tasks.length) throw Error(result.error || '没有记录');
-    const task = result.tasks[0];
-    $('workspace-cancel').disabled = task.state !== 'running';
-    $('workspace-resume').disabled = task.state === 'reported';
-    $('workspace-replay').disabled = task.state !== 'reported';
-    const timeline = (task.steps || []).map((s,i) =>
-      [i+1, s.tool, s.error || (s.ok ? '已返回' : '失败'), s.effect, s.elapsed_ms == null ? '' : s.elapsed_ms+' ms']
-        .filter(Boolean).join('  '));
-    if (task.pending) timeline.push('待核对  ' + task.pending.tool + '  请先检查实际结果');
-    box.textContent = timeline.join('\n') + '\n\n' +
-      JSON.stringify({...task,state:taskStates[task.state] || task.state},null,2);
-  } catch (error) { box.textContent = error.message; }
-}
-async function loadWorkspaceTasks() {
-  const select = $('workspace-task'), box = $('workspace-task-data');
-  const previous = select.value;
-  select.replaceChildren();
-  $('workspace-cancel').disabled = true;
-  $('workspace-resume').disabled = true;
-  $('workspace-replay').disabled = true;
-  box.textContent = '正在加载…';
-  try {
-    const result = await getJson('/api/workspace/tasks');
-    if (result.error === 'workspace_disabled') { box.textContent = '工作区未启用。'; return; }
-    if (!result.ok) throw Error(result.error);
-    select.replaceChildren(...result.tasks.map(task => new Option(
-      (taskStates[task.state] || task.state) + ' · ' + task.goal.slice(0,80),task.id)));
-    if (!select.options.length) { box.textContent = '暂无工作区任务。'; return; }
-    if (result.tasks.some(task => task.id === previous)) select.value = previous;
-    await loadWorkspaceTask(select.value);
-  } catch (error) { box.textContent = error.message; }
-}
-$('workspace-refresh').onclick = loadWorkspaceTasks;
-async function runSavedWorkspace(mode) {
-  const id = $('workspace-task').value;
-  if (!id) return;
-  const button = $('workspace-' + mode);
-  button.disabled = true;
-  try {
-    const result = await getJson('/api/workspace/' + mode + '?id=' + encodeURIComponent(id),{method:'POST'});
-    $('workspace-task-data').textContent = result.ok ? '已提交。刷新可查看新任务及回执。'
-      : result.error === 'dialog_busy' ? '当前有任务正在处理。' : '无法提交该任务。';
-    button.disabled = result.ok;
-  } catch (error) {
-    $('workspace-task-data').textContent = error.message;
-    button.disabled = false;
-  }
-}
-$('workspace-resume').onclick = () => runSavedWorkspace('resume');
-$('workspace-replay').onclick = () => runSavedWorkspace('replay');
-$('workspace-cancel').onclick = async () => {
-  const id = $('workspace-task').value;
-  if (!id) return;
-  try {
-    const result = await getJson('/api/workspace/cancel?id=' + encodeURIComponent(id),{method:'POST'});
-    $('workspace-task-data').textContent = result.ok ? '已请求取消，当前步骤结束后停止。' : '该任务已结束，或由另一个实例执行。';
-    $('workspace-cancel').disabled = true;
-  } catch (error) { $('workspace-task-data').textContent = error.message; }
-};
-$('workspace-task').onchange = e => loadWorkspaceTask(e.target.value);
-let workspaceSchedules = [];
-function showWorkspaceSchedule() {
-  const schedule = workspaceSchedules.find(item => item.id === $('workspace-schedules').value);
-  $('workspace-schedules-cancel').disabled = schedule?.state !== 'queued';
-  $('workspace-schedules-data').textContent = schedule ? JSON.stringify(schedule,null,2) : '';
-}
-async function refreshWorkspaceSchedules() {
-  const select = $('workspace-schedules');
-  const id = select.value;
-  try {
-    const response = await getJson('/api/workspace/schedules');
-    if (!response.ok) throw Error(response.error === 'schedule_disabled' ? '后台计划未启用。' : response.error);
-    workspaceSchedules = response.schedules;
-    select.replaceChildren(...workspaceSchedules.map(item => new Option(
-      new Date(item.due_utc_epoch*1000).toLocaleString() + ' · ' + item.goal.slice(0,70),item.id)));
-    if (workspaceSchedules.some(item => item.id === id)) select.value = id;
-    showWorkspaceSchedule();
-  } catch (error) {
-    workspaceSchedules = [];
-    select.replaceChildren();
-    showWorkspaceSchedule();
-    $('workspace-schedules-data').textContent = error.message;
-  }
-}
-$('workspace-schedules-refresh').onclick = refreshWorkspaceSchedules;
-$('workspace-schedules').onchange = showWorkspaceSchedule;
-$('workspace-schedules-cancel').onclick = async () => {
-  const id = $('workspace-schedules').value;
-  if (!id) return;
-  try {
-    const result = await getJson('/api/workspace/schedules/cancel?id=' + encodeURIComponent(id),{method:'POST'});
-    if (!result.ok) throw Error(result.error);
-    await refreshWorkspaceSchedules();
-  } catch (error) { $('workspace-schedules-data').textContent = error.message; }
-};
-$('workspace-journal').ontoggle = e => {
-  if (e.target.open) {
-    loadWorkspaceTasks();
-    refreshWorkspaceSchedules();
-  }
 };
 let dialogTurns = [], selectedTurn = null, following = true, fetchingTurns = false;
 let abHistory = [];

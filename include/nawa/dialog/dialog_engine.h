@@ -199,8 +199,6 @@ public:
     virtual std::string traces() const = 0;
 
     virtual bool hasLocalMemory() const = 0;
-    virtual std::string activeWorkspaceTask() { return {}; }
-    virtual bool cancelWorkspaceTask(const std::string& sId) = 0;
     virtual std::string manageMemory(const std::string& sRequest) = 0;
 
     /// 独立请求模型并校验结果，不触发执行、播报或记忆写入。

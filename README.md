@@ -1,23 +1,25 @@
-# nawa
+# NAWA · 本地数字伙伴
 
-**娜娃（nawa）** —— Windows + NVIDIA GPU 上的**融合听觉与视觉的多模态实时智能体**，C++17 编写，按"可移植到嵌入式（Jetson / TensorRT）"的约束设计分层。
+**我们为什么创造她**　[NAWA 数字生命蓝图](docs/nawa-life.md) 记录了项目的初衷、长期方向和第一个成长实验。做新的产品取舍时，请先读这份蓝图。
 
-她**一直在场**：摄像头看着人、麦克风听着声，按显著性自己决定要不要搭话——能**日常聊天**、**情感陪伴**，也能**执行本机任务**（当前是音色克隆/切换，工具表可扩展）。感知与合成全部在本机完成（VAD / ASR / TTS 不出机），只有文本发给云端 LLM；也可以换成任意 OpenAI 兼容服务或本地模型。
+娜娃是一个以陪伴为目标的数字伙伴项目。我们希望她能在一次次相处中认识身边的人，记住真实经历，也懂得何时保持安静。当前版本使用 C++17，在 Windows 上运行。
+
+娜娃通过摄像头和麦克风感知环境，结合对话与本地记忆决定是否回应。保留语音表达、音色管理与调试能力，不再接管电脑或代办任务。视听处理在本机完成，配置云端 LLM 时，对话文本、授权记忆及请求的感知摘要可能随请求发出。
 
 **核心能力**
 
 | 维度 | 做什么 | 实现 |
 |---|---|---|
 | 看 | 检测人物与物体、识别表情 / 8 类情绪 / 头姿 / 视线，量化成 `person.*` `emotion.*` 状态 | 帧图 `det`（YOLO26n，CUDA）+ `face_emotion`（YuNet + ferplus） |
-| 听 | 麦克风 → VAD 断句 → 语音识别 → 唤起词判定 | WASAPI + Silero VAD + SenseVoice int8 |
-| 想 | 人物状态 + 对话历史 + 长期记忆 → LLM 意图分析 → 结构化计划 | `dialog/`（OpenAI 兼容 `/chat/completions`） |
+| 听 | 本地采集、断句、按配置检测唤醒和声纹，必要时转写与复核 | WASAPI、Silero VAD、KWS、Paraformer 与 SenseVoice |
+| 想 | 根据当前状态、对话历史和授权记忆决定回应、追问、观察或保持安静 | `dialog/` 与 OpenAI 兼容模型接口 |
 | 说 | 流式合成并播放，逐句淡入淡出、可被插话打断；默认音色随仓库提供 | sherpa-onnx ZipVoice 零样本克隆 + WASAPI |
 | 记 | SQLite 长期记忆：显式保存 / 自动候选，可在调试台增删改与备份 | `memory/`（`data/memory/nawa.db`） |
-| 做 | 白名单工具调用（`clone_voice` / `use_voice` / `list_voices` / `reset_voice`），表可扩展 | `dialog/` 计划执行 + 工具回调 |
+| 音色 | 使用默认参考音或管理个人音色档案 | ZipVoice、音色选择与录制 |
 | 调 | 网页调试台：实时画面、节点指标、对话原文、提示词 A/B、参数热改、长期记忆管理 | `preview/` + `control/`（默认 `http://127.0.0.1:8081/`） |
 
-> 📐 **设计文档**：[docs/DESIGN.md](docs/DESIGN.md) —— 软件框架、数据流、控制流、关键线程、同步原语、热改边界与已知约束。
-> 本文档偏使用手册（编译 / 运行 / 配置 / 调试），设计细节请优先看 DESIGN.md。
+> [工程设计](docs/DESIGN.md) · [唤醒与按需感知](docs/wake-runtime.md) · [音频处理](docs/audio-processing.md)
+> 本页说明安装、运行和调试。当前能力与未来实验的边界见工程设计。
 
 ---
 
@@ -42,7 +44,7 @@ git clone https://gitee.com/zhahengchen/nawa.git
 cd nawa
 ```
 
-模型、默认参考音（`configs/voice_default/`）都在仓库里 —— 超 100 MB 的权重按 80 MB 切成 `*.part1..N` 入库，**克隆后不需要联网下载模型**。
+仓库提供基础模型和默认参考音。超过 100 MB 的权重按 80 MB 切片保存，可离线拼装。严格声学唤醒和中文主识别模型需另外安装，见下文。
 
 ### 2. 拉依赖 + 拼模型
 
@@ -70,14 +72,16 @@ scripts\build.cmd debug --clean   # 改过公共头文件后全量重编
 ### 4. 写一份本地配置
 
 ```powershell
-Copy-Item configs\template.json configs\local.json
+if (-not (Test-Path -LiteralPath configs\local.json)) {
+    Copy-Item -LiteralPath configs\template.json -Destination configs\local.json
+}
 ```
 
 打开 `configs\local.json`，至少填 `interaction.llm.api_key`（或设环境变量 `$env:NAWA_LLM_API_KEY="sk-..."`，密钥不入库）：
 
 - 默认 `llm.base_url = https://api.deepseek.com`、`model = deepseek-chat`；换别的 OpenAI 兼容服务改这两项，需要代理填 `llm.proxy`（如 `http://127.0.0.1:7897`）。
 - **不填 key 也能跑**：交互层自动关闭，只跑视觉链路（YOLO 检测 + 人脸/情绪 + 预览 + 上报），进程照常启动。
-- 相机默认 `source.type = "camera"` / `index = 0`；没有相机就改成 `type=file` + `path`，或命令行 `--source D:\video.mp4`。
+- 摄像头默认使用 `source.index = 0`。若使用视频文件，设置 `source.type = "file"` 和 `source.uri`。`--source` 只覆盖 URI，不会切换类型。
 - `configs\nawa.json` 只有一行 `{"config": "local.json"}`，是入口指针：不带参数启动时按它加载。
 
 ### 5. 跑起来
@@ -87,13 +91,14 @@ Copy-Item configs\template.json configs\local.json
 start http://127.0.0.1:8081/     # 网页调试台：实时画面 / 指标 / 切源 / 参数热改
 ```
 
-默认音色已随仓库提供（`configs/voice_default/` 的 3 秒参考音 + zipvoice 零样本克隆），**不用先录任何东西**；对着麦克风说「娜娃」即唤醒对话。
+默认参考音在 `configs/voice_default/`，无需先录音。模板采用评分唤醒。需要声学唤醒和中文主模型时，在项目根目录运行 `.\scripts\fetch_wake_models.ps1 -Asr`，再把本机配置的 `interaction.asr.strict_wake` 设为 `true` 并重启。单独喊“娜娃”与连说“娜娃，你能看见我吗？”可分别测试唤醒和转写。
 
 ### 6. 分步自检（出问题先跑这几条）
 
 ```powershell
 .\build\nawa.exe --frames 20                      # 只跑 20 帧就退出，验证采集+推理+上报
-.\build\nawa.exe --asr "<16k.wav>"                # 离线音频诊断：VAD + SenseVoice（16 kHz 单声道 wav）
+.\build\nawa.exe --asr "<16k.wav>"                # 本地断句与识别，跳过唤醒
+.\build\nawa.exe --wake-test "<16k.wav>"          # 安装 KWS 后模拟唤醒与连续会话
 .\build\nawa.exe --tts "你好，我是娜娃。"           # 离线 TTS 出声
 .\build\nawa.exe --tts "你好" --tts-out out\x.wav  # 只出 wav 不播放
 .\build\nawa.exe --say "你好 娜娃"                 # 单轮对话（不启动采集）
@@ -109,10 +114,6 @@ start http://127.0.0.1:8081/     # 网页调试台：实时画面 / 指标 / 切
 编辑 configs/dialog_prompt.json 后重启程序。可调整人设、通用对话规则、JSON 回复协议、记忆操作说明和工具说明。字段支持字符串或逐行的字符串数组。
 
 可在 interaction.dialog.prompt_file 指定另一个 JSON 文件，相对路径以当前配置文件所在目录为准。当前配置中已有的非空字段优先。修改协议时应保留 C++ 解析依赖的字段和取值。实际提示词可在「对话调试」页面查看。
-
-## 本机执行与后台计划
-
-在本机配置的 interaction.workspace 启用 enabled，选择 directory，开启 schedule_enabled 后即可登记一次性后台计划。调试台「对话调试」下的工作区任务记录可以查看执行步骤、暂停后续做、重跑和取消未开始的计划。计划只有在 NAWA 或 --workspace-worker 运行时才会领取。完整配置和验收方式见 [执行能力设计](docs/nawa-agent-execution.md)。
 
 ## 本地长期记忆
 
@@ -138,9 +139,9 @@ start http://127.0.0.1:8081/     # 网页调试台：实时画面 / 指标 / 切
                state/       PersonStateStore：人物状态唯一写者与快照
 ⑥ 上报层       report/      IReporter -> HTTP（WinHTTP） / stdout
 
-⑦ 交互面（常驻线程，只与编排层通信）
-   audio/                   麦克风采集 + VAD + ASR + TTS 播放
-   dialog/                  提示词装配 · 意图分析 · 校验 · 计划执行 · 音色克隆
+⑦ 交互面       通过事件与状态快照连接感知、对话和表达
+   audio/                   麦克风采集、回声处理、VAD、KWS、ASR
+   dialog/                  提示词装配、决策校验、按需观察、语音表达和音色管理
    memory/                  SQLite 长期记忆（召回 + 显式写入 + 自动学习）
    vision/                  人脸 / 表情 / 情绪分析（帧图 `face_emotion` 阶段）
 
@@ -156,14 +157,14 @@ start http://127.0.0.1:8081/     # 网页调试台：实时画面 / 指标 / 切
 | 数据流 | 载体 | 说明 |
 |---|---|---|
 | 图像流 | `FrameHandle`（帧池槽位 + 引用计数） | 零拷贝：只传句柄，最后一个持有者释放时槽位自动归还帧池 |
-| 音频流 | `IAudioCapture` / `ISpeechRecognizer` / `IAudioTrack` | WASAPI 采集 + Silero VAD 断句 + SenseVoice 识别，`NAWA_WITH_AUDIO` 默认开启 |
+| 音频流 | `IAudioCapture` / `ISpeechRecognizer` / `IAudioTrack` | WASAPI 采集 + Silero VAD 断句 + 可选声学唤醒 + 本地 ASR，`NAWA_WITH_AUDIO` 默认开启 |
 | 结果流 | `PipelineContext` | 每帧创建，各阶段逐步富化；每个阶段只写自己的槽位，并行分支不争用同一字段 |
 | 状态流 | `PersonStateStore` + `STATE_UPDATE` 消息 | 视觉/音频各自量化后投递给中枢，由中枢合并落库，再渲染进 LLM 提示词 |
 
 ### 目录结构
 
 ```
-main.cpp            nawa 主程序：装配六层组件 + 交互层、主循环、退出流程
+main.cpp            诊断分派、感知和对话装配、采集循环与有序退出
 include/nawa/       分层头文件（common/config/io/preprocess/model/postprocess/sched/pipeline/result/
                     report/preview/control/state/audio/dialog/memory/vision）
 src/                与 include 对应的实现
@@ -372,11 +373,16 @@ start http://127.0.0.1:8081/     # 网页调试台（指标 / 切源 / 参数热
 | 参数 | 说明 |
 |---|---|
 | `--config <file>` | 可选。不传则自动加载 `configs/nawa.json`（入口指针）；也可以直接传 profile 或 `template.json` |
-| `--source <uri\|index>` | 覆盖数据源，如 `0` 或 `D:\video.mp4`（配合配置里 `"type":"file"`） |
-| `--backend cpu\|gpu` | 覆盖推理设备 |
+| `--source <uri>` | 覆盖文件输入地址。相机编号使用配置项 `source.index` |
+| `--backend cpu\|gpu` | 覆盖 YOLO 推理设备 |
 | `--report http\|stdout` | 覆盖上报方式 |
 | `--seconds N` | 运行 N 秒后自动退出 |
 | `--frames N` | 处理 N 帧后自动退出 |
+| `--say <text>` | 单轮文字对话，不启动视听采集 |
+| `--asr <wav>` / `--wake-test <wav>` | 16 kHz 音频转写 / 唤醒与会话诊断 |
+| `--tts <text>` / `--tts-out <wav>` | 合成语音，指定输出文件时不播放 |
+| `--clone <wav>` | 根据参考音建立音色档案，会写入本地文件 |
+| `--help` | 查看全部参数及临时音色覆盖选项 |
 
 ### 环境变量
 

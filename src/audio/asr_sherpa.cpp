@@ -1,6 +1,6 @@
 /**
  * @file asr_sherpa.cpp
- * @brief sherpa-onnx 离线识别实现：Silero VAD 断句 + SenseVoice 转写
+ * @brief sherpa-onnx 离线识别实现：Silero VAD、声学唤醒及 Paraformer / SenseVoice 离线识别
  * @date 2026-12-13
  * @details VAD 与识别器均用 sherpa 的 C API；SenseVoice 自带 lang/emotion/event 标签
  */
@@ -127,7 +127,7 @@ public:
 
     /**
      * @fn init
-     * @brief 加载 VAD 与 SenseVoice 模型
+     * @brief 加载 VAD、配置的识别模型及可选唤醒和复核模型
      * @param[in] stVad VAD 配置
      * @param[in] stAsr ASR 配置
      * @param[out] sErr 错误信息

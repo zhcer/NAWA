@@ -2,7 +2,7 @@
  * @file voice_clone.cpp
  * @brief 音色克隆服务实现：录音缓冲、wav 落盘、参考文本识别与档案生成
  * @date 2026-12-18
- * @details 识别走 SenseVoice（与 ASR 同链路）；没编入 NAWA_WITH_AUDIO 时只剩档案读写
+ * @details 参考音转写复用本地 ASR 配置；没编入 NAWA_WITH_AUDIO 时只剩档案读写
  */
 // [AI-BEGIN]
 #include "nawa/dialog/ivoice_clone.h"
@@ -772,7 +772,7 @@ private:
 
     /**
      * @fn transcribe
-     * @brief 用 SenseVoice 取参考文本
+     * @brief 用本地 ASR 提取参考文本
      * @param[in] vecSamples 采样（16k 单声道）
      * @param[out] sErr 错误信息
      * @return 识别文本

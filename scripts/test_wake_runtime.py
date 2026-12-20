@@ -6,6 +6,7 @@ import subprocess
 from threading import Thread
 import time
 import urllib.request
+import urllib.error
 import tempfile
 
 root=Path(__file__).resolve().parents[1]
@@ -14,9 +15,9 @@ class Model(BaseHTTPRequestHandler):
     def do_POST(self):
         body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         result=json.loads(body["messages"][-1]["content"]) if body["messages"][-1]["content"].startswith("{") else {}
-        if "workspace_result" in result:
-            observed.append(result["workspace_result"]["ok"])
-        intent=dict(act="answer",reply="检查结束",confidence=.98,slots={},plan=[],workspace_outcome="completed")
+        if "observation" in result:
+            observed.append(result["observation"]["ok"])
+        intent=dict(act="answer",reply="检查结束",confidence=.98,slots={},plan=[])
         if len(observed)<2:
             tool=["perception.objects","perception.face"][len(observed)]
             intent.update(act="request_action",slots=dict(action=tool),plan=[dict(op="tool",name=tool,args={})])
@@ -32,7 +33,6 @@ with tempfile.TemporaryDirectory() as tmp,ThreadingHTTPServer(("127.0.0.1",0),Mo
     c["llm"].update(api_key="local",base_url=f"http://127.0.0.1:{server.server_port}",proxy="")
     c["memory"]={"enabled":False}
     c["dialog"]["prompt_file"]=str(root/"configs/dialog_prompt.json")
-    c["workspace"].update(enabled=True,directory=tmp,plugins=[],schedule_enabled=False)
     c["asr"].update(strict_wake=True,adaptive_vision=True)
     c["voice_clone"]["startup_voice"]="builtin"
     path=Path(tmp)/"test.json"
@@ -57,6 +57,13 @@ with tempfile.TemporaryDirectory() as tmp,ThreadingHTTPServer(("127.0.0.1",0),Mo
                 time.sleep(.25)
             time.sleep(2)
             before=api("runtime/models")
+            for route,data in [("workspace/tasks",None),("workspace/schedules",None),("workspace/resume",b"{}")]:
+                try:
+                    api(route,data)
+                except urllib.error.HTTPError as error:
+                    assert error.code==404,error
+                else:
+                    raise AssertionError("Retired route still active: "+route)
             print("idle",before,flush=True)
             print(api("dialog/input",b'{"text":"runtime test"}'),flush=True)
             time.sleep(5)

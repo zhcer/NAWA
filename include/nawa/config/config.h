@@ -281,20 +281,6 @@ struct MemoryConfig {
     int32_t m_s32RecallLimit = 8;
 };
 
-struct WorkspaceConfig {
-    bool m_bEnabled = false;
-    std::string m_sDirectory = "data/workspace";
-    std::string m_sProjectDirectory;
-    std::string m_sGitExecutable;
-    int32_t m_s32MaxSteps = 12;
-    std::string m_sAdapterDirectory = "scripts";
-    bool m_bScheduleEnabled = false;
-    std::vector<std::string> m_vecPlugins{}; ///< 启用的专业插件
-    std::vector<std::string> m_vecApplications{"notepad.exe","calc.exe"}; ///< 系统应用文件名
-    bool m_bDesktopEnabled = false; ///< 允许交互桌面
-    bool m_bVisionEnabled = false; ///< 允许发送局部截图
-};
-
 /// 双讲打断：候选证据 → 短斜坡压低播报 → 确认停止/恢复
 struct AudioBargeInConfig {
     bool m_bEnabled = true;
@@ -333,7 +319,6 @@ struct AudioProcessingConfig {
 };
 
 struct InteractionConfig {
-    WorkspaceConfig m_stWorkspace;
     MemoryConfig m_stMemory;
     bool m_bEnabled = true;
     LlmConfig m_stLlm;

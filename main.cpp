@@ -1,8 +1,11 @@
 /**
  * @file main.cpp
- * @brief nawa 主程序：装配六层组件、主循环、切源命令与退出流程
+ * @brief NAWA 数字伙伴运行入口，连接视听感知、人物状态、对话、记忆与语音表达
  * @date 2026-12-06
- * @details 退出顺序有硬约束：先停线程池再关 Media Foundation 源
+ * @details 诊断模式独立运行。常驻模式由主线程采集画面、处理切源与生命周期，
+ *          音频事件经中枢接入对话。LLM 理解语义并决定回应，运行时校验协议、调度感知、
+ *          播报和本地记忆操作。正常退出先停音频、对话和中枢，再排空帧流水线，
+ *          关闭线程池与预览后释放 Media Foundation 输入源。
  */
 // [AI-BEGIN]
 #include "nawa/audio/wake_runtime.h"
@@ -281,9 +284,7 @@ struct Args {
     std::string m_sSource;
     std::string m_sBackend;
     std::string m_sReport;
-    bool m_bWorkspaceWorker = false;
-    bool m_bWorkspaceOnce = false;
-    std::string m_sSay;     // 非空 = 单轮对话模式，不启动采集与推理
+    std::string m_sSay;     // 非空时只进行单轮文字对话，不启动视听采集
     bool m_bTestWake=false;
     std::string m_sAsrWav;  // 非空 = 离线音频诊断模式（wav 文件）
     std::string m_sCloneWav;  // 非空 = 音色克隆诊断模式（拿现成 wav 克隆）
@@ -815,7 +816,7 @@ int32_t runCloneOnce(const nawa::AppConfig& stCfg, const std::string& sWavPath,
 
 /**
  * @fn runChatOnce
- * @brief 单轮对话模式：状态容器 -> 中枢无关直连对话引擎 -> 打印结果
+ * @brief 单轮文字对话，使用状态快照直接调用对话引擎并打印结果
  * @param[in] stCfg 已加载配置
  * @param[in] sText 用户输入
  * @return 0: 成功
@@ -866,7 +867,7 @@ int32_t runChatOnce(const nawa::AppConfig& stCfg, const std::string& sText) {
         }
         {
             std::unique_lock<std::mutex> stLock(muResult);
-            for (s32Spin = 0; s32Spin < (stCfg.m_stInteraction.m_stWorkspace.m_bEnabled ? 18000 : 900) && false == bDone; ++s32Spin) {
+            for (s32Spin = 0; s32Spin < 900 && false == bDone; ++s32Spin) {
                 cvResult.wait_for(stLock, std::chrono::milliseconds(100));
             }
         }
@@ -890,35 +891,6 @@ int32_t runChatOnce(const nawa::AppConfig& stCfg, const std::string& sText) {
     if (nullptr != upDialog.get()) {
         upDialog->stop();
     }
-    return s32Ret;
-}
-
-/**
- * @brief 运行不依赖摄像头或麦克风的计划任务进程。
- */
-int32_t runWorkspaceWorker(const nawa::AppConfig& stCfg, bool bOnce) {
-    int32_t s32Ret = 1;
-    std::string sErr;
-    std::atomic<bool> bDone{false};
-    auto upDialog = nawa::createDialogEngine(stCfg.m_stInteraction);
-    do {
-        if (!stCfg.m_stInteraction.m_bEnabled || !stCfg.m_stInteraction.m_stWorkspace.m_bEnabled ||
-            !stCfg.m_stInteraction.m_stWorkspace.m_bScheduleEnabled) {
-            std::fprintf(stderr,"workspace: enable interaction.workspace and schedule_enabled first\n");
-            break;
-        }
-        upDialog->setTurnHandler([&bDone](const nawa::DialogTurnResult&) { bDone = true; });
-        if (!upDialog->start(sErr)) {
-            std::fprintf(stderr,"workspace: %s\n",sErr.c_str());
-            break;
-        }
-        const auto tpDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
-        while (!g_bStop && (!bOnce || (!bDone && std::chrono::steady_clock::now() < tpDeadline))) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        }
-        s32Ret = !bOnce || bDone ? 0 : 1;
-    } while (0);
-    upDialog->stop();
     return s32Ret;
 }
 
@@ -1024,11 +996,7 @@ bool parseArgs(int argc, char** argv, Args& stArgs, std::string& sErr) {
         bRet = true;
         for (s32Idx = 1; s32Idx < argc; ++s32Idx) {
             sArg = argv[s32Idx];
-            if ("--workspace-worker" == sArg || "--workspace-worker-once" == sArg) {
-                stArgs.m_bWorkspaceWorker = true;
-                stArgs.m_bWorkspaceOnce = ("--workspace-worker-once" == sArg);
-                continue;
-            } else if ("--config" == sArg || "--source" == sArg || "--backend" == sArg ||
+            if ("--config" == sArg || "--source" == sArg || "--backend" == sArg ||
                 "--report" == sArg || "--seconds" == sArg || "--frames" == sArg ||
                 "--say" == sArg || "--wake-test" == sArg || "--asr" == sArg || "--tts" == sArg || "--tts-out" == sArg ||
                 "--tts-family" == sArg || "--tts-model-dir" == sArg || "--tts-sid" == sArg ||
@@ -1080,19 +1048,21 @@ bool parseArgs(int argc, char** argv, Args& stArgs, std::string& sErr) {
             }
             if ("--help" == sArg || "-h" == sArg) {
                 std::printf(
-                    "nawa [--config <file>] [--source <uri|index>] [--backend cpu|gpu]\n"
+                    "NAWA · 本地数字伙伴 | 视听感知、对话、记忆与表达\n"
+                    "默认启动常驻模式。以下单项诊断可独立运行。\n"
+                    "nawa [--config <file>] [--source <uri>] [--backend cpu|gpu]\n"
                     "          [--report http|stdout] [--seconds N] [--frames N]\n"
-                    "          [--say \"<text>\"]  单轮对话模式，不启动采集\n"
-                    "          [--workspace-worker|--workspace-worker-once]  后台计划队列\n"
-                    "          [--wake-test <file.wav>] 离线唤醒检测与转写诊断\n"
-                    "          [--asr <file.wav>] 离线音频诊断：VAD + 本地 ASR 识别\n"
+                    "  --source 仅覆盖文件源 URI。摄像头使用配置中的 source.index，--backend 覆盖 YOLO 设备。\n"
+                    "          [--say \"<text>\"]  单轮文字对话，不启动采集，按配置调用 LLM 和记忆库\n"
+                    "          [--wake-test <file.wav>] 16 kHz WAV，检测唤醒并模拟会话\n"
+                    "          [--asr <file.wav>] 16 kHz WAV，直接断句和转写，跳过唤醒检测\n"
                     "          [--tts \"<text>\" [--tts-out <file.wav>]] 离线合成诊断：带 --tts-out 只出 wav 不播放\n"
                     "          [--tts-family <vits|kokoro|matcha|zipvoice>] [--tts-model-dir <dir>] 覆盖 tts 模型（听感 A/B）\n"
                     "          [--tts-sid N] [--tts-speed F] [--tts-ref <wav>] [--tts-ref-text <text>]\n"
                     "          [--clone <wav>] 音色克隆诊断：识别参考文本存档案，配 --tts/--tts-out 顺带试听\n"
-                    "  no args: auto-load configs/nawa.json -> the profile it names (see configs/nawa.json)\n"
-                    "  first  : copy configs/template.json to configs/local.json, fill interaction.llm.api_key\n"
-                    "  chat   : nawa --config configs/local.json --say \"你好 娜娃\"\n");
+                    "  无参数启动时读取 configs/nawa.json 指定的配置\n"
+                    "  首次使用请从 configs/template.json 创建 configs/local.json，填写 interaction.llm.api_key\n"
+                    "  示例  nawa --config configs/local.json --say \"你好 娜娃\"\n");
                 std::exit(0);
             }
             sErr = "unknown argument: " + sArg;
@@ -1108,7 +1078,7 @@ bool parseArgs(int argc, char** argv, Args& stArgs, std::string& sErr) {
 
 /**
  * @fn main
- * @brief 程序入口：加载配置、构建流水线、采集并上报
+ * @brief 加载配置，分派单项诊断或启动常驻的感知与对话循环
  * @param[in] argc 参数个数
  * @param[in] argv 参数数组
  * @return 0: 成功, 其他: 错误码
@@ -1255,12 +1225,6 @@ int main(int argc, char** argv) {
             resolveInteractionPaths(stCfg, vecRoots);
             stCfg.m_stInteraction.m_stMemory.m_sPath =
                 resolveOutDir(stCfg.m_stInteraction.m_stMemory.m_sPath, vecRoots);
-            stCfg.m_stInteraction.m_stWorkspace.m_sDirectory =
-                resolveOutDir(stCfg.m_stInteraction.m_stWorkspace.m_sDirectory, vecRoots);
-            stCfg.m_stInteraction.m_stWorkspace.m_sProjectDirectory =
-                resolveOutDir(stCfg.m_stInteraction.m_stWorkspace.m_sProjectDirectory, vecRoots);
-            stCfg.m_stInteraction.m_stWorkspace.m_sAdapterDirectory =
-                resolveExisting(stCfg.m_stInteraction.m_stWorkspace.m_sAdapterDirectory, vecRoots);
         }
         // 音色档案目录是产出物：相对路径挂到仓库根，避免从 build\ 启动时写到 build\out 里
         if (true == stCfg.m_stInteraction.m_stVoiceClone.m_bEnabled) {
@@ -1278,11 +1242,6 @@ int main(int argc, char** argv) {
         wake.gazeWake=asrCfg.m_bGazeWake && !asrCfg.m_sSpeakerReference.empty();
         wake.proactive=asrCfg.m_bProactive;
         wake.window=std::clamp(stCfg.m_stInteraction.m_stAttention.m_s32ConversationWindowMs,0,300000);
-        if (stArgs.m_bWorkspaceWorker) {
-            s32Ret = runWorkspaceWorker(stCfg, stArgs.m_bWorkspaceOnce);
-            break;
-        }
-
         // 单轮对话模式：验证 LLM 链路与提示词装配，不启动采集
         if (false == stArgs.m_sSay.empty()) {
             s32Ret = runChatOnce(stCfg, stArgs.m_sSay);
@@ -2044,7 +2003,7 @@ int main(int argc, char** argv) {
                     upVoiceClone->acceptPcm(pSamples, s32Count);
                 }
             };
-            // 净后近端语音确认插话：只停当前播报，不取消任务/工具副作用
+            // 确认近端插话后停止当前播报，保留已经发生的对话和记忆变更
             stAudioCb.m_fnBargeInStop = [&upDialog, &stPerception](const std::string& sReason) {
                 if (nullptr != upDialog.get()) {
                     upDialog->interrupt();
