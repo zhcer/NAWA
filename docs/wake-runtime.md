@@ -1,5 +1,7 @@
 # 唤醒和按需推理
 
+如需通过明确反馈训练个人唤醒模型，参见[本地自主学习](learning.md)。
+
 ## 使用
 
 在 Windows 项目根目录运行以下命令安装声学模型。已有 VAD、SenseVoice、ZipVoice 和视觉模型继续使用原有路径。可选参数 -Speaker 安装声纹网络，安装本身不会建立个人声纹。脚本校验下载文件的 SHA256。
@@ -21,7 +23,7 @@ build/nawa.exe --config configs/local.json
 | keywords | 用换行分隔的拼音 token 序列和标签，需符合 KWS 词表。旧 attention.wake_names 仅用于评分模式 |
 | wake_vad_threshold / wake_min_speech_ms | 唤醒识别器专用语音门槛，模板为 0.32 和 128 ms，旧配置未指定时沿用 vad。普通离线转写不受影响 |
 | kws_threshold | 关键词门槛，默认 0.15。降低可能增加误唤醒 |
-| kws_retry_speed | 待机或会话短句未命中时按该速度复查前 1.5 秒，模板为 0.78，设 1 禁用。重采样也会改变音高。播报重叠段不复查，声纹和完整转写使用原速。KWS 调用计数按语音段统计 |
+| kws_retry_speed | 待机或会话短句未命中时按该速度复查前 1.5 秒，模板为 0.78，设 1 禁用。重采样也会改变音高。播报重叠段不复查，声纹和完整转写使用原速。KWS 调用计数包含流式送入与短句复查，不能当作唤醒次数 |
 | kws_dir | 默认 models/kws，使用中文 Zipformer mobile 模型 |
 | speaker_reference | 可选本人清晰的 16 kHz 单声道 WAV 路径，留空不做声纹比对。请放在受忽略的 configs/voice/ 下。启动时提取参考向量，仅保存在进程内 |
 | speaker_model / speaker_threshold | 声纹模型和余弦相似度阈值，默认 0.55。需用本人和其他人的录音校准，不作为身份认证 |
@@ -30,7 +32,63 @@ build/nawa.exe --config configs/local.json
 | adaptive_vision | 待机人脸检测约每秒一次，发现人脸后仅在语音会话或明确的观察请求中做表情估计。YOLO 仅由 perception.objects 触发。关闭后按原帧间隔运行 |
 | proactive_return | 默认关闭。连续离开至少 60 秒再出现时，空闲才允许模型决定是否问候，冷却 30 分钟。只允许答复或静默，不派发动作或写入记忆 |
 
-会话时长使用 interaction.attention.conversation_window_ms。待机保留摄像头采集、预览、音频采集和已加载模型，降低推理频率。VAD 保留语音段，断句后 KWS 先检查整段，再决定是否将同段送入 ASR。使用声学命中标记辅助 LLM 理解短句，C++ 不根据转写决定业务动作。超长语音仍受 VAD 分段上限影响。声控打断要等待分段和识别完成。
+会话时长使用 interaction.attention.conversation_window_ms。待机保留摄像头采集、预览、音频采集和已加载模型，降低推理频率。流式 KWS 与 VAD 同时接收 16 kHz 音频。候选命中按采样位置关联到当前语段，短句会复核词边界。若未命中则保留整段检测和变速复查。声纹、回声和断句检查仍约束最终事件，语义由 LLM 判断。超长语音仍受 VAD 分段上限影响。
+
+## WakeNet 与个人样本
+
+可选模型位于 `<kws_dir>/wakenet`，默认目录为 `models/kws/wakenet`。没有模型时继续使用 KWS。每 100 ms 从最近 1.2 秒音频提取 40 维 log-Mel 特征。连续两次高分并通过可选的个人模板相似度检查才产生候选。个人模板只约束 WakeNet 的补充判定，不能代替独立声纹认证。影子模式只评分，启用模式允许在 KWS 未命中且没有播报重叠时补充唤醒。词边界不明确时保留整句转写。
+
+在实时监控的「唤醒链路」中查看流式命中、模型版本、概率、相似度和运行状态。`streamLeadMs` 是相对完成断句的提前量，单位毫秒，负值表示暂无可用值。提前量不能作为从说完唤醒词到听见回答的延迟。验收以 `utterances[].keyword` 为准。
+
+### 本地采集与训练
+
+本机 Python 环境位于 `%LOCALAPPDATA%\NAWA\dev-agent\wake-env`。新环境需 Python 3.12、numpy、torch、onnx、onnxruntime，主动录音还需 sounddevice。以下操作从仓库根目录执行，录音仅在手动启动 record 并按回车后开始。不要把个人音频放入编码工作区。
+
+~~~powershell
+$py = "$env:LOCALAPPDATA\NAWA\dev-agent\wake-env\Scripts\python.exe"
+& $py scripts/wake_samples.py record --count 10 --seconds 2
+& $py scripts/wake_samples.py list
+& $py scripts/wake_samples.py label --id $id --class positive --split enroll
+~~~
+
+把 `$id` 替换为列表中的完整样本 ID。人工确认「娜娃」呼唤用 positive，环境音、相似读音和误触发用 negative。train 用于训练，enroll 用于注册，test 用于独立验证。不同集合应来自不同录音，不能把同一段的变速版当成独立测试。训练正例尽量只保留唤醒词，测试要包含自然连读。数据和训练产物保存在本地忽略目录。
+
+~~~powershell
+$s = 'data/wake_samples'
+$m = 'data/wake_training'
+& $py scripts/wakenet_train.py train --positive "$s/train/positive" --negative "$s/train/negative" --arch cnn --epochs 20 --out "$m/candidate.onnx"
+& $py scripts/wakenet_profile.py stage --model "$m/candidate.onnx" --training "$s/train" --enroll "$s/enroll/positive"
+& $py scripts/wakenet_profile.py evaluate --positive "$s/test/positive" --negative "$s/test/negative"
+& $py scripts/wakenet_profile.py status
+~~~
+
+未注册时省略 `--enroll`。增量训练使用 `--resume data/wake_training/candidate.pt`，输出改为新文件名，并传入累计的已标注数据。检查点保存权重和样本哈希，不复制原始录音。个人数据或误标需要彻底移除时，从清理后的集合重新训练。
+
+stage 将新版本设为影子，重启 NAWA 后生效。若要保留现有正式模型在线运行，先在独立的 `--root` 目录试验。正式发布需人工核对数据来源，默认至少 20 条正例、100 条负例、召回率达到 95%、负例零误报，且不得较已有正式版本退化。这个门槛无法证明全天误唤醒率。
+
+~~~powershell
+& $py scripts/wakenet_profile.py promote --positive "$s/test/positive" --negative "$s/test/negative" --confirm
+& $py scripts/wakenet_profile.py rollback --version $version
+~~~
+
+两条命令按需单独使用。回滚前用 status 确认版本号和是否曾正式发布。重启后核对监控中的版本和状态。
+
+### 复测与排查
+
+在仓库根目录指定同一组 WAV 和两个可执行文件。每组录音都应使用 16 kHz、单声道、PCM16，分别汇总真人和合成数据。基线与候选使用同一套模型目录，测试旧版时应确认它不读取候选配置。
+
+~~~powershell
+& $py scripts/wake_benchmark.py --baseline $oldExe --candidate $newExe --positive $positive --negative $negative --out build/wake-report.json
+& $py scripts/wake_control_check.py $oldExe $newExe
+& $py scripts/test_wakenet.py $newExe $model $positiveWav
+$env:NAWA_EXE = $newExe
+& $py scripts/test_wake_audio.py
+& $py scripts/test_wake_runtime.py
+~~~
+
+`wake_control_check.py` 只在临时配置中使用模型附带的中文词表，检验通用流式检测有无退化，不能推算「娜娃」的召回率。`test_wakenet.py` 用临时词表隔离 KWS，分别检查模型缺失、损坏、影子与启用四种情况。`test_wake_audio.py` 默认动态合成测试语音，可通过 `NAWA_WAKE_FIXTURES` 指向包含 name.wav、brief.wav、positive.wav、negative.wav 的固定回归目录。固定样本须自带尾静音。
+
+若离线可唤醒但麦克风不工作，检查日志中的 `recognizer reset: input discontinuity` 和 `recognition queue overflow`。WASAPI 自动重采样时，设备时钟和交付帧数可能使用不同单位。转换器在识别出计数方式后保持该模式，避免按不同采样率直接比较。设备首包重置正常，连续重置会使 VAD、KWS 与 WakeNet 无法积累足够的上下文。
 
 开启 interaction.asr.adaptive_vision 后，对话模型可按需请求 perception.face 和 perception.objects，每轮各一次。只返回一次新观察的结构化摘要，等待上限 2.2 秒。无可用画面时报告 no_fresh_frame。没有可用摄像头时不能获取现场画面。启用云模型时，转写及所请求的观察摘要随对话发给模型。
 

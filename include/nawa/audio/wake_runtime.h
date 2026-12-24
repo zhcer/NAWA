@@ -68,6 +68,11 @@ struct WakeRuntime {
     std::atomic<uint64_t> playbackGeneration{0};
     ModelMeter vad,kws,asr,speaker,llm,tts,face,det,emotion;
     std::atomic<bool> audioReady{false};
+    std::atomic<bool> netReady{false}, netEnabled{false}, netProfile{false};
+    std::atomic<float> netScore{0.0F}, netSimilarity{0.0F};
+    std::atomic<int> netVersion{0};
+    std::atomic<uint64_t> netFrames{0}, netHits{0}, streamHits{0};
+    std::atomic<int> streamLeadMs{-1};
     std::atomic<bool> needObjects{false},needFace{false};
     std::mutex visual;
     std::condition_variable updated;

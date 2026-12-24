@@ -658,6 +658,139 @@ void testTimebase() {
     }
 }
 
+void testPositionConverter() {
+    nawa::AudioPositionConverter stConv;
+    bool bReset = false;
+
+    // 48k 混音 -> 16k 客户端：首包 129 帧 SRC 预热，设备位置每 10ms 增长 480
+    stConv.configure(16000, 48000);
+    stConv.reset();
+    {
+        int64_t s64Pos = stConv.convert(0, 129, 0, bReset);
+
+        check("conv 48k: first packet reset", true == bReset);
+        check("conv 48k: first packet output", 0 == s64Pos);
+        s64Pos = stConv.convert(480, 160, 0, bReset);
+        check("conv 48k: second packet continuous", false == bReset);
+        check("conv 48k: second packet follows 129", 129 == s64Pos);
+        check("conv 48k: device coordinate selected", stConv.usingDeviceCoordinates());
+        s64Pos = stConv.convert(960, 160, 0, bReset);
+        check("conv 48k: third packet continuous", false == bReset && 289 == s64Pos);
+        s64Pos = stConv.convert(1440, 160, 0, bReset);
+        check("conv 48k: fourth packet continuous", false == bReset && 449 == s64Pos);
+    }
+    // 44.1k 混音 -> 16k 客户端，容忍取整 1 帧
+    stConv.configure(16000, 44100);
+    stConv.reset();
+    {
+        int64_t s64Pos = stConv.convert(0, 160, 0, bReset);
+
+        check("conv 44.1k: first packet reset", true == bReset && 0 == s64Pos);
+        s64Pos = stConv.convert(441, 160, 0, bReset);
+        check("conv 44.1k: continuous", false == bReset && 160 == s64Pos);
+        s64Pos = stConv.convert(881, 160, 0, bReset);
+        check("conv 44.1k: rounding -1 accepted", false == bReset && 320 == s64Pos);
+        s64Pos = stConv.convert(1323, 160, 0, bReset);
+        check("conv 44.1k: rounding +1 accepted", false == bReset && 480 == s64Pos);
+    }
+    // 设备本身就是 16k
+    stConv.configure(16000, 16000);
+    stConv.reset();
+    {
+        int64_t s64Pos = stConv.convert(0, 160, 0, bReset);
+
+        check("conv 16k: first packet reset", true == bReset && 0 == s64Pos);
+        s64Pos = stConv.convert(160, 160, 0, bReset);
+        check("conv 16k: continuous", false == bReset && 160 == s64Pos);
+        s64Pos = stConv.convert(320, 160, 0, bReset);
+        check("conv 16k: continuous next", false == bReset && 320 == s64Pos);
+    }
+    // 设备混音率 48k，但位置本来就是客户端坐标：应自动选择客户端坐标
+    stConv.configure(16000, 48000);
+    stConv.reset();
+    {
+        int64_t s64Pos = stConv.convert(0, 160, 0, bReset);
+
+        check("conv client: first packet reset", true == bReset && 0 == s64Pos);
+        s64Pos = stConv.convert(160, 160, 0, bReset);
+        check("conv client: client coordinate selected",
+              false == bReset && 160 == s64Pos && false == stConv.usingDeviceCoordinates());
+        s64Pos = stConv.convert(320, 160, 0, bReset);
+        check("conv client: continuous", false == bReset && 320 == s64Pos);
+        // 已锁定客户端坐标后，真实丢两包（160*3=480）不能被误判成设备模式
+        s64Pos = stConv.convert(800, 160, 0, bReset);
+        check("conv client: locked loss delta 480 resets",
+              true == bReset && 800 == s64Pos && false == stConv.usingDeviceCoordinates());
+        s64Pos = stConv.convert(960, 160, 0, bReset);
+        check("conv client: stays locked after loss",
+              false == bReset && 960 == s64Pos && false == stConv.usingDeviceCoordinates());
+    }
+    // 已锁定设备坐标后，客户端单位差值 160 必须视为错误缺口
+    stConv.configure(16000, 48000);
+    stConv.reset();
+    {
+        int64_t s64Pos = stConv.convert(0, 160, 0, bReset);
+
+        check("conv device lock: first packet reset", true == bReset && 0 == s64Pos);
+        s64Pos = stConv.convert(480, 160, 0, bReset);
+        check("conv device lock: locks device mode",
+              false == bReset && 160 == s64Pos && stConv.usingDeviceCoordinates());
+        s64Pos = stConv.convert(640, 160, 0, bReset);
+        check("conv device lock: delta 160 resets",
+              true == bReset && 213 == s64Pos && stConv.usingDeviceCoordinates());
+        s64Pos = stConv.convert(1120, 160, 0, bReset);
+        check("conv device lock: stays locked after reset",
+              false == bReset && 373 == s64Pos && stConv.usingDeviceCoordinates());
+    }
+    // 真实丢包：位置一次跳两个包，必须重置；随后可恢复正常连续
+    stConv.configure(16000, 48000);
+    stConv.reset();
+    {
+        int64_t s64Pos = stConv.convert(0, 160, 0, bReset);
+
+        check("conv loss: first packet reset", true == bReset && 0 == s64Pos);
+        s64Pos = stConv.convert(480, 160, 0, bReset);
+        check("conv loss: continuous before loss", false == bReset && 160 == s64Pos);
+        s64Pos = stConv.convert(1440, 160, 0, bReset);
+        check("conv loss: real gap resets", true == bReset && 480 == s64Pos);
+        s64Pos = stConv.convert(1920, 160, 0, bReset);
+        check("conv loss: recovers continuous", false == bReset && 640 == s64Pos);
+    }
+    // 真实回退：位置小于上一包，必须重置
+    stConv.configure(16000, 48000);
+    stConv.reset();
+    {
+        stConv.convert(0, 160, 0, bReset);
+        stConv.convert(480, 160, 0, bReset);
+        int64_t s64Pos = stConv.convert(240, 160, 0, bReset);
+
+        check("conv backward: resets", true == bReset && 80 == s64Pos);
+    }
+    // 原始 WASAPI 断流标志必须重置；静音标志不应破坏连续
+    stConv.configure(16000, 48000);
+    stConv.reset();
+    {
+        stConv.convert(0, 160, 0, bReset);
+        int64_t s64Pos = stConv.convert(480, 160, nawa::NAWA_AUDIO_FLAG_SILENT, bReset);
+
+        check("conv flag: silent stays continuous", false == bReset && 160 == s64Pos);
+        s64Pos = stConv.convert(960, 160, nawa::NAWA_AUDIO_FLAG_DISCONTINUITY, bReset);
+        check("conv flag: raw discontinuity resets", true == bReset && 320 == s64Pos);
+    }
+    // 默认 AudioDeviceTimeline 不受影响，仍按原始位置检测缺口
+    {
+        nawa::AudioDeviceTimeline stTimeline;
+
+        stTimeline.configure(16000, 10000000ULL);
+        stTimeline.reset(1);
+        stTimeline.mapPacket(0, 1000000ULL, 1500000, 1000, 0, 160);
+        nawa::AudioMappedPacket stPkt = stTimeline.mapPacket(480, 1100000ULL, 1600000, 1010, 0, 160);
+
+        check("conv: default timeline unchanged gap detection",
+              0 != (stPkt.m_u32Flags & nawa::NAWA_AUDIO_FLAG_DISCONTINUITY));
+    }
+}
+
 void testPlaybackVolumeAndController() {
     float f32Vol = 0.25F;
     nawa::PlaybackVolume stVol;
@@ -1066,6 +1199,7 @@ int main() {
     testSessionBypass();
     testBargeIn();
     testTimebase();
+    testPositionConverter();
     testPlaybackVolumeAndController();
     testNearEndEvidence();
     testCallbackLifetime();

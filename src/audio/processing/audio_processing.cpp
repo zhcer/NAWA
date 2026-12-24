@@ -48,6 +48,113 @@ double percentileValue(std::vector<double>& vecValues, double d64P) {
 
 }  // namespace
 
+// ---------------- AudioPositionConverter ----------------
+void AudioPositionConverter::configure(int32_t s32ClientRate, int32_t s32DeviceRate) {
+    m_s32ClientRate = std::max(1, s32ClientRate);
+    m_s32DeviceRate = std::max(1, s32DeviceRate);
+    reset();
+    return;
+}
+
+void AudioPositionConverter::reset() {
+    m_bHasPrev = false;
+    m_bPrevWasFirst = false;
+    m_bModeLocked = false;
+    m_bUseDeviceScale = (m_s32DeviceRate != m_s32ClientRate);
+    m_u64PrevDevicePos = 0;
+    m_s64PrevOutStart = 0;
+    m_u32PrevFrames = 0;
+    return;
+}
+
+int64_t AudioPositionConverter::scalePosition(uint64_t u64DevicePosition) const {
+    int64_t s64Ret = static_cast<int64_t>(u64DevicePosition);
+
+    if (true == m_bUseDeviceScale && m_s32DeviceRate != m_s32ClientRate) {
+        const double d64Scaled = static_cast<double>(u64DevicePosition) *
+                                 static_cast<double>(m_s32ClientRate) /
+                                 static_cast<double>(m_s32DeviceRate);
+
+        s64Ret = static_cast<int64_t>(std::llround(d64Scaled));
+    }
+    return s64Ret;
+}
+
+int64_t AudioPositionConverter::convert(uint64_t u64DevicePosition, uint32_t u32Frames,
+                                        uint32_t u32Flags, bool& bReset) {
+    int64_t s64OutStart = 0;
+    const bool bSameRate = (m_s32DeviceRate == m_s32ClientRate);
+    const bool bRawDisc = 0 != (u32Flags & NAWA_AUDIO_FLAG_DISCONTINUITY);
+    bool bBackward = false;
+    bool bMatchDevice = false;
+    bool bMatchClient = false;
+
+    bReset = false;
+    if (false == m_bHasPrev) {
+        bReset = true;
+        m_bUseDeviceScale = false == bSameRate;
+        s64OutStart = scalePosition(u64DevicePosition);
+    } else {
+        if (u64DevicePosition < m_u64PrevDevicePos) {
+            bBackward = true;
+        } else {
+            const double d64Delta =
+                static_cast<double>(u64DevicePosition - m_u64PrevDevicePos);
+            const double d64PrevFrames = static_cast<double>(m_u32PrevFrames);
+            const double d64CurFrames = static_cast<double>(u32Frames);
+            auto nearFrame = [](double d64A, double d64B) {
+                return std::fabs(d64A - d64B) <= 1.0 + 1e-6;
+            };
+
+            if (false == bSameRate) {
+                const double d64InvRatio =
+                    static_cast<double>(m_s32ClientRate) / static_cast<double>(m_s32DeviceRate);
+
+                bMatchDevice =
+                    nearFrame(d64Delta * d64InvRatio, d64PrevFrames) ||
+                    (true == m_bPrevWasFirst &&
+                     nearFrame(d64Delta * d64InvRatio, d64CurFrames));
+                bMatchClient =
+                    nearFrame(d64Delta, d64PrevFrames) ||
+                    (true == m_bPrevWasFirst && nearFrame(d64Delta, d64CurFrames));
+            } else {
+                bMatchDevice = nearFrame(d64Delta, d64PrevFrames) ||
+                               (true == m_bPrevWasFirst && nearFrame(d64Delta, d64CurFrames));
+            }
+        }
+        if (true == m_bModeLocked && false == bSameRate) {
+            // 坐标模式已锁定：不能用另一种单位把真实缺口伪装成连续
+            if (true == m_bUseDeviceScale) {
+                bMatchClient = false;
+            } else {
+                bMatchDevice = false;
+            }
+        }
+        if (false == bRawDisc && false == bBackward && (true == bMatchDevice || true == bMatchClient)) {
+            if (false == m_bModeLocked && false == bSameRate &&
+                (bMatchDevice != bMatchClient)) {
+                m_bUseDeviceScale = bMatchDevice;
+                m_bModeLocked = true;
+            }
+            s64OutStart = m_s64PrevOutStart + static_cast<int64_t>(m_u32PrevFrames);
+        } else {
+            bReset = true;
+            if (false == m_bModeLocked && false == bSameRate &&
+                (bMatchDevice != bMatchClient)) {
+                m_bUseDeviceScale = bMatchDevice;
+            }
+            s64OutStart = scalePosition(u64DevicePosition);
+        }
+    }
+    // 首包及重置后的下一包允许出现 SRC 预热/收尾导致的帧数差
+    m_bPrevWasFirst = bReset;
+    m_bHasPrev = true;
+    m_u64PrevDevicePos = u64DevicePosition;
+    m_s64PrevOutStart = s64OutStart;
+    m_u32PrevFrames = u32Frames;
+    return s64OutStart;
+}
+
 // ---------------- AudioDeviceTimeline ----------------
 void AudioDeviceTimeline::configure(int32_t s32SampleRate, uint64_t u64QpcFrequency) {
     m_s32SampleRate = std::max(1, s32SampleRate);

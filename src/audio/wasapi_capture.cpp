@@ -11,7 +11,9 @@
 #include <windows.h>
 #include <audioclient.h>
 #include <mmdeviceapi.h>
+#include <objbase.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -97,6 +99,8 @@ public:
                 break;
             }
             ++m_u32Generation;
+            m_stPosConverter.configure(stCfg.m_s32SampleRate, m_s32DeviceSampleRate);
+            m_stPosConverter.reset();
             m_stTimeline.configure(stCfg.m_s32SampleRate, qpcFrequency());
             m_stTimeline.reset(m_u32Generation);
             m_bStop = false;
@@ -155,7 +159,9 @@ private:
         IMMDevice* pDevice = nullptr;
         IMMDeviceCollection* pDevices = nullptr;
         WAVEFORMATEX stFmt;
+        WAVEFORMATEX* pMixFmt = nullptr;
         REFERENCE_TIME rtBuffer = 0;
+        int32_t s32DeviceRate = stCfg.m_s32SampleRate;
 
         do {
             hRes = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
@@ -189,6 +195,14 @@ private:
                 sErr = "activate IAudioClient failed";
                 break;
             }
+            hRes = m_pClient->GetMixFormat(&pMixFmt);
+            if (SUCCEEDED(hRes) && nullptr != pMixFmt && 0 < pMixFmt->nSamplesPerSec) {
+                s32DeviceRate = static_cast<int32_t>(pMixFmt->nSamplesPerSec);
+            }
+            if (nullptr != pMixFmt) {
+                CoTaskMemFree(pMixFmt);
+                pMixFmt = nullptr;
+            }
             std::memset(&stFmt, 0, sizeof(stFmt));
             stFmt.wFormatTag = WAVE_FORMAT_PCM;
             stFmt.nChannels = static_cast<WORD>(stCfg.m_s32Channels);
@@ -219,9 +233,13 @@ private:
             }
             m_s32Channels = stCfg.m_s32Channels;
             m_s32SampleRate = stCfg.m_s32SampleRate;
+            m_s32DeviceSampleRate = std::max(1, s32DeviceRate);
             bRet = true;
         } while (0);
 
+        if (nullptr != pMixFmt) {
+            CoTaskMemFree(pMixFmt);
+        }
         if (nullptr != pDevices) {
             pDevices->Release();
         }
@@ -276,6 +294,9 @@ private:
         int64_t s64NowSteadyMs = 0;
         AudioMappedPacket stMapped;
         AudioCaptureChunk stChunk;
+        uint32_t u32MappedFlags = 0;
+        bool bPosReset = false;
+        int64_t s64ClientPosition = 0;
 
         setCurrentThreadName("nawa-audio");
         while (false == m_bStop.load()) {
@@ -310,8 +331,16 @@ private:
             }
             s64NowQpc = qpcNowTicks();
             s64NowSteadyMs = steadyNowMs();
-            stMapped = m_stTimeline.mapPacket(u64DevicePosition, u64QpcPosition, s64NowQpc,
-                                              s64NowSteadyMs, mapWasapiFlags(u32Flags), u32Frames);
+            u32MappedFlags = mapWasapiFlags(u32Flags);
+            bPosReset = false;
+            s64ClientPosition = m_stPosConverter.convert(u64DevicePosition, u32Frames,
+                                                         u32MappedFlags, bPosReset);
+            if (true == bPosReset) {
+                u32MappedFlags |= NAWA_AUDIO_FLAG_DISCONTINUITY;
+            }
+            stMapped = m_stTimeline.mapPacket(static_cast<uint64_t>(s64ClientPosition),
+                                              u64QpcPosition, s64NowQpc, s64NowSteadyMs,
+                                              u32MappedFlags, u32Frames);
             m_pCapture->ReleaseBuffer(u32Frames);
             m_u64Frames += u32Frames;
             if (true == static_cast<bool>(m_fnHandler) && false == vecFloats.empty()) {
@@ -340,9 +369,11 @@ private:
     std::atomic<bool> m_bRunning{false};
     std::atomic<uint64_t> m_u64Frames{0};
     AudioDeviceTimeline m_stTimeline;
+    AudioPositionConverter m_stPosConverter;
     uint32_t m_u32Generation = 0;
     int32_t m_s32Channels = 1;
     int32_t m_s32SampleRate = 16000;
+    int32_t m_s32DeviceSampleRate = 16000;
 };
 
 }  // namespace

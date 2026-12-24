@@ -53,6 +53,8 @@ set(NAWA_CORE_SOURCES
   src/common/log.cpp
   src/common/thread_name.cpp
   src/config/config.cpp
+  src/learning.cpp
+  src/identity.cpp
   src/control/runtime_stats.cpp
   src/control/runtime_tunables.cpp
   src/control/command_queue.cpp
@@ -90,6 +92,7 @@ set(NAWA_CORE_SOURCES
   src/memory/memory_store.cpp
   src/audio/wasapi_capture.cpp
   src/audio/asr_sherpa.cpp
+  src/audio/wakenet.cpp
   src/audio/audio_track.cpp
   src/audio/processing/audio_processing.cpp
   src/audio/processing/loopback_capture.cpp
@@ -267,6 +270,21 @@ add_test(NAME nawa_state_tests COMMAND nawa_state_tests)
 add_executable(nawa_dialog_tests tests/test_dialog.cpp)
 target_link_libraries(nawa_dialog_tests PRIVATE nawa_core)
 add_test(NAME nawa_dialog_tests COMMAND nawa_dialog_tests)
+
+add_executable(nawa_learning_tests tests/test_learning.cpp)
+target_link_libraries(nawa_learning_tests PRIVATE nawa_core)
+add_test(NAME nawa_learning_tests COMMAND nawa_learning_tests)
+
+add_executable(nawa_identity_tests tests/test_identity.cpp)
+target_link_libraries(nawa_identity_tests PRIVATE nawa_core)
+add_test(NAME nawa_identity_tests COMMAND nawa_identity_tests)
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/identity-test-tmp")
+set_tests_properties(nawa_identity_tests PROPERTIES TIMEOUT 30
+  ENVIRONMENT "TEMP=${CMAKE_CURRENT_BINARY_DIR}/identity-test-tmp;TMP=${CMAKE_CURRENT_BINARY_DIR}/identity-test-tmp")
+# Isolate temporary learning files from the system temp directory.
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/learning-test-tmp")
+set_tests_properties(nawa_learning_tests PROPERTIES TIMEOUT 30
+  ENVIRONMENT "TEMP=${CMAKE_CURRENT_BINARY_DIR}/learning-test-tmp;TMP=${CMAKE_CURRENT_BINARY_DIR}/learning-test-tmp")
 # Isolate temporary SQLite databases and backups from the system temp directory.
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/dialog-test-tmp")
 set_tests_properties(nawa_dialog_tests PROPERTIES TIMEOUT 30

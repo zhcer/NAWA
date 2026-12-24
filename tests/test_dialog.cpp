@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <cstdlib>
+#include <set>
 #ifdef _MSC_VER
 #include <crtdbg.h>
 #endif
@@ -21,10 +22,13 @@
 #include "nawa/control/control_api.h"
 #include "nawa/dialog/dialog_engine.h"
 #include "nawa/dialog/intent_validator.h"
+#include "nawa/identity.h"
+#include "nawa/learning.h"
 
 namespace {
 using Json = nlohmann::json;
 const char* const kAction = R"({"act":"request_action","confidence":0.95,"slots":{"action":"use_voice"},"reply":"我试试。","plan":[{"op":"tool","name":"use_voice","args":{"name":"小陈"}}]})";
+const char* const kTeach = "娜娃，我明确教你：刚才那段音频是在叫你的。";
 
 /** @brief 注入误判，确保非动作、低置信度、冲突与空参数均无可执行步骤。
  * @return 全部拦截时返回 true
@@ -144,6 +148,7 @@ int main() {
     std::atomic<int> s32Calls{0};
     std::atomic<int> s32Done{0};
     std::atomic<int> s32ModelCalls{0};
+    std::atomic<bool> bLearnSystemSeen{false};
     int s32Before = 0;
     int s32Port = stServer.bind_to_any_port("127.0.0.1");
     int s32Ret = 1;
@@ -153,11 +158,18 @@ int main() {
     Json jTurns;
     Json jMessages;
     Json jResult;
+    std::string sLearnId;
     httplib::Client stClient("127.0.0.1", s32Port);
 
     stCfg.m_stLlm.m_sBaseUrl = "http://127.0.0.1:" + std::to_string(s32Port);
     const auto pathHttpMemory = std::filesystem::temp_directory_path() /
         ("nawa-memory-http-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto pathLearning = std::filesystem::absolute(std::filesystem::temp_directory_path() /
+        ("nawa-learning-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))).lexically_normal();
+    const std::string sLearningRoot = pathLearning.u8string();
+    const char* pOldLearningRoot = std::getenv("NAWA_LEARNING_ROOT");
+    const std::string sOldLearningRoot = pOldLearningRoot ? pOldLearningRoot : "";
+    bool bLearningEnvSet = 0 == _putenv_s("NAWA_LEARNING_ROOT", sLearningRoot.c_str());
     stCfg.m_stMemory.m_sPath = (pathHttpMemory / "test.db").u8string();
     stCfg.m_stMemory.m_bAutoLearn = false;
     stCfg.m_stMemory.m_bCloudContext = true;
@@ -180,6 +192,29 @@ int main() {
         if(jFeedback.is_object() && jFeedback.contains("event")) {
             Json answer={{"act","answer"},{"confidence",1.0},{"reply","在呀！"},{"plan",Json::array()}};
             stRes.set_content(Json{{"choices",Json::array({{{"message",{{"content",answer.dump()}}}}})}}.dump(),"application/json");
+            return;
+        }
+        if (kTeach == sInput) {
+            std::string sSystem;
+            for (const auto& jMessage : jMessages) {
+                if ("system" == jMessage.value("role", "")) {
+                    sSystem = jMessage.value("content", "");
+                    break;
+                }
+            }
+            const bool bHasCandidate = !sLearnId.empty() && std::string::npos != sSystem.find(sLearnId);
+            bLearnSystemSeen.store(bHasCandidate);
+            if (!bHasCandidate) {
+                stRes.status = 422;
+                return;
+            }
+            const Json jAnswer = {{"act","answer"},{"confidence",0.98},{"reply","明白，我记住了。"},
+                                  {"slots",Json::object()},{"plan",Json::array()},
+                                  {"learning_event",{{"id",sLearnId},{"label","positive"},{"confidence",0.98}}}};
+            Json jRes;
+            jRes["choices"][0]["finish_reason"] = "stop";
+            jRes["choices"][0]["message"]["content"] = jAnswer.dump();
+            stRes.set_content(jRes.dump(), "application/json");
             return;
         }
         for (const auto& jMessage : jMessages) {
@@ -260,6 +295,9 @@ int main() {
     });
     nawa::registerControlRoutes(stServer, stCtx);
     do {
+        if (!bLearningEnvSet) {
+            break;
+        }
         if (0 >= s32Port || !testGuards() || !testLocalMemory() || !upEngine->start(sErr)) {
             break;
         }
@@ -409,6 +447,90 @@ int main() {
         if(jTurns.size()<2 || jTurns[1]["voice_event"]!=wake || jTurns[0]["voice_event"]!=spoken ||
            jTurns[0]["reply"]!="在呀！") break;
         upEngine->reset();
+        nawa::identity::close();
+        const auto pathIdentityMemory = pathHttpMemory / "identity.db";
+        const Json jIdentityEvent = {
+            {"identity_event", {{"name", "测试用户"},
+                                {"aliases", Json::array({"测试"})},
+                                {"confidence", 0.98}}}};
+        if (!nawa::identity::open(pathIdentityMemory.u8string()) ||
+            !nawa::identity::apply(jIdentityEvent.dump()) ||
+            !nawa::identity::active()) {
+            break;
+        }
+        nawa::learning::clear();
+        std::vector<float> vLearnPcm(1600);
+        for (int s32Idx = 0; s32Idx < 1600; ++s32Idx) {
+            vLearnPcm[s32Idx] = static_cast<float>((s32Idx % 97) - 48) / 100.0F;
+        }
+        nawa::learning::observe(vLearnPcm.data(), static_cast<int>(vLearnPcm.size()), true);
+        const Json jLearnCtx = Json::parse(nawa::learning::context(), nullptr, false);
+        if (!jLearnCtx.is_array() || jLearnCtx.empty() || !jLearnCtx[0].contains("id")) {
+            break;
+        }
+        sLearnId = jLearnCtx[0]["id"].is_string() ? jLearnCtx[0]["id"].get<std::string>() : jLearnCtx[0]["id"].dump();
+        const auto pathInbox =
+            pathLearning / std::filesystem::u8path(nawa::identity::scope()) / "inbox";
+        const auto pathInboxJson = pathInbox / (sLearnId + ".json");
+        if (sLearnId.empty() || std::filesystem::exists(pathInboxJson)) {
+            break;
+        }
+        std::set<std::string> setWavsBefore;
+        {
+            std::error_code ecScan;
+            for (const auto& stEntry : std::filesystem::recursive_directory_iterator(pathLearning, ecScan)) {
+                if (ecScan) {
+                    break;
+                }
+                std::error_code ecFile;
+                if (stEntry.is_regular_file(ecFile) && ".wav" == stEntry.path().extension().u8string()) {
+                    setWavsBefore.insert(stEntry.path().u8string());
+                }
+            }
+        }
+        const int s32LearnBefore = s32Done.load();
+        bLearnSystemSeen.store(false);
+        upEngine->submit(stSnap, 300, kTeach);
+        for (int s32Wait = 0; s32Wait < 300 && s32LearnBefore == s32Done; ++s32Wait) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        std::error_code ecInbox;
+        bool bLearnWav = false;
+        if (!bLearnSystemSeen.load() || s32LearnBefore == s32Done ||
+            !std::filesystem::is_regular_file(pathInboxJson, ecInbox) ||
+            0 == std::filesystem::file_size(pathInboxJson, ecInbox) || ecInbox) {
+            break;
+        }
+        {
+            std::error_code ecScan;
+            for (const auto& stEntry : std::filesystem::recursive_directory_iterator(pathLearning, ecScan)) {
+                if (ecScan) {
+                    break;
+                }
+                std::error_code ecFile;
+                if (!stEntry.is_regular_file(ecFile) || ".wav" != stEntry.path().extension().u8string() ||
+                    setWavsBefore.count(stEntry.path().u8string())) {
+                    continue;
+                }
+                std::error_code ecSize;
+                const auto u64Size = std::filesystem::file_size(stEntry.path(), ecSize);
+                if (ecSize || u64Size <= 44) {
+                    continue;
+                }
+                std::ifstream stWav(stEntry.path(), std::ios::binary);
+                char aHeader[4] = {};
+                stWav.read(aHeader, 4);
+                if (4 == stWav.gcount() && "RIFF" == std::string(aHeader, 4)) {
+                    bLearnWav = true;
+                    break;
+                }
+            }
+        }
+        nawa::identity::close();
+        if (!bLearnWav) {
+            break;
+        }
+        upEngine->reset();
         if (upEngine->history().empty() && "[]" == upEngine->traces()) {
             s32Ret = 0;
         }
@@ -419,8 +541,14 @@ int main() {
         stThread.join();
     }
     upEngine.reset();
+    nawa::identity::close();
     std::error_code ecCleanup;
     std::filesystem::remove_all(pathHttpMemory, ecCleanup);
+    if (bLearningEnvSet) {
+        nawa::learning::clear();
+        std::filesystem::remove_all(pathLearning, ecCleanup);
+        _putenv_s("NAWA_LEARNING_ROOT", pOldLearningRoot ? sOldLearningRoot.c_str() : "");
+    }
     if (0 != s32Ret) {
         std::fprintf(stderr, "dialog test failed: %s %s\n", sErr.c_str(), jTurns.dump().c_str());
     }

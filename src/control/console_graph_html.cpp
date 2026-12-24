@@ -126,6 +126,17 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
 [data-health=warn] .g-status{color:var(--warn)}
 [data-health=error] .g-status{color:#ff9297}
 .gn.sel{box-shadow:0 0 0 2px var(--acc)}
+#wake-live{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;
+  padding:5px 12px;background:#141b25;border-top:1px solid var(--line);
+  font-size:11px;color:#b5c1d2;line-height:1.5}
+#wake-live b{color:var(--fg);font-weight:600;font-variant-numeric:tabular-nums}
+#wake-live .wl-bar{display:inline-block;width:76px;height:6px;background:#2a3342;border-radius:3px;
+  vertical-align:middle;overflow:hidden}
+#wake-live .wl-bar>i{display:block;height:100%;width:0;background:var(--acc)}
+#wake-live .wl-tag{padding:0 6px;border-radius:8px;background:#243040;color:#9fb0c6}
+#wake-live .wl-tag.on{background:#1f3b2c;color:#8fe0a8}
+#wake-live .wl-tag.shadow{background:#3a3320;color:#e7c86f}
+#wake-live .wl-tag.off{background:#33262a;color:#e091a0}
 #trace{flex:none;border-top:1px solid #354257;background:#141b25}
 .trace-head,.trace-row,.trace-bars,.neighbors{display:flex;align-items:center;gap:6px}
 .trace-head{color:#b5c1d2;font-size:11.5px}
@@ -1011,6 +1022,17 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
     };
     models.append(modelTitle,counts,speech,play,compare,replay,results);
     card.append(models);
+    const wakeLive=el('div');
+    wakeLive.id='wake-live';
+    const wlState=el('span','wl-tag off','未加载'), wlStream=el('span'),
+          wlScore=el('span'), wlBar=el('span','wl-bar'), wlFill=el('i'),
+          wlScoreVal=el('b'), wlSim=el('span'), wlLead=el('span'),
+          wlProfile=el('span'), wlVersion=el('span'),
+          wlFrames=el('span'), wlHits=el('span');
+    wlBar.appendChild(wlFill);
+    wlScore.append('神经概率 ',wlBar,' ',wlScoreVal);
+    wakeLive.append(el('b','','唤醒链路'),wlState,wlStream,wlScore,wlSim,wlLead,wlProfile,wlVersion,wlFrames,wlHits);
+    card.append(wakeLive);
     let sample=null, polling=false;
     async function pollModels() {
       if(polling || document.hidden || !pane.classList.contains('active')) return;
@@ -1019,6 +1041,20 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
         const data=await api('/api/runtime/models');
         if(!data.calls) return;
         compare.hidden=play.hidden=!data.has_sample;
+        const netReady=!!data.netReady, netEnabled=!!data.netEnabled;
+        const netScore=Number(data.netScore)||0, netSim=Number(data.netSimilarity)||0;
+        wlState.textContent=!netReady?'未加载':(netEnabled?'启用':'影子');
+        wlState.className='wl-tag '+( !netReady?'off':(netEnabled?'on':'shadow') );
+        wlStream.textContent='KWS 流式命中 '+((data.streamHits||0));
+        wlFill.style.width=Math.max(0,Math.min(100,netScore*100)).toFixed(1)+'%';
+        wlScoreVal.textContent=netScore.toFixed(2);
+        wlSim.textContent='相似度 '+netSim.toFixed(2);
+        const lead=Number(data.streamLeadMs);
+        wlLead.textContent='流式提前 '+(Number.isFinite(lead)&&lead>=0?Math.round(lead)+' ms':'暂无');
+        wlProfile.textContent='个人注册 '+(data.netProfile?'已注册（仅本机）':'未注册');
+        wlVersion.textContent='模型 v'+(data.netVersion||0);
+        wlFrames.textContent='推理 '+((data.netFrames||0));
+        wlHits.textContent='唤醒命中 '+((data.netHits||0));
         const a=data.speech,v=a?.voice_event;
         speech.textContent=v?[
           v.event+' · '+(v.keyword||'未命中')+' · '+Math.round(a.samples/16)+' ms'+(a.last_token_ms>=0?' · 末音起点 '+a.last_token_ms+' ms':''),
@@ -1044,7 +1080,8 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
           counts.append(label);
         }
         sample={time:now,calls:data.calls};
-      }catch(e){modelTitle.textContent='模型调度 · 暂无法读取';counts.replaceChildren();sample=null;}
+      }catch(e){modelTitle.textContent='模型调度 · 暂无法读取';counts.replaceChildren();
+        wlState.textContent='未加载';wlState.className='wl-tag off';wlFill.style.width='0%';sample=null;}
       finally{polling=false;}
     }
     setTimeout(pollModels,0);

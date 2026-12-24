@@ -46,6 +46,7 @@
 #include "nawa/dialog/prompt_builder.h"
 #include "nawa/dialog/voice_profile.h"
 #include "nawa/dialog/speech_echo.h"
+#include "nawa/identity.h"
 #include "nawa/io/frame_source.h"
 #include "nawa/model/infer_backend.h"
 #include "nawa/pipeline/orchestrator.h"
@@ -480,6 +481,19 @@ int32_t runAsrOnce(const nawa::AppConfig& stCfg, const std::string& sWavPath) {
         jOut["kws"]=nawa::wakeRuntime().kws.load();
         jOut["asr"]=nawa::wakeRuntime().asr.load();
         jOut["speaker_rejected"]=nawa::wakeRuntime().denied.load();
+        {
+            const auto& wake=nawa::wakeRuntime();
+            jOut["netReady"]=wake.netReady.load();
+            jOut["netEnabled"]=wake.netEnabled.load();
+            jOut["netProfile"]=wake.netProfile.load();
+            jOut["netScore"]=wake.netScore.load();
+            jOut["netSimilarity"]=wake.netSimilarity.load();
+            jOut["netVersion"]=wake.netVersion.load();
+            jOut["netFrames"]=wake.netFrames.load();
+            jOut["netHits"]=wake.netHits.load();
+            jOut["streamHits"]=wake.streamHits.load();
+            jOut["streamLeadMs"]=wake.streamLeadMs.load();
+        }
         std::printf("%s\n", jOut.dump(2).c_str());
         std::fflush(stdout);
         s32Ret = (false == vecResults.empty()) ? 0 : 1;
@@ -1226,6 +1240,19 @@ int main(int argc, char** argv) {
             resolveInteractionPaths(stCfg, vecRoots);
             stCfg.m_stInteraction.m_stMemory.m_sPath =
                 resolveOutDir(stCfg.m_stInteraction.m_stMemory.m_sPath, vecRoots);
+            {
+                const std::string sLexicon =
+                    (std::filesystem::u8path(stCfg.m_stInteraction.m_stTts.m_sModelDir) /
+                     "lexicon.txt")
+                        .u8string();
+                const std::string sTokens =
+                    (std::filesystem::u8path(stCfg.m_stInteraction.m_stAsr.m_sKwsDir) /
+                     "tokens.txt")
+                        .u8string();
+
+                (void)nawa::identity::open(stCfg.m_stInteraction.m_stMemory.m_sPath, sLexicon,
+                                           sTokens);
+            }
         }
         // 音色档案目录是产出物：相对路径挂到仓库根，避免从 build\ 启动时写到 build\out 里
         if (true == stCfg.m_stInteraction.m_stVoiceClone.m_bEnabled) {

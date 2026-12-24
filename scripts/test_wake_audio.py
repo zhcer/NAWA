@@ -1,13 +1,15 @@
 """Offline real ZipVoice -> VAD -> KWS -> optional speaker -> local ASR."""
 import array
 import json
+import os
 import subprocess
 import tempfile
 import wave
 from pathlib import Path
 
 root=Path(__file__).resolve().parents[1]
-exe=root/"build/nawa.exe"
+exe=Path(os.environ.get("NAWA_EXE") or root/"build/nawa.exe").expanduser().resolve()
+fixtures=Path(os.environ["NAWA_WAKE_FIXTURES"]).expanduser().resolve() if os.environ.get("NAWA_WAKE_FIXTURES") else None
 with tempfile.TemporaryDirectory() as tmp:
     cfg=json.loads((root/"configs/template.json").read_text("utf-8-sig"))
     cfg["interaction"]["dialog"]["prompt_file"]=str(root/"configs/dialog_prompt.json")
@@ -29,15 +31,22 @@ with tempfile.TemporaryDirectory() as tmp:
             wav.setparams((1,2,16000,0,"NONE","NONE"))
             wav.writeframes(array.array("h",(pcm[i*rate//16000] for i in range(len(pcm)*16000//rate))).tobytes()+bytes(32000))
         return path
-    positive=generate("positive","娜娃，帮我整理今天的工作。")
-    negative=generate("negative","今天下午要开会，请准备好相关资料。")
+    def fixture(name,text):
+        if fixtures:
+            path=fixtures/(name+".wav")
+            if path.is_file():
+                print("fixture",path)
+                return path
+        return generate(name,text)
+    positive=fixture("positive","娜娃，帮我整理今天的工作。")
+    negative=fixture("negative","今天下午要开会，请准备好相关资料。")
     def check(wav,asr,rejected=0):
         result=invoke("--wake-test",wav)
         print(wav.name,result["kws"],result["asr"],result["speaker_rejected"])
         assert result["kws"]>0 and result["asr"]==asr and result["speaker_rejected"]==rejected
     check(positive,1)
     check(negative,0)
-    single=generate("name","娜娃")
+    single=fixture("name","娜娃")
     repeat=Path(tmp)/"repeat.wav"
     with wave.open(str(single)) as a,wave.open(str(repeat),"wb") as out:
         out.setparams(a.getparams())
@@ -45,7 +54,11 @@ with tempfile.TemporaryDirectory() as tmp:
     result=invoke("--wake-test",repeat)
     assert len(result["utterances"])==2 and result["asr"]==0 and all(
         u["wake_only"] and u["voice_event"]["transcript"] is None and u["last_token_ms"]>=0 for u in result["utterances"]),result
-    brief=generate("brief","娜娃，停")
+    stream_hits=result.get("streamHits")
+    print(repeat.name,"streamHits",stream_hits,result)
+    assert isinstance(stream_hits,int) and stream_hits>=1, (
+        "streamHits>=1 expected for two identical wake words 1s apart",repeat.name,stream_hits,result)
+    brief=fixture("brief","娜娃，停")
     result=invoke("--wake-test",brief)
     assert result["utterances"] and not result["utterances"][0]["wake_only"],result
     if (root/cfg["interaction"]["asr"]["model"]).exists():

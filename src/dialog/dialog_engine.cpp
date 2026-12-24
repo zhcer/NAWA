@@ -27,6 +27,7 @@
 #include "nawa/dialog/intent_validator.h"
 #include "nawa/dialog/itts.h"
 #include "nawa/dialog/prompt_builder.h"
+#include "nawa/learning.h"
 #include "nawa/memory/memory_store.h"
 
 namespace nawa {
@@ -427,7 +428,13 @@ public:
         }
         stPrompt.m_bMemoryOperations = m_stLongMemory.available();
         stPrompt.m_sUserText = sUserText;
-        return buildChatMessages(stPrompt);
+        std::vector<ChatMessage> vecMessages = buildChatMessages(stPrompt);
+        const std::string sLearningContext = nawa::learning::context();
+        if (false == sLearningContext.empty() && false == vecMessages.empty()) {
+            vecMessages.front().m_sContent +=
+                "\n最近语音候选（仅用于核对用户当前明确纠正或明确教学）：" + sLearningContext;
+        }
+        return vecMessages;
     }
 
     /**
@@ -945,6 +952,19 @@ private:
                            stRes.m_s32LatencyMs, static_cast<long long>(s64SpeakMs),
                            stRes.m_sReply.size());
             }
+        }
+        const auto& vecLearnWarnings = stIntentRes.m_vecWarnings;
+        const bool bCancelled =
+            stJob.m_u64ActionEpoch != m_u64ActionEpoch.load() ||
+            std::find(vecLearnWarnings.begin(), vecLearnWarnings.end(),
+                      "superseded_by_stop") != vecLearnWarnings.end() ||
+            std::find(vecLearnWarnings.begin(), vecLearnWarnings.end(),
+                      "cancelled_before_tool") != vecLearnWarnings.end();
+        if (true == stResp.m_bOk && true == stIntentRes.m_bOk &&
+            "stop" == stResp.m_sFinishReason && false == wakeOnly &&
+            false == stJob.m_bPresenceEvent && false == m_bStop.load() &&
+            false == bCancelled) {
+            nawa::learning::feedback(stResp.m_sContent);
         }
         jTrace = describe(stResp, stIntentRes);
         jTrace["wake_keyword"] = stJob.m_bKeyword;

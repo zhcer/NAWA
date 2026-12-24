@@ -36,6 +36,9 @@ configs/local.*.json
 configs/voice/
 # Local long-term memory and backups
 /data/memory/
+/data/wake_samples/
+/data/wake_training/
+/data/learning/
 /data/workspace/
 /models/kws/
 /models/speaker.onnx

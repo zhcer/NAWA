@@ -44,6 +44,58 @@ struct AudioMappedPacket {
 };
 
 /**
+ * @class AudioPositionConverter
+ * @brief 把 WASAPI 设备位置换算成连续的客户端采样帧位置
+ * @details 仅用于麦克风等需要归一化的采集；依据相邻设备位置差与上一包交付帧数
+ *          自动选择设备坐标（按混音率缩放）或客户端坐标，容忍取整 1 帧及首包 SRC 预热差。
+ *          首次无歧义差值匹配后锁定坐标模式直到 configure/reset；
+ *          位置回退、真实跳跃/丢包以及原始断流标志会触发重置。
+ */
+class AudioPositionConverter {
+public:
+    /**
+     * @fn configure
+     * @brief 设置客户端采样率与设备混音采样率
+     * @param[in] s32ClientRate 客户端采样率
+     * @param[in] s32DeviceRate 设备混音采样率
+     * @return 无
+     */
+    void configure(int32_t s32ClientRate, int32_t s32DeviceRate);
+    /**
+     * @fn reset
+     * @brief 重建转换状态；下一包按首包处理
+     * @return 无
+     */
+    void reset();
+    /**
+     * @fn convert
+     * @brief 转换单包设备位置
+     * @param[in] u64DevicePosition GetBuffer 设备位置
+     * @param[in] u32Frames 本包交付的客户端帧数
+     * @param[in] u32Flags 已转换的 NAWA_AUDIO_FLAG_* 标志
+     * @param[out] bReset 是否因首包/回退/跳跃/丢包/原始断流而重置
+     * @return 连续的客户端起始帧位置
+     */
+    int64_t convert(uint64_t u64DevicePosition, uint32_t u32Frames, uint32_t u32Flags,
+                    bool& bReset);
+    /// 当前是否按设备坐标缩放
+    bool usingDeviceCoordinates() const { return m_bUseDeviceScale; }
+
+private:
+    int64_t scalePosition(uint64_t u64DevicePosition) const;
+
+    int32_t m_s32ClientRate = 16000;
+    int32_t m_s32DeviceRate = 16000;
+    bool m_bHasPrev = false;
+    bool m_bPrevWasFirst = false;
+    bool m_bModeLocked = false;
+    bool m_bUseDeviceScale = true;
+    uint64_t m_u64PrevDevicePos = 0;
+    int64_t m_s64PrevOutStart = 0;
+    uint32_t m_u32PrevFrames = 0;
+};
+
+/**
  * @class AudioDeviceTimeline
  * @brief 采集/回环共用时间轴：QPC 映射、首包/代次重建断流、设备位置缺口与漂移统计
  */

@@ -9,16 +9,24 @@
 #include <fstream>
 #include "nawa/audio/ispeech_recognizer.h"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <numeric>
 #include <cstring>
 #include <string>
+#include <string_view>
+#include <type_traits>
+#include <unordered_set>
+#include <vector>
 
 #include "nawa/common/log.h"
+#include "nawa/identity.h"
+#include "nawa/learning.h"
 
 #ifdef NAWA_WITH_AUDIO
 #include "sherpa-onnx/c-api/c-api.h"
+#include "nawa/audio/wakenet.h"
 #endif
 
 namespace nawa {
@@ -60,6 +68,158 @@ std::string normalizeTag(const std::string& sTag) {
         }
     }
     return sRet;
+}
+
+/// 与 AsrConfig 内置默认值保持一致；未显式配置时不得把它当作静态唤醒词加载。
+constexpr const char* kBuiltinDefaultKeywords =
+    "n à w á @nawa\nn ā w ā @nawa\nn à w ā @nawa";
+
+bool safeScopeComponent(const std::string& scope) {
+    if (scope.empty() || scope == "." || scope == ".." || scope.size() > 128) {
+        return false;
+    }
+    for (const unsigned char ch : scope) {
+        if (ch == '/' || ch == '\\' || ch == ':' || ch < 0x20U || ch == 0x7FU) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string trimKeywordLine(const std::string& line) {
+    const auto begin = line.find_first_not_of(" \t");
+    if (begin == std::string::npos) {
+        return std::string();
+    }
+    const auto end = line.find_last_not_of(" \t");
+    return line.substr(begin, end - begin + 1);
+}
+
+template <typename T>
+std::string normalizeKeywords(const T& value) {
+    std::vector<std::string> lines;
+    auto appendText = [&](const std::string& text) {
+        std::size_t pos = 0;
+        while (pos <= text.size()) {
+            const auto end = text.find_first_of("\r\n", pos);
+            const std::string line = trimKeywordLine(
+                text.substr(pos, end == std::string::npos ? std::string::npos : end - pos));
+            if (!line.empty()) {
+                lines.push_back(line);
+            }
+            if (end == std::string::npos) {
+                break;
+            }
+            pos = end + 1;
+        }
+    };
+
+    using Value = std::decay_t<T>;
+    if constexpr (std::is_convertible_v<const Value&, std::string_view>) {
+        appendText(std::string(static_cast<std::string_view>(value)));
+    } else {
+        for (const auto& item : value) {
+            using Item = std::decay_t<decltype(item)>;
+            if constexpr (std::is_convertible_v<const Item&, std::string_view>) {
+                appendText(std::string(static_cast<std::string_view>(item)));
+            }
+        }
+    }
+
+    std::unordered_set<std::string> seen;
+    std::string out;
+    for (const auto& line : lines) {
+        if (!seen.insert(line).second) {
+            continue;
+        }
+        if (!out.empty()) {
+            out.push_back('\n');
+        }
+        out += line;
+    }
+    return out;
+}
+
+bool hasExplicitKeywords(const AsrConfig& cfg) {
+    if (cfg.m_sKeywords.empty()) {
+        return false;
+    }
+    const std::string configured = normalizeKeywords(cfg.m_sKeywords);
+    const std::string defaults = normalizeKeywords(std::string(kBuiltinDefaultKeywords));
+    return !configured.empty() && configured != defaults;
+}
+
+std::string joinPath(const std::string& base, const std::string& child) {
+    if (base.empty()) {
+        return child;
+    }
+    if (base.back() == '/' || base.back() == '\\') {
+        return base + child;
+    }
+    return base + "/" + child;
+}
+
+std::string withTrailingSlash(std::string path) {
+    if (!path.empty() && path.back() != '/' && path.back() != '\\') {
+        path.push_back('/');
+    }
+    return path;
+}
+
+/// 动态 KWS/WakeNet 模型唯一允许的目录：<kws_dir>/wakenet/<scope>。
+std::string identityWakeDir(const std::string& kwsDir, const std::string& scope) {
+    return joinPath(joinPath(kwsDir, "wakenet"), scope);
+}
+
+bool regularFile(const std::string& path) {
+    try {
+        std::error_code ec;
+        const bool ok = std::filesystem::is_regular_file(std::filesystem::u8path(path), ec);
+        return ok && !ec;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool existingDirectory(const std::string& path) {
+    try {
+        std::error_code ec;
+        const bool ok = std::filesystem::is_directory(std::filesystem::u8path(path), ec);
+        return ok && !ec;
+    } catch (...) {
+        return false;
+    }
+}
+
+std::string currentIdentityScope() {
+    try {
+        if (!identity::active()) {
+            return std::string();
+        }
+        const std::string scope(identity::scope());
+        return safeScopeComponent(scope) ? scope : std::string();
+    } catch (...) {
+        return std::string();
+    }
+}
+
+using IdentityRevision = std::decay_t<decltype(identity::revision())>;
+
+IdentityRevision currentIdentityRevision() {
+    try {
+        return identity::revision();
+    } catch (...) {
+        return IdentityRevision{};
+    }
+}
+
+std::string currentIdentityKeywords() {
+    try {
+        auto words = identity::keywords();
+        return normalizeKeywords(words);
+    } catch (...) {
+        return std::string();
+    }
 }
 
 const SherpaOnnxOfflineRecognizer* createModel(const AsrConfig& cfg,const std::string& backend,
@@ -113,6 +273,10 @@ public:
      */
     ~SherpaRecognizer() override {
         if (secondary) SherpaOnnxDestroyOfflineRecognizer(secondary);
+        if (m_kwsStream) {
+            SherpaOnnxDestroyOnlineStream(m_kwsStream);
+            m_kwsStream = nullptr;
+        }
         if (m_kws) SherpaOnnxDestroyKeywordSpotter(m_kws);
         if (m_voice) SherpaOnnxDestroySpeakerEmbeddingExtractor(m_voice);
         if (nullptr != m_pAsr) {
@@ -139,13 +303,17 @@ public:
 
 
         do {
+            cfg = stAsr;
             if (stAsr.m_bLiveInput && stAsr.m_bWake && !initWake(stAsr)) {
-                sErr="wake or speaker model unavailable; check asr paths and 16k reference";
-                break;
+                // 唤醒模型缺失或尚未命名时只降级唤醒能力，不能阻断 VAD/ASR 启动。
+                logMessage(LogLevel::NAWA_LOG_LEVEL_WARN,
+                           "[asr] wake unavailable, continue with vad/asr only");
             }
             m_sVadModel = stVad.m_sModel;
             m_sModelPath = stAsr.m_sModel;
             m_s32SampleRate = 16000;
+            m_s32MaxSegmentMs = stVad.m_s32MaxSegmentMs > 0 ? stVad.m_s32MaxSegmentMs : 8000;
+            m_s32MinSilenceMs = stVad.m_s32MinSilenceMs > 0 ? stVad.m_s32MinSilenceMs : 500;
 
             std::memset(&stVadCfg, 0, sizeof(stVadCfg));
             stVadCfg.silero_vad.model = m_sVadModel.c_str();
@@ -155,10 +323,10 @@ public:
             stVadCfg.silero_vad.min_speech_duration =
                 static_cast<float>(stVad.m_s32MinSpeechMs) / 1000.0F;
             // 仅唤醒识别器使用短语音参数，保留普通转写和克隆录音原有配置。
-            if (m_kws && stAsr.m_f32WakeVadThreshold>0 && stAsr.m_f32WakeVadThreshold<1) {
+            if (wakeActive() && stAsr.m_f32WakeVadThreshold>0 && stAsr.m_f32WakeVadThreshold<1) {
                 stVadCfg.silero_vad.threshold=stAsr.m_f32WakeVadThreshold;
             }
-            if (m_kws && stAsr.m_s32WakeMinSpeechMs>0 && stAsr.m_s32WakeMinSpeechMs<stVad.m_s32MaxSegmentMs) {
+            if (wakeActive() && stAsr.m_s32WakeMinSpeechMs>0 && stAsr.m_s32WakeMinSpeechMs<stVad.m_s32MaxSegmentMs) {
                 stVadCfg.silero_vad.min_speech_duration=stAsr.m_s32WakeMinSpeechMs/1000.f;
             }
             stVadCfg.silero_vad.max_speech_duration =
@@ -174,7 +342,6 @@ public:
                 break;
             }
 
-            cfg=stAsr;
             if(cfg.m_sBackend!="sensevoice" && cfg.m_sBackend!="paraformer") {
                 sErr="Unsupported ASR backend";
                 break;
@@ -214,12 +381,18 @@ public:
         if (nullptr == m_pVad || nullptr == m_pAsr || nullptr == pSamples || 0 >= s32Count) {
             return s32Ret;
         }
+        refreshIdentityWake();
         m_total+=s32Count;
         m_s64TsMs = s64TsMs;
+        if (m_wakeNetOpen) {
+            m_wakeNet.accept(pSamples, s32Count);
+        }
         {
             ModelCall vad(wakeRuntime().vad,"音频分帧");
             SherpaOnnxVoiceActivityDetectorAcceptWaveform(m_pVad, pSamples, s32Count);
         }
+        processStreamKws(pSamples, s32Count);
+        expireStreamHits();
         s32Ret = drainSegments();
         return s32Ret;
     }
@@ -268,9 +441,16 @@ public:
     int32_t flush() override {
         int32_t s32Ret = 0;
 
+        refreshIdentityWake();
         if (nullptr != m_pVad) {
             SherpaOnnxVoiceActivityDetectorFlush(m_pVad);
             s32Ret = drainSegments();
+        }
+        clearStreamHits();
+        recreateKwsStream(m_total);
+        if (m_wakeNetOpen) {
+            m_wakeNet.reset();
+            m_wakeNetBaseSample = m_total;
         }
         return s32Ret;
     }
@@ -281,15 +461,34 @@ public:
      * @return 无
      */
     void reset() override {
+        refreshIdentityWake();
         if (nullptr != m_pVad) {
             SherpaOnnxVoiceActivityDetectorReset(m_pVad);
         }
         m_total = 0;
         m_s64TsMs = 0;
+        m_keyword.clear();
+        firstMs = lastMs = -1;
+        clearStreamHits();
+        recreateKwsStream(0);
+        if (m_wakeNetOpen) {
+            m_wakeNet.reset();
+            m_wakeNetBaseSample = 0;
+        }
+        learning::clear();
         return;
     }
 
 private:
+    struct StreamHit {
+        int64_t beginSample=0;
+        int64_t endSample=0;
+        int64_t detectedSample=0;
+        std::string keyword;
+        bool matched=false;
+        bool confirmed=false;
+    };
+
     /**
      * @fn drainSegments
      * @brief 取出并识别所有已闭合语音段
@@ -308,13 +507,32 @@ private:
             }
             stUtt=Utterance();
             const int64_t end=m_s64TsMs-std::max<int64_t>(0,m_total-pSeg->start-pSeg->n)*1000/16000;
-            stUtt.m_bAdmitted=m_kws!=nullptr;
-            if (m_kws && !admit(pSeg->samples,pSeg->n,end,stUtt.m_bKeyword)) {
+            const int64_t segBeginSample = pSeg->start;
+            const int64_t segEndSample = pSeg->start + pSeg->n;
+            StreamHit stStreamHit;
+            const bool hasStreamHit = takeStreamHit(segBeginSample, segEndSample, stStreamHit);
+            const bool earlyConfirmed = hasStreamHit && stStreamHit.confirmed;
+            const bool wakeRequired = wakeActive();
+            stUtt.m_bAdmitted=wakeRequired;
+            bool overlapEcho = false;
+            bool speakerRejected = false;
+            if (wakeRequired && !admit(pSeg->samples,pSeg->n,end,segBeginSample,segEndSample,
+                                hasStreamHit ? &stStreamHit : nullptr, stUtt.m_bKeyword,
+                                overlapEcho, speakerRejected)) {
+                // 仅保存未通过 KWS 的短语候选，排除声纹拒绝与重叠回声，避免收集长对话。
+                if (!speakerRejected && !overlapEcho &&
+                    pSeg->n > 0 && pSeg->n <= 32000) {
+                    learning::observe(pSeg->samples, pSeg->n, false);
+                }
                 SherpaOnnxDestroySpeechSegment(pSeg);
                 SherpaOnnxVoiceActivityDetectorPop(m_pVad);
                 continue;
             }
-            if (true == stUtt.m_bKeyword &&
+            if (hasStreamHit) {
+                const int64_t leadSamples=std::max<int64_t>(0,m_total-stStreamHit.detectedSample);
+                wakeRuntime().streamLeadMs.store(static_cast<int>(leadSamples/16));
+            }
+            if (true == stUtt.m_bKeyword && !earlyConfirmed &&
                 true == static_cast<bool>(m_fnKeywordConfirmed)) {
                 m_fnKeywordConfirmed();
             }
@@ -326,6 +544,9 @@ private:
                 const int duration=pSeg->n/16;
                 stUtt.wakeOnly=firstMs>=0 && firstMs<=240 && lastMs>=firstMs &&
                     duration<=950 && duration>=lastMs && duration-lastMs<=std::clamp(cfg.m_s32WakeTailMs,0,500);
+                if(stUtt.wakeOnly && !overlapEcho) {
+                    learning::observe(pSeg->samples, pSeg->n, true);
+                }
             }
             stUtt.backend=cfg.m_sBackend;
             if(!stUtt.wakeOnly) {
@@ -390,21 +611,203 @@ private:
     std::string m_keyword;
     int64_t m_total=0;
     const SherpaOnnxKeywordSpotter* m_kws=nullptr;
+    const SherpaOnnxOnlineStream* m_kwsStream=nullptr;
+    int64_t m_kwsBaseSample=0;
+    std::vector<StreamHit> m_streamHits;
+    std::string m_lastStreamKeyword;
+    int64_t m_lastStreamBegin=-1,m_lastStreamEnd=-1;
+    WakeNet m_wakeNet;
+    bool m_wakeNetOpen=false;
+    int64_t m_wakeNetBaseSample=0;
+    int32_t m_s32MaxSegmentMs=8000,m_s32MinSilenceMs=500;
     const SherpaOnnxSpeakerEmbeddingExtractor* m_voice=nullptr;
     std::vector<float> m_reference;
     float m_threshold=0.55f;
     float m_retrySpeed=1.f;
+    bool m_kwsLegacy=false;
+    bool m_identityMode=false;
+    std::string m_identityScope;
+    IdentityRevision m_identityRevision{};
+    std::string m_activeKeywords;
 
-    std::vector<float> embedding(const float* samples,int count) {
+    bool wakeActive() const {
+        return m_kws != nullptr || m_wakeNetOpen;
+    }
+
+    void clearStreamHits() {
+        m_streamHits.clear();
+        m_lastStreamKeyword.clear();
+        m_lastStreamBegin=m_lastStreamEnd=-1;
+    }
+
+    void recreateKwsStream(int64_t baseSample) {
+        if(m_kwsStream) {
+            SherpaOnnxDestroyOnlineStream(m_kwsStream);
+            m_kwsStream=nullptr;
+        }
+        if(m_kws) {
+            m_kwsStream=SherpaOnnxCreateKeywordStream(m_kws);
+        }
+        m_kwsBaseSample=baseSample;
+    }
+
+    void expireStreamHits() {
+        const int64_t keep=int64_t(std::max(0,m_s32MaxSegmentMs)+
+            std::max(0,m_s32MinSilenceMs)+1000)*16;
+        m_streamHits.erase(std::remove_if(m_streamHits.begin(),m_streamHits.end(),
+            [&](const StreamHit& hit){return hit.endSample+keep<m_total;}),
+            m_streamHits.end());
+    }
+
+    static int64_t sampleDistance(int64_t a,int64_t b) {
+        return a>=b ? a-b : b-a;
+    }
+
+    bool duplicateStreamHit(const StreamHit& hit) const {
+        const int64_t tolerance=320;
+        if(!m_lastStreamKeyword.empty() && hit.keyword==m_lastStreamKeyword &&
+           sampleDistance(hit.beginSample,m_lastStreamBegin)<=tolerance &&
+           sampleDistance(hit.endSample,m_lastStreamEnd)<=tolerance) {
+            return true;
+        }
+        for(const auto& pending:m_streamHits) {
+            if(pending.keyword==hit.keyword &&
+               sampleDistance(hit.beginSample,pending.beginSample)<=tolerance &&
+               sampleDistance(hit.endSample,pending.endSample)<=tolerance) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void processStreamKws(const float* pSamples,int32_t s32Count) {
+        if(!m_kws || !m_kwsStream) return;
+        std::vector<StreamHit> candidates;
+        candidates.reserve(2);
+        {
+            ModelCall call(wakeRuntime().kws,"流式唤醒检测");
+            SherpaOnnxOnlineStreamAcceptWaveform(m_kwsStream,16000,pSamples,s32Count);
+            bool anyHit=false;
+            while(SherpaOnnxIsKeywordStreamReady(m_kws,m_kwsStream)) {
+                SherpaOnnxDecodeKeywordStream(m_kws,m_kwsStream);
+                auto* result=SherpaOnnxGetKeywordResult(m_kws,m_kwsStream);
+                if(result) {
+                    if(result->keyword && result->keyword[0]) {
+                        anyHit=true;
+                        double firstSec=result->start_time;
+                        double lastSec=result->start_time;
+                        if(result->count>0 && result->timestamps) {
+                            firstSec+=result->timestamps[0];
+                            lastSec+=result->timestamps[result->count-1];
+                        }
+                        const int64_t maxSample=std::max<int64_t>(0,m_total);
+                        int64_t beginSample=m_kwsBaseSample+
+                            static_cast<int64_t>(firstSec*16000.0+(firstSec>=0.0?0.5:-0.5));
+                        int64_t endSample=m_kwsBaseSample+
+                            static_cast<int64_t>(lastSec*16000.0+(lastSec>=0.0?0.5:-0.5));
+                        beginSample=std::clamp<int64_t>(beginSample,0,maxSample);
+                        endSample=std::clamp<int64_t>(endSample,0,maxSample);
+                        if(endSample<beginSample) endSample=beginSample;
+                        StreamHit hit;
+                        hit.beginSample=beginSample;
+                        hit.endSample=endSample;
+                        hit.detectedSample=m_total;
+                        hit.keyword=safeText(result->keyword);
+                        hit.matched=true;
+                        candidates.push_back(std::move(hit));
+                    }
+                    SherpaOnnxDestroyKeywordResult(result);
+                }
+            }
+            if(anyHit) {
+                // 重建流以重置内部时间基线；新流从当前采样位置开始计时。
+                recreateKwsStream(m_total);
+            }
+        }
+        auto& state=wakeRuntime();
+        bool fire=false;
+        for(auto& candidate:candidates) {
+            if(duplicateStreamHit(candidate)) continue;
+            m_lastStreamKeyword=candidate.keyword;
+            m_lastStreamBegin=candidate.beginSample;
+            m_lastStreamEnd=candidate.endSample;
+            m_streamHits.push_back(candidate);
+            ++state.streamHits;
+            StreamHit& hit=m_streamHits.back();
+            if(!m_voice) {
+                const int64_t hitMs=m_s64TsMs-
+                    std::max<int64_t>(0,m_total-hit.endSample)*1000LL/16000;
+                if(!state.overlap(hitMs)) {
+                    bool anyConfirmed=false;
+                    for(const auto& pending:m_streamHits) {
+                        if(pending.confirmed) {
+                            anyConfirmed=true;
+                            break;
+                        }
+                    }
+                    if(!anyConfirmed && static_cast<bool>(m_fnKeywordConfirmed)) {
+                        hit.confirmed=true;
+                        fire=true;
+                    }
+                }
+            }
+        }
+        if(fire && static_cast<bool>(m_fnKeywordConfirmed)) {
+            m_fnKeywordConfirmed();
+        }
+    }
+
+    bool takeStreamHit(int64_t segBeginSample,int64_t segEndSample,StreamHit& out) {
+        bool found=false;
+        bool confirmed=false;
+        StreamHit chosen;
+        std::vector<StreamHit> remaining;
+        remaining.reserve(m_streamHits.size());
+        for(const auto& hit:m_streamHits) {
+            const bool overlap=hit.beginSample<segEndSample && hit.endSample>=segBeginSample;
+            if(!overlap) {
+                remaining.push_back(hit);
+                continue;
+            }
+            if(!found || hit.beginSample<chosen.beginSample) {
+                chosen=hit;
+            }
+            found=true;
+            if(hit.confirmed) confirmed=true;
+        }
+        m_streamHits.swap(remaining);
+        if(found) {
+            out=std::move(chosen);
+            out.matched=true;
+            out.confirmed=confirmed;
+        }
+        return found;
+    }
+
+    std::string fallbackKeyword() const {
+        std::string line=m_activeKeywords;
+        const auto nl=line.find_first_of("\r\n");
+        if(nl!=std::string::npos) line.resize(nl);
+        const auto at=line.find('@');
+        if(at!=std::string::npos) line=line.substr(at+1);
+        while(!line.empty() && (line.back()==' ' || line.back()=='\t')) line.pop_back();
+        while(!line.empty() && (line.front()==' ' || line.front()=='\t')) line.erase(line.begin());
+        if(line.empty() && m_kwsLegacy) line="wake";
+        return line;
+    }
+
+    std::vector<float> embedding(const SherpaOnnxSpeakerEmbeddingExtractor* extractor,
+                                 const float* samples,int count) {
         std::vector<float> out;
-        const auto* stream=SherpaOnnxSpeakerEmbeddingExtractorCreateStream(m_voice);
+        if(!extractor) return out;
+        const auto* stream=SherpaOnnxSpeakerEmbeddingExtractorCreateStream(extractor);
         if(!stream) return out;
         SherpaOnnxOnlineStreamAcceptWaveform(stream,16000,samples,count);
         SherpaOnnxOnlineStreamInputFinished(stream);
-        if(SherpaOnnxSpeakerEmbeddingExtractorIsReady(m_voice,stream)) {
-            auto data=SherpaOnnxSpeakerEmbeddingExtractorComputeEmbedding(m_voice,stream);
+        if(SherpaOnnxSpeakerEmbeddingExtractorIsReady(extractor,stream)) {
+            auto data=SherpaOnnxSpeakerEmbeddingExtractorComputeEmbedding(extractor,stream);
             if(data) {
-                out.assign(data,data+SherpaOnnxSpeakerEmbeddingExtractorDim(m_voice));
+                out.assign(data,data+SherpaOnnxSpeakerEmbeddingExtractorDim(extractor));
                 SherpaOnnxSpeakerEmbeddingExtractorDestroyEmbedding(data);
                 const float norm=std::sqrt(std::inner_product(out.begin(),out.end(),out.begin(),0.f));
                 if(norm>0) {for(auto& v:out) v/=norm;} else out.clear();
@@ -414,54 +817,215 @@ private:
         return out;
     }
 
-    bool initWake(const AsrConfig& cfg) {
-        const auto dir=cfg.m_sKwsDir+"/";
+    void teardownWake() {
+        clearStreamHits();
+        if(m_kwsStream) {
+            SherpaOnnxDestroyOnlineStream(m_kwsStream);
+            m_kwsStream=nullptr;
+        }
+        if(m_kws) {
+            SherpaOnnxDestroyKeywordSpotter(m_kws);
+            m_kws=nullptr;
+        }
+        if(m_voice) {
+            SherpaOnnxDestroySpeakerEmbeddingExtractor(m_voice);
+            m_voice=nullptr;
+        }
+        m_reference.clear();
+        m_kwsBaseSample=m_total;
+        m_wakeNetBaseSample=m_total;
+        m_wakeNet=WakeNet();
+        m_wakeNetOpen=false;
+        m_retrySpeed=1.f;
+        m_activeKeywords.clear();
+        wakeRuntime().ready=false;
+        wakeRuntime().streamLeadMs.store(-1);
+    }
+
+    bool buildWake(const AsrConfig& inCfg,const std::string& modelDir,
+                   const std::string& wakeNetDir,const std::string& keywords) {
+        if(keywords.empty()) {
+            return false;
+        }
+        m_activeKeywords=keywords;
+        const auto dir=withTrailingSlash(modelDir);
         const auto enc=dir+"encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx";
         const auto dec=dir+"decoder-epoch-12-avg-2-chunk-16-left-64.onnx";
         const auto join=dir+"joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx";
         const auto tokens=dir+"tokens.txt";
+        bool modelsReady=true;
         for(const auto& file:{enc,dec,join,tokens}) {
-            if(!std::filesystem::is_regular_file(std::filesystem::u8path(file))) return false;
+            if(!regularFile(file)) {
+                modelsReady=false;
+                break;
+            }
         }
-        if(cfg.m_sKeywords.empty() || cfg.m_f32SpeakerThreshold<0.f || cfg.m_f32SpeakerThreshold>1.f) return false;
-        SherpaOnnxKeywordSpotterConfig k{};
-        k.feat_config.sample_rate=16000;
-        k.feat_config.feature_dim=80;
-        k.model_config.transducer.encoder=enc.c_str();
-        k.model_config.transducer.decoder=dec.c_str();
-        k.model_config.transducer.joiner=join.c_str();
-        k.model_config.tokens=tokens.c_str();
-        k.model_config.provider="cpu";
-        k.model_config.num_threads=1;
-        k.max_active_paths=4;
-        k.keywords_score=3;
-        k.keywords_threshold=std::clamp(cfg.m_f32KwsThreshold,0.05f,1.f);
-        m_retrySpeed=std::clamp(cfg.m_f32KwsRetrySpeed,0.70f,1.f);
-        k.num_trailing_blanks=1;
-        k.keywords_buf=cfg.m_sKeywords.c_str();
-        k.keywords_buf_size=static_cast<int>(cfg.m_sKeywords.size());
-        m_kws=SherpaOnnxCreateKeywordSpotter(&k);
-        if(!m_kws) return false;
-        if(!cfg.m_sSpeakerReference.empty()) {
-            if(!std::filesystem::is_regular_file(std::filesystem::u8path(cfg.m_sSpeakerModel))) return false;
-            SherpaOnnxSpeakerEmbeddingExtractorConfig model{};
-            model.model=cfg.m_sSpeakerModel.c_str();
-            model.num_threads=1;
-            model.provider="cpu";
-            m_voice=SherpaOnnxCreateSpeakerEmbeddingExtractor(&model);
-            if(!m_voice) return false;
-            const auto* wave=SherpaOnnxReadWave(cfg.m_sSpeakerReference.c_str());
-            if(!wave) return false;
-            if(wave->sample_rate==16000) m_reference=embedding(wave->samples,wave->num_samples);
-            SherpaOnnxFreeWave(wave);
-            if(m_reference.empty()) return false;
-            m_threshold=cfg.m_f32SpeakerThreshold;
+        m_retrySpeed=std::clamp(inCfg.m_f32KwsRetrySpeed,0.70f,1.f);
+        if(modelsReady) {
+            SherpaOnnxKeywordSpotterConfig k{};
+            k.feat_config.sample_rate=16000;
+            k.feat_config.feature_dim=80;
+            k.model_config.transducer.encoder=enc.c_str();
+            k.model_config.transducer.decoder=dec.c_str();
+            k.model_config.transducer.joiner=join.c_str();
+            k.model_config.tokens=tokens.c_str();
+            k.model_config.provider="cpu";
+            k.model_config.num_threads=1;
+            k.max_active_paths=4;
+            k.keywords_score=3;
+            k.keywords_threshold=std::clamp(inCfg.m_f32KwsThreshold,0.05f,1.f);
+            k.num_trailing_blanks=1;
+            k.keywords_buf=m_activeKeywords.c_str();
+            k.keywords_buf_size=static_cast<int>(m_activeKeywords.size());
+            m_kws=SherpaOnnxCreateKeywordSpotter(&k);
+            if(!m_kws) {
+                logMessage(LogLevel::NAWA_LOG_LEVEL_WARN,"[asr] create kws failed: %s",modelDir.c_str());
+            }
+        } else {
+            logMessage(LogLevel::NAWA_LOG_LEVEL_WARN,"[asr] kws model unavailable: %s",modelDir.c_str());
         }
-        wakeRuntime().ready=true;
+
+        if(!inCfg.m_sSpeakerReference.empty()) {
+            if(inCfg.m_f32SpeakerThreshold<0.f || inCfg.m_f32SpeakerThreshold>1.f) {
+                logMessage(LogLevel::NAWA_LOG_LEVEL_WARN,"[asr] invalid speaker threshold, skip speaker check");
+            } else if(!regularFile(inCfg.m_sSpeakerModel)) {
+                logMessage(LogLevel::NAWA_LOG_LEVEL_WARN,"[asr] speaker model unavailable: %s",
+                           inCfg.m_sSpeakerModel.c_str());
+            } else {
+                SherpaOnnxSpeakerEmbeddingExtractorConfig model{};
+                model.model=inCfg.m_sSpeakerModel.c_str();
+                model.num_threads=1;
+                model.provider="cpu";
+                auto* extractor=SherpaOnnxCreateSpeakerEmbeddingExtractor(&model);
+                if(!extractor) {
+                    logMessage(LogLevel::NAWA_LOG_LEVEL_WARN,"[asr] create speaker extractor failed");
+                } else {
+                    const auto* wave=SherpaOnnxReadWave(inCfg.m_sSpeakerReference.c_str());
+                    if(wave) {
+                        if(wave->sample_rate==16000) {
+                            m_reference=embedding(extractor,wave->samples,wave->num_samples);
+                        }
+                        SherpaOnnxFreeWave(wave);
+                    }
+                    if(m_reference.empty()) {
+                        SherpaOnnxDestroySpeakerEmbeddingExtractor(extractor);
+                        logMessage(LogLevel::NAWA_LOG_LEVEL_WARN,
+                                   "[asr] speaker reference unavailable, skip speaker check");
+                    } else {
+                        m_voice=extractor;
+                        m_threshold=inCfg.m_f32SpeakerThreshold;
+                    }
+                }
+            }
+        }
+
+        if(m_kws) {
+            recreateKwsStream(m_total);
+            if(!m_kwsStream) {
+                logMessage(LogLevel::NAWA_LOG_LEVEL_WARN,"[asr] streaming kws unavailable, use segment fallback");
+            }
+        }
+        if(existingDirectory(wakeNetDir)) {
+            m_wakeNet.open(wakeNetDir);
+            m_wakeNetOpen=true;
+            m_wakeNet.reset();
+            m_wakeNetBaseSample=m_total;
+        } else if(!m_kws) {
+            logMessage(LogLevel::NAWA_LOG_LEVEL_WARN,"[asr] wakenet unavailable: %s",wakeNetDir.c_str());
+        }
+        if(!wakeActive()) {
+            if(m_voice) {
+                SherpaOnnxDestroySpeakerEmbeddingExtractor(m_voice);
+                m_voice=nullptr;
+            }
+            m_reference.clear();
+        }
+        wakeRuntime().ready=wakeActive();
+        return wakeActive();
+    }
+
+    bool initWake(const AsrConfig& inCfg) {
+        teardownWake();
+        m_kwsLegacy=false;
+        m_identityMode=false;
+        m_identityScope.clear();
+        m_identityRevision=IdentityRevision{};
+        m_activeKeywords.clear();
+
+        if(hasExplicitKeywords(inCfg)) {
+            // 显式配置 keywords 时沿用旧静态 KWS/唤醒模型目录。
+            m_kwsLegacy=true;
+            const auto wakeDir=joinPath(inCfg.m_sKwsDir,"wakenet");
+            if(!buildWake(inCfg,inCfg.m_sKwsDir,wakeDir,inCfg.m_sKeywords)) {
+                logMessage(LogLevel::NAWA_LOG_LEVEL_WARN,
+                           "[asr] legacy kws unavailable, continue without wake");
+                return false;
+            }
+            return true;
+        }
+
+        // 未显式配置：未命名不加载任何静态唤醒词/默认 wakenet。
+        m_identityMode=true;
+        m_identityScope=currentIdentityScope();
+        m_identityRevision=currentIdentityRevision();
+        if(m_identityScope.empty()) {
+            logMessage(LogLevel::NAWA_LOG_LEVEL_INFO,
+                       "[asr] identity not named, dynamic kws disabled");
+            return false;
+        }
+        const auto keywords=currentIdentityKeywords();
+        if(keywords.empty()) {
+            logMessage(LogLevel::NAWA_LOG_LEVEL_WARN,
+                       "[asr] identity %s has no kws keywords",m_identityScope.c_str());
+            return false;
+        }
+        const auto scopedDir=identityWakeDir(inCfg.m_sKwsDir,m_identityScope);
+        if(!buildWake(inCfg,scopedDir,scopedDir,keywords)) {
+            logMessage(LogLevel::NAWA_LOG_LEVEL_WARN,
+                       "[asr] dynamic kws unavailable for scope %s",m_identityScope.c_str());
+            return false;
+        }
         return true;
     }
 
+    void refreshIdentityWake() {
+        if(!m_identityMode) {
+            return;
+        }
+        const auto scope=currentIdentityScope();
+        const auto revision=currentIdentityRevision();
+        if(scope==m_identityScope && revision==m_identityRevision) {
+            return;
+        }
+        // identity 作用域或版本变化：先清理旧流命中、唤醒时间与学习候选，再重建 KWS。
+        clearStreamHits();
+        m_keyword.clear();
+        firstMs=lastMs=-1;
+        learning::clear();
+        teardownWake();
+        m_identityMode=true;
+        m_identityScope=scope;
+        m_identityRevision=revision;
+        if(scope.empty()) {
+            logMessage(LogLevel::NAWA_LOG_LEVEL_INFO,
+                       "[asr] identity cleared, dynamic kws unloaded");
+            return;
+        }
+        const auto keywords=currentIdentityKeywords();
+        if(keywords.empty()) {
+            logMessage(LogLevel::NAWA_LOG_LEVEL_WARN,
+                       "[asr] identity %s has no kws keywords",scope.c_str());
+            return;
+        }
+        const auto scopedDir=identityWakeDir(cfg.m_sKwsDir,scope);
+        if(!buildWake(cfg,scopedDir,scopedDir,keywords)) {
+            logMessage(LogLevel::NAWA_LOG_LEVEL_WARN,
+                       "[asr] dynamic kws unavailable for scope %s",scope.c_str());
+        }
+    }
+
     bool detectKeyword(const float* samples,int n) {
+        if(!m_kws) return false;
         auto* stream=SherpaOnnxCreateKeywordStream(m_kws);
         if(!stream) return false;
         SherpaOnnxOnlineStreamAcceptWaveform(stream,16000,samples,n);
@@ -486,38 +1050,76 @@ private:
         return hit;
     }
 
-    bool admit(const float* samples,int n,int64_t end,bool& keyword) {
+    bool admit(const float* samples,int n,int64_t end,int64_t segBeginSample,int64_t segEndSample,
+               const StreamHit* preHit,bool& keyword,bool& overlapEcho,bool& speakerRejected) {
         auto& state=wakeRuntime();
         const int64_t begin=end-n*1000LL/16000;
         const bool gaze=m_voice && state.gazeWake && state.gazeUntil>=end;
         const auto expires=state.until.load();
-        const bool required=state.overlap(begin) || (!gaze && (expires<=begin || expires==0));
-        if(required || n<=16000) {
-            ModelCall kws(state.kws,state.overlap(begin)?"播报期间检测打断":required?"待机语音":"会话短句");
-            bool hit=detectKeyword(samples,n);
-            // 非播报期间未命中时复查句首。声纹和 ASR 始终使用原始语速。
-            if(!hit && m_retrySpeed<1.f && !state.overlap(begin) && n>1) {
-                const int limit=std::min(n,24000);
-                std::vector<float> slower;
-                slower.reserve(static_cast<size_t>(limit/m_retrySpeed)+1);
-                for(int i=0;i*m_retrySpeed<limit-1;++i) {
-                    const float pos=i*m_retrySpeed;
-                    const auto j=static_cast<int>(pos);
-                    slower.push_back(samples[j]+(pos-j)*(samples[j+1]-samples[j]));
+        const bool overlap=state.overlap(begin);
+        overlapEcho=overlap;
+        speakerRejected=false;
+        const bool required=overlap || (!gaze && (expires<=begin || expires==0));
+        if(preHit && preHit->matched) {
+            keyword=true;
+            const std::string streamKeyword=preHit->keyword;
+            const int streamFirst=static_cast<int>((preHit->beginSample-segBeginSample)*1000LL/16000);
+            const int streamLast=static_cast<int>((preHit->endSample-segBeginSample)*1000LL/16000);
+            m_keyword=streamKeyword;
+            firstMs=streamFirst;
+            lastMs=streamLast;
+            if(n/16<=950) {
+                bool precise=false;
+                {
+                    ModelCall kws(state.kws,"唤醒短语时间核验");
+                    precise=detectKeyword(samples,n);
                 }
-                hit=detectKeyword(slower.data(),static_cast<int>(slower.size()));
-                if(hit && firstMs>=0) { firstMs=int(firstMs*m_retrySpeed); lastMs=int(lastMs*m_retrySpeed); }
+                if(!precise) {
+                    m_keyword=streamKeyword;
+                    firstMs=streamFirst;
+                    lastMs=streamLast;
+                }
+            }
+            if(firstMs<0 && lastMs>=0) firstMs=0;
+            ++state.hits;
+        } else if(required || n<=16000) {
+            bool hit=false;
+            if(m_kws) {
+                ModelCall kws(state.kws,state.overlap(begin)?"播报期间检测打断":required?"待机语音":"会话短句");
+                hit=detectKeyword(samples,n);
+                // 非播报期间未命中时复查句首。声纹和 ASR 始终使用原始语速。
+                if(!hit && m_retrySpeed<1.f && !state.overlap(begin) && n>1) {
+                    const int limit=std::min(n,24000);
+                    std::vector<float> slower;
+                    slower.reserve(static_cast<size_t>(limit/m_retrySpeed)+1);
+                    for(int i=0;i*m_retrySpeed<limit-1;++i) {
+                        const float pos=i*m_retrySpeed;
+                        const auto j=static_cast<int>(pos);
+                        slower.push_back(samples[j]+(pos-j)*(samples[j+1]-samples[j]));
+                    }
+                    hit=detectKeyword(slower.data(),static_cast<int>(slower.size()));
+                    if(hit && firstMs>=0) { firstMs=int(firstMs*m_retrySpeed); lastMs=int(lastMs*m_retrySpeed); }
+                }
+            }
+            if(!hit && m_wakeNetOpen && !state.overlap(begin) &&
+               m_wakeNet.hit(segBeginSample-m_wakeNetBaseSample,segEndSample-m_wakeNetBaseSample)) {
+                hit=true;
+                m_keyword=fallbackKeyword();
+                firstMs=lastMs=-1;
             }
             if(!hit && required) return false;
             keyword=hit;
             if(hit) ++state.hits;
+        } else {
+            keyword=false;
         }
         if(m_voice) {
             ModelCall speaker(state.speaker,"注册声纹核验");
-            const auto v=embedding(samples,n);
+            const auto v=embedding(m_voice,samples,n);
             if(v.size()!=m_reference.size() ||
                std::inner_product(v.begin(),v.end(),m_reference.begin(),0.f)<m_threshold) {
                 ++state.denied;
+                speakerRejected=true;
                 return false;
             }
         }

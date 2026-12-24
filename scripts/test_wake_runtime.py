@@ -1,6 +1,7 @@
 """Local hardware smoke test. Uses a loopback model stub, no cloud credentials."""
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import subprocess
 from threading import Thread
@@ -10,6 +11,7 @@ import urllib.error
 import tempfile
 
 root=Path(__file__).resolve().parents[1]
+exe=Path(os.environ.get("NAWA_EXE") or root/"build/nawa.exe").expanduser().resolve()
 observed=[]
 class Model(BaseHTTPRequestHandler):
     def do_POST(self):
@@ -41,11 +43,14 @@ with tempfile.TemporaryDirectory() as tmp,ThreadingHTTPServer(("127.0.0.1",0),Mo
         req=urllib.request.Request("http://127.0.0.1:18891/api/"+route,data=data,headers={"Content-Type":"application/json"})
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req,timeout=1) as r:
             return json.load(r)
+    def status(state):
+        return dict(ready=(state.get("kws_ready"),state.get("audio_ready")),calls=state.get("calls"),
+                    **{key:state.get(key) for key in ("streamHits","streamLeadMs","netReady","netProfile","netVersion","netScore","netFrames","netEnabled","netHits") if key in state})
     import socket
     with socket.socket() as check:
         check.bind(("127.0.0.1",18891))
     with (root/"build/runtime-test.log").open("wb") as log:
-        proc=subprocess.Popen([root/"build/nawa.exe","--config",path,"--seconds","15"],cwd=root,
+        proc=subprocess.Popen([exe,"--config",path,"--backend","cpu","--seconds","15"],cwd=root,
                               stdout=log,stderr=subprocess.STDOUT)
         try:
             for i in range(60):
@@ -64,11 +69,16 @@ with tempfile.TemporaryDirectory() as tmp,ThreadingHTTPServer(("127.0.0.1",0),Mo
                     assert error.code==404,error
                 else:
                     raise AssertionError("Retired route still active: "+route)
-            print("idle",before,flush=True)
-            print(api("dialog/input",b'{"text":"runtime test"}'),flush=True)
+            print("idle",status(before),flush=True)
+            dialog=api("dialog/input",b'{"text":"runtime test"}')
+            print("dialog",sorted(dialog) if isinstance(dialog,dict) else type(dialog).__name__,flush=True)
             time.sleep(5)
             after=api("runtime/models")
-            print("active",after,observed,flush=True)
+            print("active",status(after),"observed",observed,flush=True)
+            stream_keys=("streamHits","streamLeadMs","netReady","netProfile","netVersion","netScore","netFrames","netEnabled","netHits")
+            missing={label:[key for key in stream_keys if key not in snapshot]
+                     for label,snapshot in (("idle",before),("active",after))}
+            assert not any(missing.values()),("runtime/models missing fields",missing,"idle",status(before),"active",status(after))
             assert before["calls"]["YOLO"]==0 and before["kws_ready"] and before["audio_ready"]
             assert before["calls"]["VAD"]>0 and before["calls"]["表情"]==0
             assert after["calls"]["LLM"]==3
@@ -77,3 +87,9 @@ with tempfile.TemporaryDirectory() as tmp,ThreadingHTTPServer(("127.0.0.1",0),Mo
             proc.wait(timeout=40)
             server.shutdown()
         assert proc.returncode==0
+log_path=root/"build/runtime-test.log"
+log_text=log_path.read_text("utf8","replace")
+resets=log_text.count("recognizer reset: input discontinuity")
+overflows=log_text.count("recognition queue overflow")
+print("runtime-log","input_resets",resets,"queue_overflows",overflows,flush=True)
+assert resets<=5 and overflows==0,("runtime-log health check failed",str(log_path),resets,overflows)

@@ -1634,7 +1634,12 @@ void registerControlRoutes(httplib::Server& stServer, ControlContext& stCtx) {
         Json out={{"phase",phase},{"strict",r.enabled},{"kws_ready",r.ready.load()},
             {"remaining_ms",remaining},{"adaptive",r.adaptive},{"hits",r.hits.load()},
             {"echo_blocks",r.echoes.load()},{"speaker_rejected",r.denied.load()},
-            {"audio_ready",r.audioReady.load()}};
+            {"audio_ready",r.audioReady.load()},
+            {"netReady",r.netReady.load()},{"netEnabled",r.netEnabled.load()},
+            {"netProfile",r.netProfile.load()},{"netScore",r.netScore.load()},
+            {"netSimilarity",r.netSimilarity.load()},{"netVersion",r.netVersion.load()},
+            {"netFrames",r.netFrames.load()},{"netHits",r.netHits.load()},
+            {"streamHits",r.streamHits.load()},{"streamLeadMs",r.streamLeadMs.load()}};
         {
             std::lock_guard<std::mutex> lock(r.sampleMutex);
             if(!r.lastSpeech.empty()) out["speech"]=Json::parse(r.lastSpeech);

@@ -13,7 +13,8 @@
     "confidence 为 0 到 1。reply 是要说的话，首句尽量短，noop 时为空。",
     "slots 默认 {}。调用工具时 act=request_action，slots.action 与工具名一致。",
     "plan 默认 []。可包含 {\"op\":\"speak\",\"text\":\"...\"} 或 {\"op\":\"tool\",\"name\":\"...\",\"args\":{}}。",
-    "clarify 时提供 {\"question\":\"...\",\"missing\":[\"字段名\"]}，其他情况为 null。"
+    "clarify 时提供 {\"question\":\"...\",\"missing\":[\"字段名\"]}，其他情况为 null。",
+    "系统若附带最近语音候选 JSON 数组（每项含 id、hit、age_ms），仅用于核对唤醒判断。仅当用户当前明确纠正或明确教学最近哪次是在叫娜娃、漏唤醒或误唤醒时，才可输出顶层 learning_event: {\"id\":候选id,\"label\":\"positive\"或\"negative\",\"confidence\":0到1}。positive 表示那次确实在叫娜娃，negative 表示那次不是在叫娜娃。不确定、用户只是沉默或仅凭模型预测时省略 learning_event，默认不输出。"
   ],
   "memory_contract": "用提供的长期记忆直接理解问题并自然回答。只使用已提供的事实，不猜测其它记录。只读问题不生成操作。memory_op 默认 null。写入时 act=answer、plan=[]，例如 {\"op\":\"save\",\"category\":\"基础信息\",\"key\":\"称呼\",\"value\":\"小陈\",\"explicit\":true}。明确要求保存或纠正用 explicit=true，普通自述候选用 false。删除仅限用户明确授权且当前记忆里的 id，例如 {\"op\":\"delete\",\"id\":5,\"explicit\":true}。有显式操作时，reply 写执行成功时的话，memory_op.failure_reply 写失败时的话。程序只按执行结果选择。疑问、假设、引用、回声、否定和取消不产生写入。禁止保存密钥、密码和证件号码。",
   "tools_hint": ""
