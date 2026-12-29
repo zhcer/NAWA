@@ -1,0 +1,2176 @@
+<floatLabel.textContent=第  /  页;!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>神经网络实验室 · CNN、ResNet 与 Transformer</title>
+  <style>
+    :root {
+      --bg: #0f1420;
+      --panel: #161d2e;
+      --panel2: #1c2540;
+      --line: #2a3552;
+      --text: #e8ecf6;
+      --muted: #93a0bf;
+      --accent: #6ea8fe;
+      --accent2: #b388ff;
+      --ok: #4ade80;
+      --warn: #fbbf24;
+      --shadow: 0 10px 30px rgba(0, 0, 0, .35);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      background: radial-gradient(1200px 600px at 10% -10%, #1d2a4a 0%, var(--bg) 60%) fixed;
+      color: var(--text);
+      line-height: 1.6;
+      min-height: 100vh;
+    }
+    .wrap { max-width: 1280px; margin: 0 auto; padding: 28px 20px 64px; }
+    header.hero {
+      display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
+      gap: 16px; margin-bottom: 22px;
+    }
+    header.hero h1 {
+      font-size: 30px; margin: 0; letter-spacing: .5px;
+      background: linear-gradient(90deg, #9ec5ff, #d7b8ff 55%, #7ef0d0);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    header.hero .sub { color: var(--muted); font-size: 14px; margin: 4px 0 0; }
+    .badge {
+      font-size: 12px; color: var(--muted); border: 1px solid var(--line);
+      padding: 4px 10px; border-radius: 999px; background: rgba(22, 29, 46, .7);
+    }
+    .panel {
+      background: linear-gradient(180deg, var(--panel), #131a2a);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      box-shadow: var(--shadow);
+      padding: 18px 20px;
+    }
+    /* ── 输入区 ───────────────────────────── */
+    .input-panel { margin-bottom: 18px; }
+    .field-label {
+      display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px;
+    }
+    .token-input {
+      width: 100%;
+      background: #0c1220;
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 12px 14px;
+      font-size: 16px;
+      font-family: "Consolas", "SFMono-Regular", monospace;
+      outline: none;
+      transition: border-color .15s, box-shadow .15s;
+    }
+    .token-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(110, 168, 254, .18); }
+    .hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; align-items: center; }
+    .chip {
+      font-family: "Consolas", monospace; font-size: 12px;
+      background: var(--panel2); border: 1px solid var(--line);
+      color: #cdd8f2; padding: 3px 9px; border-radius: 8px;
+    }
+    .chip.idx { color: var(--accent); border-color: rgba(110, 168, 254, .4); }
+    .chip.pad { color: var(--warn); border-color: rgba(251, 191, 36, .4); }
+    /* ── 步骤导航 ─────────────────────────── */
+    .stepper {
+      display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px;
+    }
+    .step-btn {
+      display: flex; align-items: center; gap: 8px;
+      background: var(--panel); color: var(--muted);
+      border: 1px solid var(--line); border-radius: 12px;
+      padding: 9px 14px; font-size: 13.5px; cursor: pointer;
+      transition: all .15s;
+    }
+    .step-btn .num {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 22px; height: 22px; border-radius: 50%;
+      background: #0c1220; border: 1px solid var(--line);
+      font-size: 12px; color: var(--muted);
+    }
+    .step-btn:hover { border-color: #44507a; color: var(--text); }
+    .step-btn.active {
+      background: linear-gradient(180deg, #22305a, #1a2544);
+      border-color: var(--accent); color: #fff;
+      box-shadow: 0 4px 16px rgba(110, 168, 254, .22);
+    }
+    .step-btn.active .num { background: var(--accent); color: #081020; border-color: var(--accent); font-weight: 700; }
+    /* ── 控制按钮 ─────────────────────────── */
+    .controls {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+      margin-bottom: 18px;
+    }
+    .btn {
+      background: var(--panel2); color: var(--text);
+      border: 1px solid var(--line); border-radius: 10px;
+      padding: 9px 16px; font-size: 14px; cursor: pointer;
+      transition: all .15s;
+    }
+    .btn:hover { border-color: var(--accent); transform: translateY(-1px); }
+    .btn.primary {
+      background: linear-gradient(135deg, #3b6fe0, #6a4fd0);
+      border-color: transparent; color: #fff; font-weight: 600;
+    }
+    .btn.primary:hover { filter: brightness(1.1); }
+    .btn.ghost { background: transparent; color: var(--muted); }
+    .btn:disabled { opacity: .5; cursor: not-allowed; transform: none; }
+    .toggle {
+      display: inline-flex; align-items: center; gap: 8px;
+      font-size: 13.5px; color: var(--muted);
+      background: var(--panel); border: 1px solid var(--line);
+      padding: 8px 12px; border-radius: 10px; cursor: pointer; user-select: none;
+    }
+    .toggle input { accent-color: var(--accent); width: 15px; height: 15px; }
+    .sliders {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 12px 22px; margin-bottom: 18px;
+    }
+    .slider-row { display: flex; flex-direction: column; gap: 4px; }
+    .slider-row label { font-size: 13px; color: var(--muted); display: flex; justify-content: space-between; }
+    .slider-row label b { color: var(--text); font-family: "Consolas", monospace; font-weight: 600; }
+    input[type="range"] {
+      width: 100%; accent-color: var(--accent); height: 22px; cursor: pointer;
+    }
+    /* ── 主内容 ───────────────────────────── */
+    .step-view { display: none; }
+    .step-view.active { display: block; animation: fade .2s ease; }
+    @keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+    .view-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; margin-bottom: 4px; }
+    .view-head h2 { margin: 0; font-size: 20px; }
+    .view-head .tag {
+      font-size: 11px; letter-spacing: 1px; text-transform: uppercase;
+      color: var(--accent); border: 1px solid rgba(110, 168, 254, .4);
+      padding: 2px 8px; border-radius: 999px;
+    }
+    .view-desc { color: var(--muted); font-size: 13.5px; margin: 6px 0 14px; max-width: 860px; }
+    .grid-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+    .grid-2.wide-left { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+    @media (max-width: 900px) { .grid-2, .grid-2.wide-left { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel); border: 1px solid var(--line);
+      border-radius: 14px; padding: 14px 16px; min-width: 0; overflow: hidden;
+    }
+    .card h3 { margin: 0 0 10px; font-size: 14px; color: #c9d4ef; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+    .card h3 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: inline-block; }
+    .card h3 + .card-sub { margin-top: -6px; }
+    .card-sub { font-size: 12.5px; color: var(--muted); margin: 0 0 10px; }
+    /* ── 概念卡片 ─────────────────────────── */
+    .concept-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 12px; margin-top: 16px;
+    }
+    .concept-card {
+      background: #11192b; border: 1px solid var(--line);
+      border-left: 3px solid var(--accent); border-radius: 12px;
+      padding: 12px 14px; min-width: 0;
+    }
+    .concept-card h4 {
+      margin: 0 0 8px; font-size: 13.5px; color: #dbe6ff; font-weight: 600;
+    }
+    .concept-card p { margin: 0 0 8px; font-size: 13px; color: var(--muted); }
+    .concept-card p:last-child { margin-bottom: 0; }
+    .concept-card strong { color: #e8ecf6; }
+    .concept-card ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: var(--muted); }
+    .concept-card li { margin-bottom: 5px; }
+    .concept-card li:last-child { margin-bottom: 0; }
+    .concept-card .formula { margin-top: 8px; padding: 9px 11px; font-size: 14.5px; line-height: 1.85; }
+    /* ── 公式 ─────────────────────────────── */
+    .formula {
+      background: #0b101c; border: 1px solid var(--line); border-radius: 10px;
+      padding: 12px 14px; font-family: "Cambria Math", "Times New Roman", "Consolas", serif;
+      font-size: 15.5px; color: #dbe6ff; overflow-x: auto; white-space: nowrap;
+      line-height: 2;
+    }
+    .formula .hl { color: var(--accent); }
+    .formula .hl2 { color: var(--accent2); }
+    .formula .hl3 { color: #7ef0d0; }
+    .formula.wrap, .concept-card .formula.wrap { white-space: normal; overflow-x: auto; }
+    .formula .frac { display: inline-flex; flex-direction: column; vertical-align: middle; text-align: center; font-size: .82em; line-height: 1.25; margin: 0 3px; }
+    .formula .frac .num { border-bottom: 1px solid #8a97b8; padding: 0 5px; }
+    .formula .frac .den { padding: 0 5px; }
+    .calc-line {
+      margin-top: 10px; font-family: "Consolas", monospace; font-size: 12.5px;
+      color: var(--muted); background: #0b101c; border: 1px dashed var(--line);
+      border-radius: 10px; padding: 9px 12px; overflow-x: auto; white-space: nowrap;
+    }
+    .calc-line b { color: #7ef0d0; font-weight: 600; }
+    /* ── 矩阵表格 ─────────────────────────── */
+    .table-scroll { overflow-x: auto; padding-bottom: 4px; }
+    .mat-table { border-collapse: separate; border-spacing: 3px; font-family: "Consolas", "SFMono-Regular", monospace; font-size: 12px; }
+    .mat-table th {
+      color: var(--muted); font-weight: 500; font-size: 11px; padding: 2px 6px;
+      text-align: center; white-space: nowrap;
+    }
+    .mat-table th.row-head { text-align: right; padding-right: 6px; color: #b9c6e6; }
+    .mat-table th.causal-head { color: var(--warn); }
+    .mat-table th.mask-head { color: #ff7b8a; }
+    .mat-table td {
+      min-width: 62px; height: 30px; text-align: center; vertical-align: middle;
+      border-radius: 6px; padding: 2px 6px; color: #0a1020; font-weight: 600;
+      transition: transform .1s; white-space: nowrap;
+    }
+    .mat-table td:hover { transform: scale(1.06); outline: 1px solid #fff5; }
+    .mat-table td.masked { color: #ff9aa6; font-weight: 500; font-size: 11px; }
+    .mat-table .row-idx { color: var(--muted); font-size: 10.5px; font-weight: 400; }
+    /* ── 热力图 ───────────────────────────── */
+    .heatmap-wrap { position: relative; display: inline-block; max-width: 100%; }
+    canvas { display: block; max-width: 100%; border-radius: 10px; background: #0b101c; }
+    .legend { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+    .legend .bar {
+      flex: 1; height: 10px; border-radius: 6px;
+      background: linear-gradient(90deg, #2b1f6b, #4b3fc4, #2f8cf0, #35d6b0, #f2e85c, #f08a3c);
+    }
+    .heat-legend { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+    .heat-legend .bar { flex: 0 0 160px; height: 10px; border-radius: 6px; background: linear-gradient(90deg, #2b1f6b, #4b3fc4, #2f8cf0, #35d6b0, #f2e85c, #f08a3c); }
+    .kv { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .kv span { font-size: 12px; color: var(--muted); background: #0b101c; border: 1px solid var(--line); padding: 4px 9px; border-radius: 8px; }
+    .kv b { color: #7ef0d0; font-family: "Consolas", monospace; }
+    details.info {
+      margin-top: 14px; background: var(--panel); border: 1px solid var(--line);
+      border-radius: 12px; padding: 10px 14px; font-size: 13px; color: var(--muted);
+    }
+    details.info summary { cursor: pointer; color: #c9d4ef; }
+    details.info code { color: #7ef0d0; font-family: "Consolas", monospace; }
+    footer { margin-top: 28px; text-align: center; color: #5f6c8c; font-size: 12px; }
+    .err { color: #ff9aa6; }
+    /* ── 全链路与四段速览 ─────────────────── */
+    .flow-panel { margin-bottom: 18px; border-color: rgba(110, 168, 254, .35); }
+    .flow-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 16px; margin-bottom: 12px; }
+    .flow-head h2 { margin: 0 0 4px; font-size: 18px; letter-spacing: .3px; }
+    .flow-sub { margin: 0; color: var(--muted); font-size: 13px; max-width: 920px; }
+    .flow-sub b { color: #dbe6ff; }
+    .flow-chain { display: flex; flex-wrap: wrap; align-items: stretch; gap: 7px 6px; }
+    .flow-node {
+      display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px;
+      flex: 1 1 108px; min-width: 92px; max-width: 166px;
+      background: #10192c; color: var(--text); border: 1px solid var(--line);
+      border-radius: 11px; padding: 8px 10px; text-align: left; cursor: pointer;
+      font: inherit; transition: border-color .15s, transform .15s, background .15s;
+    }
+    .flow-node:hover { border-color: var(--accent); background: #182542; transform: translateY(-1px); }
+    .flow-node:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .flow-node.active { border-color: var(--accent); background: linear-gradient(180deg, #22305a, #18233f); }
+    .flow-node .flow-idx { font-family: "Consolas", monospace; font-size: 10px; color: var(--accent); letter-spacing: .5px; }
+    .flow-node .flow-name { font-size: 13px; font-weight: 600; line-height: 1.35; }
+    .flow-node .flow-note { font-size: 11px; color: var(--muted); line-height: 1.4; }
+    .flow-arrow { display: inline-flex; align-items: center; color: #6f7fa8; font-size: 16px; padding: 0 1px; user-select: none; }
+    .flow-foot { margin: 11px 0 0; font-size: 12px; color: var(--muted); line-height: 1.75; }
+    .flow-foot b { color: #dbe6ff; }
+    .order-note {
+      margin: 0 0 14px; padding: 9px 12px; border-radius: 10px;
+      background: rgba(251, 191, 36, .07); border: 1px solid rgba(251, 191, 36, .28);
+      color: #d8c9a3; font-size: 12.5px; line-height: 1.7;
+    }
+    .order-note b { color: var(--warn); }
+    .link-btn {
+      background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer;
+      font: inherit; text-decoration: underline; text-underline-offset: 2px;
+    }
+    .step-brief { display: grid; gap: 10px; margin: 0 0 16px; }
+    .brief-block { background: #11192b; border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; min-width: 0; }
+    .brief-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; }
+    .brief-head h3 { margin: 0; font-size: 14px; color: #dbe6ff; font-weight: 600; }
+    .brief-head .tag { font-size: 11px; color: var(--accent); border: 1px solid rgba(110, 168, 254, .35); padding: 1px 8px; border-radius: 999px; }
+    .brief-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .brief-card { background: #0b101c; border: 1px solid #222c46; border-radius: 10px; padding: 9px 11px; min-width: 0; }
+    .brief-card h4 { margin: 0 0 4px; font-size: 12px; font-weight: 700; letter-spacing: .2px; }
+    .brief-card p { margin: 0; font-size: 12.5px; line-height: 1.68; color: #c3cde6; }
+    .brief-card p b { color: #f1f5ff; }
+    .brief-card.in h4 { color: #8fc0ff; }
+    .brief-card.why h4 { color: #c9a8ff; }
+    .brief-card.formula-do h4 { color: #7ef0d0; }
+    .brief-card.out h4 { color: #ffd166; }
+    .example-box {
+      margin-top: 8px; padding: 8px 11px; border-radius: 10px;
+      background: rgba(126, 240, 208, .055); border: 1px dashed rgba(126, 240, 208, .3);
+      color: #c9d4ef; font-size: 12.5px; line-height: 1.8;
+    }
+    .example-box .ex-title { color: #7ef0d0; font-weight: 700; margin-right: 4px; }
+    .example-box b { color: #7ef0d0; }
+    .example-box .ex-note { display: block; margin-top: 3px; color: var(--muted); font-size: 11.5px; }
+    .var-note { margin: 7px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.75; }
+    .var-note b { color: #dbe6ff; }
+    /* ── 先学会：数学动作 ─────────────────── */
+    .math-panel { margin-bottom: 18px; border-color: rgba(126, 240, 208, .28); }
+    .math-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 16px; margin-bottom: 4px; }
+    .math-head h2 { margin: 0 0 4px; font-size: 18px; letter-spacing: .3px; }
+    .math-tools { display: flex; flex-wrap: wrap; gap: 8px; }
+    .math-tools .btn { padding: 6px 11px; font-size: 12.5px; }
+    .math-nav { display: flex; flex-wrap: wrap; gap: 7px; margin: 12px 0 14px; }
+    .math-nav-btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: #10192c; color: #c9d4ef; border: 1px solid var(--line);
+      border-radius: 999px; padding: 5px 11px 5px 7px; font: inherit; font-size: 12.5px;
+      cursor: pointer; transition: border-color .15s, background .15s, color .15s;
+    }
+    .math-nav-btn span {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-width: 22px; height: 20px; padding: 0 5px; border-radius: 999px;
+      background: #0b101c; color: #7ef0d0; font: 700 10.5px "Consolas", monospace;
+    }
+    .math-nav-btn:hover { border-color: #4b6f8e; color: #fff; background: #16233f; }
+    .math-nav-btn.active { border-color: #7ef0d0; background: linear-gradient(180deg, #1b3540, #15283a); color: #fff; }
+    .math-nav-btn.active span { background: #7ef0d0; color: #07141a; }
+    .math-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+    .math-card {
+      background: #11192b; border: 1px solid var(--line); border-radius: 12px;
+      overflow: hidden; scroll-margin-top: 16px;
+      transition: border-color .15s, box-shadow .15s;
+    }
+    .math-card[open] { border-color: rgba(126, 240, 208, .45); box-shadow: 0 8px 22px rgba(0, 0, 0, .2); }
+    .math-card > summary {
+      display: flex; align-items: center; gap: 10px; padding: 11px 13px;
+      cursor: pointer; list-style: none; user-select: none;
+    }
+    .math-card > summary::-webkit-details-marker { display: none; }
+    .math-card > summary:hover { background: #152038; }
+    .math-card .m-num {
+      display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
+      width: 28px; height: 28px; border-radius: 9px;
+      background: #0b101c; border: 1px solid #2c3c5f;
+      color: #7ef0d0; font: 700 11.5px "Consolas", monospace;
+    }
+    .math-card .m-summary { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+    .math-card .m-title { font-size: 13.5px; font-weight: 600; color: #e8ecf6; line-height: 1.45; }
+    .math-card .m-hint { font-size: 11.5px; color: var(--muted); line-height: 1.5; }
+    .math-card .m-caret { flex: 0 0 auto; color: var(--muted); font-size: 13px; transition: transform .15s, color .15s; }
+    .math-card[open] .m-caret { transform: rotate(90deg); color: #7ef0d0; }
+    .math-card-body { padding: 0 13px 13px; }
+    .math-card-body > .formula:first-child { margin-top: 0; }
+    .math-card .formula { white-space: normal; font-size: 15px; line-height: 1.9; }
+    .math-link { margin: 10px 0 0; font-size: 12px; color: var(--muted); line-height: 1.7; }
+    .math-link .link-btn { font-size: 12px; }
+    .math-four { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+    .math-read { background: #0b101c; border: 1px solid #222c46; border-radius: 10px; padding: 9px 11px; min-width: 0; }
+    .math-read h4 {
+      margin: 0 0 4px; font-size: 12px; font-weight: 700; letter-spacing: .2px;
+      color: #c9d4ef; display: flex; align-items: center; gap: 6px;
+    }
+    .math-read h4::before {
+      content: ""; width: 6px; height: 6px; border-radius: 50%;
+      background: currentColor; display: inline-block; flex: 0 0 auto;
+    }
+    .math-read p { margin: 0; font-size: 12.5px; line-height: 1.72; color: #c3cde6; }
+    .math-read b { color: #f1f5ff; }
+    .math-read.r-symbol h4 { color: #8fc0ff; }
+    .math-read.r-num h4 { color: #7ef0d0; }
+    .math-read.r-role h4 { color: #c9a8ff; }
+    .math-read.r-next h4 { color: #ffd166; }
+    details.info .math-four { margin-top: 10px; }
+    @media (max-width: 900px) { .math-cards { grid-template-columns: 1fr; } }
+    @media (max-width: 620px) { .math-four { grid-template-columns: 1fr; } .math-head { flex-direction: column; } }
+    @media (max-width: 900px) { .brief-grid { grid-template-columns: 1fr; } }
+    @media (max-width: 620px) { .flow-arrow { display: none; } .flow-node { flex-basis: 132px; max-width: none; } }
+      .lesson-panel{margin-top:24px}.section-kicker{color:#72e0c2;font-size:.78rem;letter-spacing:.12em;text-transform:uppercase;font-weight:700}.lesson-panel h2{margin:.35rem 0 .7rem}.lead{font-size:1.03rem;line-height:1.8;color:#d9e4ef}.lesson-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:16px 0}.experiment-card label{display:flex;align-items:center;gap:8px;margin:9px 0;color:#c8d6e5}.experiment-card input{flex:1;min-width:0;background:#101c2b;border:1px solid #344a62;color:#f3f7fb;border-radius:6px;padding:8px}.experiment-card output{min-width:34px;color:#72e0c2}.result-strip{margin:14px 0;padding:12px;border-radius:8px;background:#0b1827;color:#8ff0d2;font-family:ui-monospace,monospace;min-height:20px}.compare-table{margin:16px 0;border:1px solid #2a4057;border-radius:10px;overflow:hidden}.compare-row{display:grid;grid-template-columns:1fr 1.2fr 1.6fr 1.5fr;gap:12px;padding:12px 14px;border-bottom:1px solid #24384d}.compare-row:last-child{border-bottom:0}.compare-head{background:#12263a;color:#8ff0d2}.takeaway{border-left:3px solid #72e0c2}@media(max-width:760px){.lesson-grid{grid-template-columns:1fr}.compare-row{grid-template-columns:1fr 1fr}.compare-head{display:none}}    .anim-stage{background:#0b1827;border:1px solid #2a4057;border-radius:12px;padding:18px;margin:16px 0}.anim-track{display:flex;gap:10px;flex-wrap:wrap;min-height:74px;align-items:center}.anim-node{padding:12px 16px;border-radius:10px;background:#182b43;border:1px solid #345477;color:#b9cceb;transition:.25s}.anim-node.active{background:#245b63;border-color:#72e0c2;color:#fff;transform:translateY(-3px);box-shadow:0 0 18px #72e0c255}.anim-caption{margin-top:14px;color:#8ff0d2;min-height:26px}.gradient-bars{display:flex;gap:8px;align-items:flex-end;height:58px}.gradient-bars i{width:28px;background:#6ea8fe;display:block;border-radius:4px 4px 0 0;min-height:4px}.gradient-bars i.neg{background:#f28b82}    .cost-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:16px 0}.cost-controls label{color:#c8d6e5;display:flex;flex-direction:column;gap:5px}.cost-controls input{background:#101c2b;border:1px solid #344a62;color:#fff;border-radius:6px;padding:8px}.grad-node{position:relative}.grad-node::after{content:"←";position:absolute;right:-20px;color:#72e0c2}.grad-node:first-child::after,.grad-node:last-child::after{content:""}.grad-node.active{background:#633d61;border-color:#f4a6d7}.grad-value{display:block;font-size:11px;color:#f4a6d7;margin-top:4px}    .digit-controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0}.digit-controls label{color:#c8d6e5}.digit-controls select{background:#101c2b;color:#fff;border:1px solid #344a62;padding:8px;border-radius:6px}.digit-pipeline{display:grid;grid-template-columns:1fr auto 1fr auto 1fr;gap:12px;align-items:center}.digit-stage{background:#0b1827;border:1px solid #2a4057;border-radius:10px;padding:14px;min-height:210px}.pixel-grid{display:grid;grid-template-columns:repeat(5,34px);gap:4px}.pixel-grid button{width:34px;height:34px;border:1px solid #344a62;background:#101c2b;border-radius:4px;cursor:pointer}.small-grid{display:grid;grid-template-columns:repeat(3,42px);gap:5px}.tiny-grid{display:grid;grid-template-columns:repeat(2,48px);gap:5px}.grid-cell{display:flex;align-items:center;justify-content:center;height:42px;border-radius:5px;background:#162c43;color:#fff;font-family:monospace}.tiny-grid .grid-cell{height:48px}.digit-arrow{font-size:28px;color:#72e0c2}.digit-bottom{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px}.prob-row{display:grid;grid-template-columns:34px 1fr 55px;align-items:center;gap:8px;margin:7px 0}.prob-track{height:13px;background:#0b1827;border-radius:8px;overflow:hidden}.prob-fill{height:100%;background:linear-gradient(90deg,#6ea8fe,#72e0c2);transition:width .25s}.prob-row b{font-family:monospace;color:#8ff0d2}@media(max-width:780px){.digit-pipeline{grid-template-columns:1fr}.digit-arrow{transform:rotate(90deg);justify-self:center}.digit-bottom{grid-template-columns:1fr}}    .tuning-grid{display:grid;grid-template-columns:1.3fr 1fr 1.3fr;gap:16px}.kernel-controls{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:10px}.kernel-controls input,.fc-controls input{width:100%;background:#101c2b;color:#fff;border:1px solid #344a62;border-radius:5px;padding:7px}.fc-controls{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}.select-control{background:#101c2b;color:#fff;border:1px solid #344a62;border-radius:6px;padding:8px}.curve-grid{display:grid;grid-template-columns:1.5fr 1fr;gap:16px}.chart{width:100%;height:auto;background:#0b1827;border-radius:8px}.chart-legend{color:#8ff0d2;font-size:12px;margin-top:8px}@media(max-width:820px){.tuning-grid,.curve-grid{grid-template-columns:1fr}}    .dataset-toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0}.dataset-toolbar label{color:#c8d6e5}.dataset-toolbar input{width:70px;background:#101c2b;color:#fff;border:1px solid #344a62;border-radius:5px;padding:7px}.dataset-layout{display:grid;grid-template-columns:1.2fr 1fr;gap:18px}.dataset-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.sample-card{background:#0b1827;border:1px solid #2a4057;border-radius:9px;padding:10px}.sample-card header{display:flex;justify-content:space-between;align-items:center;margin-bottom:7px}.sample-card select{background:#101c2b;color:#fff;border:1px solid #344a62;padding:5px}.sample-grid{display:grid;grid-template-columns:repeat(5,22px);gap:3px}.sample-grid button{width:22px;height:22px;border:1px solid #344a62;border-radius:3px;cursor:pointer}.sample-card .remove{color:#f28b82;background:transparent;border:0;cursor:pointer}@media(max-width:820px){.dataset-layout{grid-template-columns:1fr}}    .persist-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.file-btn{display:inline-block;background:#1c2540;color:#e8ecf6;border:1px solid #2a3552;border-radius:10px;padding:9px 16px;cursor:pointer}.file-btn input{display:none}.text-control{background:#101c2b;color:#fff;border:1px solid #344a62;border-radius:6px;padding:9px;min-width:180px}.snapshot-table-row{display:grid;grid-template-columns:1.2fr repeat(3,1fr);gap:10px;padding:10px 14px;border-bottom:1px solid #24384d}.snapshot-table-row:last-child{border-bottom:0}@media(max-width:760px){.persist-grid{grid-template-columns:1fr}.snapshot-table-row{grid-template-columns:1fr 1fr}}    .roadmap{margin-bottom:18px;border-color:#385b72;background:linear-gradient(135deg,#172a3d,#131a2a)}.roadmap h2{margin:.3rem 0 .5rem}.roadmap-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:16px 0}.roadmap-grid a{display:flex;flex-direction:column;gap:3px;padding:12px;background:#0b1827;border:1px solid #2a4057;border-radius:9px;color:#e8ecf6;text-decoration:none;transition:.15s}.roadmap-grid a:hover{border-color:#72e0c2;transform:translateY(-2px)}.roadmap-grid span{font-size:12px;color:#93a0bf}.roadmap-note{padding:10px 12px;border-left:3px solid #72e0c2;color:#c8d6e5}@media(max-width:820px){.roadmap-grid{grid-template-columns:repeat(2,1fr)}}@media(max-width:480px){.roadmap-grid{grid-template-columns:1fr}}    .page-nav{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px;position:sticky;top:0;z-index:5;padding:10px 0;background:rgba(15,20,32,.92);backdrop-filter:blur(8px)}.page-tab{border:1px solid var(--line);background:var(--panel);color:var(--muted);border-radius:10px;padding:9px 13px;cursor:pointer}.page-tab.active{background:#22305a;border-color:var(--accent);color:#fff}.page-status{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:13px;margin-bottom:14px}.page-status .btn{padding:7px 12px}.page-hidden{display:none!important}.page-current{animation:pageIn .2s ease}@keyframes pageIn{from{opacity:.2;transform:translateY(4px)}to{opacity:1;transform:none}}    .floating-pager{position:fixed;z-index:20;left:50%;bottom:16px;transform:translateX(-50%);display:flex;align-items:center;gap:14px;padding:9px 12px;background:rgba(16,28,43,.94);border:1px solid #385b72;border-radius:14px;box-shadow:0 8px 30px #0008;backdrop-filter:blur(10px);color:#d9e4ef}.floating-pager .btn{padding:7px 12px}@media(max-width:520px){.floating-pager{width:calc(100% - 24px);justify-content:space-between;gap:5px}.floating-pager .btn{font-size:12px;padding:7px 8px}}</style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div>
+        <h1>神经网络实验室</h1>
+        <p class="sub">从数学基础、数据表示和 CNN 开始，逐步走到 ResNet、训练闭环与 Transformer，沿着每一步的输入、公式、输出和梯度建立完整直觉。</p>
+      </div>
+      <span class="badge">纯前端 · 实时计算 · 无依赖</span>
+    </header>
+
+    <section class="panel roadmap" aria-label="学习路线"><div class="section-kicker">建议学习顺序</div><h2>从数字到神经网络，再到 Transformer</h2><p class="lead">每一站只引入一个新问题。先理解“数字如何表示”，再理解“局部模式如何提取”，接着理解“深层网络如何稳定训练”，最后理解“不同位置如何动态交换信息”。</p><div class="roadmap-grid"><a href="#mathPrimer"><b>1 · 数学工具</b><span>向量、点积、矩阵、Softmax</span></a><a href="#vocabLesson"><b>2 · 表示</b><span>词表、ID、嵌入空间</span></a><a href="#cnnLesson"><b>3 · 局部模式</b><span>CNN 卷积与池化</span></a><a href="#digitLesson"><b>4 · 完整前向</b><span>CNN 数字识别</span></a><a href="#residualLesson"><b>5 · 深度稳定</b><span>残差与梯度通路</span></a><a href="#trainingLesson"><b>6 · 学会训练</b><span>损失、反向传播、梯度下降</span></a><a href="#animationLesson"><b>7 · 看见过程</b><span>三种结构逐步动画</span></a><a href="#datasetLesson"><b>8 · 自己动手</b><span>编辑数据并训练 CNN</span></a></div><div class="roadmap-note"><b>阅读提示</b> 先完成每个阶段的“理解”，再操作实验。遇到结果变化时，先问自己是哪一个公式或参数造成的变化。</div></section>
+    <nav class="page-nav" aria-label="学习分页"><button class="page-tab active" data-page="0">1 · 基础与表示</button><button class="page-tab" data-page="1">2 · CNN 与数字识别</button><button class="page-tab" data-page="2">3 · 残差与训练</button><button class="page-tab" data-page="3">4 · Transformer</button><button class="page-tab" data-page="4">5 · 自主实验</button></nav><div class="page-status"><button class="btn" id="pagePrev">上一页</button><span id="pageLabel">第 1 / 5 页</span><button class="btn" id="pageNext">下一页</button></div>    <div class="floating-pager" aria-label="连续学习控制"><button class="btn" id="floatPrev">← 上一页</button><span id="floatLabel">第 1 / 5 页</span><button class="btn primary" id="floatNext">下一页 →</button></div>
+    <!-- 先看全链路 -->
+    <section class="panel flow-panel" aria-labelledby="flowTitle">
+      <div class="flow-head">
+        <div>
+          <h2 id="flowTitle">先看全链路</h2>
+          <p class="flow-sub">先记住这条数据流：<b>token → embedding X → 加位置编码 H<sup>(0)</sup> → Q/K/V → score → scale → mask → softmax A → 加权 V Z → 多头拼接 → 残差 LayerNorm → FFN → 下一层</b>。点击任意一站，跳到对应的交互步骤看真实数值。</p>
+        </div>
+        <span class="badge">13 站 · 点击跳转</span>
+      </div>
+      <nav class="flow-chain" id="flowChain" aria-label="Transformer 全链路">
+        <button type="button" class="flow-node" data-goto="embed"><span class="flow-idx">01 · TOKEN</span><span class="flow-name">token</span><span class="flow-note">切词并查词表索引</span></button>
+        <span class="flow-arrow" aria-hidden="true">→</span>
+        <button type="button" class="flow-node" data-goto="embed"><span class="flow-idx">02 · EMBED</span><span class="flow-name">embedding X</span><span class="flow-note">索引查表得到连续向量</span></button>
+        <span class="flow-arrow" aria-hidden="true">→</span>
+        <button type="button" class="flow-node" data-goto="pos"><span class="flow-idx">03 · POS</span><span class="flow-name">加位置编码 H<sup>(0)</sup></span><span class="flow-note">H⁽⁰⁾ = X + PE</span></button>
+        <span class="flow-arrow" aria-hidden="true">→</span>
+        <button type="button" class="flow-node" data-goto="qkv"><span class="flow-idx">04 · PROJECT</span><span class="flow-name">Q / K / V</span><span class="flow-note">三套线性投影</span></button>
+        <span class="flow-arrow" aria-hidden="true">→</span>
+        <button type="button" class="flow-node" data-goto="score"><span class="flow-idx">05 · SCORE</span><span class="flow-name">score</span><span class="flow-note">Q 与 K 逐对点积</span></button>
+        <span class="flow-arrow" aria-hidden="true">→</span>
+        <button type="button" class="flow-node" data-goto="score"><span class="flow-idx">06 · SCALE</span><span class="flow-name">scale</span><span class="flow-note">除以 √d<sub>k</sub> 控制分数大小</span></button>
+        <span class="flow-arrow" aria-hidden="true">→</span>
+        <button type="button" class="flow-node" data-goto="mask"><span class="flow-idx">07 · MASK</span><span class="flow-name">mask</span><span class="flow-note">未来位置置为 −∞</span></button>
+        <span class="flow-arrow" aria-hidden="true">→</span>
+        <button type="button" class="flow-node" data-goto="mask"><span class="flow-idx">08 · SOFTMAX</span><span class="flow-name">softmax A</span><span class="flow-note">每行归一化为权重</span></button>
+        <span class="flow-arrow" aria-hidden="true">→</span>
+        <button type="button" class="flow-node" data-goto="mask"><span class="flow-idx">09 · WEIGHTED V</span><span class="flow-name">加权 V → Z</span><span class="flow-note">Z = A<sup>masked</sup> · V</span></button>
+        <span class="flow-arrow" aria-hidden="true">→</span>
+        <button type="button" class="flow-node" data-goto="arch"><span class="flow-idx">10 · MULTI-HEAD</span><span class="flow-name">多头拼接</span><span class="flow-note">Concat + W<sup>O</sup></span></button>
+        <span class="flow-arrow" aria-hidden="true">→</span>
+        <button type="button" class="flow-node" data-goto="arch"><span class="flow-idx">11 · ADD &amp; NORM</span><span class="flow-name">残差 + LayerNorm</span><span class="flow-note">x + Sublayer(x) 后归一化</span></button>
+        <span class="flow-arrow" aria-hidden="true">→</span>
+        <button type="button" class="flow-node" data-goto="arch"><span class="flow-idx">12 · FFN</span><span class="flow-name">FFN</span><span class="flow-note">逐词元升维、GELU、降维</span></button>
+        <span class="flow-arrow" aria-hidden="true">→</span>
+        <button type="button" class="flow-node" data-goto="arch"><span class="flow-idx">13 · NEXT LAYER</span><span class="flow-name">下一层</span><span class="flow-note">同形状堆叠 L 层</span></button>
+      </nav>
+      <p class="flow-foot"><b>记号对齐：</b>X 是词嵌入矩阵；H<sup>(0)</sup> = X<sub>in</sub> = X + PE 是进入第 1 层的输入。真实模型每一层都重复「Q/K/V → … → FFN」，并把本层输出作为下一层的 H；本页 Step 1–6 只展开单头的一次前向，Step 7 解释多头、残差 LayerNorm、FFN 与层堆叠。</p>
+      <p class="flow-foot"><b>顺序提示：</b>因果路径是 <b>mask → softmax → 加权 V</b>。交互导航的 Step 5 先展示“未遮罩 Softmax”作对照；Step 6 才按因果顺序计算 A<sup>masked</sup> 和 Z。点击链条中的 mask / softmax A / 加权 V Z 都会跳到 Step 6。</p>
+    </section>
+
+    <!-- 先学会这几个数学动作 -->
+    <section class="panel math-panel" id="mathPrimer" aria-labelledby="mathTitle">
+      <div class="math-head">
+        <div>
+          <h2 id="mathTitle">先学会这几个数学动作</h2>
+          <p class="flow-sub">不用先学大学数学。下面 8 个动作按顺序排好：每个公式都拆成 <b>符号读法 → 代入数字 → 这一步的作用 → 交给下一步什么</b>。点下方导航按钮打开对应卡片，也可以直接展开、收起卡片；后面的交互步骤会反复用到它们。</p>
+        </div>
+        <div class="math-tools">
+          <button type="button" class="btn" id="btnMathExpand">全部展开</button>
+          <button type="button" class="btn ghost" id="btnMathCollapse">全部收起</button>
+        </div>
+      </div>
+
+      <nav class="math-nav" id="mathNav" aria-label="数学动作导航">
+        <button type="button" class="math-nav-btn active" data-math-target="math-vector"><span>01</span>向量</button>
+        <button type="button" class="math-nav-btn" data-math-target="math-dot"><span>02</span>点积</button>
+        <button type="button" class="math-nav-btn" data-math-target="math-matvec"><span>03</span>矩阵 × 向量</button>
+        <button type="button" class="math-nav-btn" data-math-target="math-sqrt"><span>04</span>平方根</button>
+        <button type="button" class="math-nav-btn" data-math-target="math-exp"><span>05</span>exp 指数</button>
+        <button type="button" class="math-nav-btn" data-math-target="math-softmax"><span>06</span>Softmax</button>
+        <button type="button" class="math-nav-btn" data-math-target="math-mask"><span>07</span>mask</button>
+        <button type="button" class="math-nav-btn" data-math-target="math-pos"><span>08</span>sin/cos 位置</button>
+      </nav>
+
+      <div class="math-cards" id="mathCards">
+        <details class="math-card" id="math-vector" open>
+          <summary>
+            <span class="m-num">01</span>
+            <span class="m-summary"><span class="m-title">向量：有顺序的数字表</span><span class="m-hint">例：[2,3] 不能随便换成 [3,2]</span></span>
+            <span class="m-caret" aria-hidden="true">▸</span>
+          </summary>
+          <div class="math-card-body">
+            <div class="formula wrap">v = [ v<sub>1</sub>, v<sub>2</sub>, …, v<sub>d</sub> ]，例：v = [2,3]</div>
+            <div class="math-four">
+              <div class="math-read r-symbol"><h4>符号读法</h4><p>v 是向量的名字；方括号里按顺序排着 d 个数，v<sub>1</sub> 是第 1 个数，v<sub>2</sub> 是第 2 个数……每个数叫一个“分量”。向量可以看成“有顺序的数字表”。</p></div>
+              <div class="math-read r-num"><h4>代入数字</h4><p>[2, 3] 是一个二维向量：第 1 个数是 2，第 2 个数是 3。顺序不能换：[2, 3] 和 [3, 2] 是两个不同的向量。本页里一个词元的向量通常是 8 个数，例如 [0.2, −0.4, 0.6, …]。</p></div>
+              <div class="math-read r-role"><h4>这一步的作用</h4><p>把“一个词”装进一排有顺序的数里，模型才能一次对整排数做加法、乘法和比较。每个位置都算一个特征，但单个位置代表什么由训练决定，不是人提前规定的。</p></div>
+              <div class="math-read r-next"><h4>交给下一步什么</h4><p>n 个词元各得到一行向量，把这些行上下摞起来就是矩阵 X（n 行 × d<sub>model</sub> 列）。下一步把位置编码加进每一行，再做矩阵乘法和点积。</p></div>
+            </div>
+            <p class="math-link">在页面里看：<button type="button" class="link-btn" data-goto="embed">Step 1 词向量</button> · <button type="button" class="link-btn" data-goto="pos">Step 2 位置相加</button></p>
+          </div>
+        </details>
+
+        <details class="math-card" id="math-dot">
+          <summary>
+            <span class="m-num">02</span>
+            <span class="m-summary"><span class="m-title">点积：逐项相乘，再把结果相加</span><span class="m-hint">例：[2,3]·[4,5] = 23</span></span>
+            <span class="m-caret" aria-hidden="true">▸</span>
+          </summary>
+          <div class="math-card-body">
+            <div class="formula wrap">
+              a · b = a<sub>1</sub>b<sub>1</sub> + a<sub>2</sub>b<sub>2</sub> + … + a<sub>d</sub>b<sub>d</sub> = Σ<sub>r=1</sub><sup>d</sup> a<sub>r</sub>b<sub>r</sub><br>
+              例：[2,3] · [4,5] = 2×4 + 3×5 = 8 + 15 = 23
+            </div>
+            <div class="math-four">
+              <div class="math-read r-symbol"><h4>符号读法</h4><p>a · b 读作“a 点乘 b”。中间的小圆点表示：第 1 个数乘第 1 个数，第 2 个数乘第 2 个数……一直乘完，再把所有乘积加起来。Σ 读作“连加号”，这里就是把 r = 1 到 d 的每一项都加起来。最后得到的是<b>一个数</b>。</p></div>
+              <div class="math-read r-num"><h4>代入数字</h4><p>[2, 3] · [4, 5] = 2×4 + 3×5 = 8 + 15 = <b>23</b>。两个向量长度必须一样才能配对；[2, 3] 和 [4, 5, 6] 一个长 2、一个长 3，就没法逐项相乘。再比如 [2, 3] · [3, 2] = 2×3 + 3×2 = 12。</p></div>
+              <div class="math-read r-role"><h4>这一步的作用</h4><p>用一个数概括“两个向量有多合拍”：对应位置同号、方向一致时，乘积多为正，加起来就大；方向相反时会出现负数，加起来就小。在注意力中，第 i 个 Query 与第 j 个 Key 做点积，得到“第 i 个词多想关注第 j 个词”的原始分数。</p></div>
+              <div class="math-read r-next"><h4>交给下一步什么</h4><p>n 个 Query 和 n 个 Key 两两做点积，排成一张 n×n 的分数表。每个分数再除以 √d<sub>k</sub> 控制大小，然后交给 mask 和 Softmax 变成权重。</p></div>
+            </div>
+            <p class="math-link">在页面里看：<button type="button" class="link-btn" data-goto="score">Step 4 点积得分</button> · <button type="button" class="link-btn" data-goto="qkv">Step 3 先得到 Q / K / V</button></p>
+          </div>
+        </details>
+
+        <details class="math-card" id="math-matvec">
+          <summary>
+            <span class="m-num">03</span>
+            <span class="m-summary"><span class="m-title">矩阵乘向量：每一行做一次点积</span><span class="m-hint">矩阵的每一行，分别和同一个向量做点积</span></span>
+            <span class="m-caret" aria-hidden="true">▸</span>
+          </summary>
+          <div class="math-card-body">
+            <div class="formula wrap">
+              A = [ 2&nbsp;&nbsp;1 ; 0&nbsp;&nbsp;3 ]，x = [ 4 ; 5 ]（竖着写）<br>
+              A x = [ 2×4 + 1×5 ; 0×4 + 3×5 ] = [ 13 ; 15 ]
+            </div>
+            <div class="math-four">
+              <div class="math-read r-symbol"><h4>符号读法</h4><p>A 是一个“有行有列的数字表”，叫矩阵；x 是一个竖着写的向量。A x 读作“A 乘 x”：拿 A 的第 1 行和 x 做一次点积，得到结果的第 1 个数；再拿第 2 行和 x 做点积，得到第 2 个数。A 有几行，结果就有几个数。</p></div>
+              <div class="math-read r-num"><h4>代入数字</h4><p>A 的第 1 行是 [2, 1]，和 x = [4, 5] 做点积：2×4 + 1×5 = <b>13</b>；第 2 行是 [0, 3]，做点积：0×4 + 3×5 = <b>15</b>。所以 A x = [13, 15]。如果 A 有 8 行、x 有 8 个数，就做 8 次“逐项相乘再相加”。</p></div>
+              <div class="math-read r-role"><h4>这一步的作用</h4><p>把同一个输入向量按多套不同系数加工成一组新数。A 的每一行就是一套系数。Transformer 的 Q = XW<sub>Q</sub> 同理：X 的每一行（一个词元）分别和 W<sub>Q</sub> 的每一列做点积；X 乘 W<sub>Q</sub> 可以看成“每个词元向量分别做多次矩阵乘向量”。</p></div>
+              <div class="math-read r-next"><h4>交给下一步什么</h4><p>同一个输入 X 分别乘 W<sub>Q</sub>、W<sub>K</sub>、W<sub>V</sub>，得到 Q、K、V 三张矩阵。Q 的每一行去和 K 的每一行做点积打分，V 留着等权重算出来后加权求和。</p></div>
+            </div>
+            <p class="math-link">在页面里看：<button type="button" class="link-btn" data-goto="qkv">Step 3 线性投影</button> · <button type="button" class="link-btn" data-goto="arch">Step 7 多头与 FFN</button></p>
+          </div>
+        </details>
+
+        <details class="math-card" id="math-sqrt">
+          <summary>
+            <span class="m-num">04</span>
+            <span class="m-summary"><span class="m-title">平方根：哪个数乘自己，得到它</span><span class="m-hint">例：√9 = 3，因为 3 × 3 = 9</span></span>
+            <span class="m-caret" aria-hidden="true">▸</span>
+          </summary>
+          <div class="math-card-body">
+            <div class="formula wrap">
+              √9 = 3（也就是 sqrt(9) = 3），因为 3 × 3 = 9<br>
+              √d<sub>k</sub>：d<sub>k</sub> = 4 时 √4 = 2；d<sub>k</sub> = 8 时 √8 ≈ 2.828
+            </div>
+            <div class="math-four">
+              <div class="math-read r-symbol"><h4>符号读法</h4><p>√ 读作“根号”，√9 读作“根号 9”或“9 的平方根”。它问的是：哪个不是负数的数，自己乘自己等于 9？在公式里，√d<sub>k</sub> 读作“根号 d<sub>k</sub>”，意思是“哪个数乘自己等于 d<sub>k</sub>”。</p></div>
+              <div class="math-read r-num"><h4>代入数字</h4><p>3×3 = 9，所以 √9 = 3；4×4 = 16，所以 √16 = 4；2×2 = 4，所以 √4 = 2。8 不是整数的平方，√8 ≈ 2.828（2.828×2.828 ≈ 8）。如果当前 d<sub>k</sub> = 4，缩放系数就是 1/√4 = 1/2；如果 d<sub>k</sub> = 8，就是 1/√8 ≈ 0.354。</p></div>
+              <div class="math-read r-role"><h4>这一步的作用</h4><p>点积把 d<sub>k</sub> 个乘积加起来，项数越多，总分通常越大。分数太大时，Softmax 里的 exp 会把差距放得过大，权重几乎全压在最高分上。除以 √d<sub>k</sub> 就是把分数的大小拉回适中：d<sub>k</sub> 从 4 变成 16，点积大约会变大数倍，但 √d<sub>k</sub> 只从 2 变成 4，所以分数不会涨得那么猛。</p></div>
+              <div class="math-read r-next"><h4>交给下一步什么</h4><p>缩放系数 1/√d<sub>k</sub> 乘到每个原始点积上，得到缩放后的分数 S<sub>ij</sub>。这些分数接着进入 mask（把不能看的位置改成 −∞），再交给 Softmax 变成权重。</p></div>
+            </div>
+            <p class="math-link">在页面里看：<button type="button" class="link-btn" data-goto="score">Step 4 缩放点积</button> · 拖动“缩放系数”滑杆可以对比自动与手动缩放。</p>
+          </div>
+        </details>
+
+        <details class="math-card" id="math-exp">
+          <summary>
+            <span class="m-num">05</span>
+            <span class="m-summary"><span class="m-title">指数 exp：越大的分数，结果越大</span><span class="m-hint">先把每个分数变成正的增长值，还不急着除以总和</span></span>
+            <span class="m-caret" aria-hidden="true">▸</span>
+          </summary>
+          <div class="math-card-body">
+            <div class="formula wrap">
+              exp(x) = e<sup>x</sup>，其中 e ≈ 2.718<br>
+              exp(0) = 1，exp(1) ≈ 2.718，exp(2) ≈ 7.389
+            </div>
+            <div class="math-four">
+              <div class="math-read r-symbol"><h4>符号读法</h4><p>exp 读作“指数函数”，也可以把它理解成一个“增长函数”：exp(x) 就是“e 的 x 次方”，写成 e<sup>x</sup>。e 是一个固定的数，约等于 2.718。x 可以放任何分数：正数、0、负数都行。你要先记住的不是复杂计算，而是：<b>输入越大，exp 的输出越大；而且不管输入是什么，输出都大于 0。</b></p></div>
+              <div class="math-read r-num"><h4>代入数字</h4><p>exp(0) = 1；exp(1) ≈ 2.718；exp(2) ≈ 7.389。可见分数 2 比分数 1 大，exp(2) 也比 exp(1) 大；exp(1) 又是 exp(0) 的约 2.7 倍。输入 −1 时 exp(−1) ≈ 0.368，仍然是一个正数。输入每增加 1，输出就大约乘 2.718。</p></div>
+              <div class="math-read r-role"><h4>这一步的作用</h4><p>原始分数可正可负，直接拿来当“分配比例”不合法。exp 先把每个分数变成一个正数，同时保留大小顺序：分数高的，变成的正数也大。它还会放大差距，例如分数 1 和 2 只差 1，变成 2.718 和 7.389 后大约差 2.7 倍。但这时它们的和还不一定是 1。</p></div>
+              <div class="math-read r-next"><h4>交给下一步什么</h4><p>每个 exp 的结果先作为“分子”，所有 exp 结果的合计作为“分母”，一起交给 Softmax。Softmax 用“自己的 exp ÷ 总和”完成最后一步，让每个位置得到 0 到 1 之间、加起来等于 1 的权重。</p></div>
+            </div>
+            <p class="math-link">在页面里看：<button type="button" class="link-btn" data-goto="softmax">Step 5 Softmax</button> · <button type="button" class="link-btn" data-goto="mask">Step 6 遮罩后的 Softmax</button></p>
+          </div>
+        </details>
+
+        <details class="math-card" id="math-softmax">
+          <summary>
+            <span class="m-num">06</span>
+            <span class="m-summary"><span class="m-title">Softmax：先 exp，再除以总和</span><span class="m-hint">分数 [1,2] → 约 [0.269,0.731]，总和为 1</span></span>
+            <span class="m-caret" aria-hidden="true">▸</span>
+          </summary>
+          <div class="math-card-body">
+            <div class="formula wrap">
+              softmax(s)<sub>j</sub> = <span class="frac"><span class="num">exp(s<sub>j</sub>)</span><span class="den">Σ<sub>l=1</sub><sup>n</sup> exp(s<sub>l</sub>)</span></span><br>
+              例：分数 [1,2] → exp 后 [2.718, 7.389] → 总和 ≈ 10.107 → [0.269, 0.731]
+            </div>
+            <div class="math-four">
+              <div class="math-read r-symbol"><h4>符号读法</h4><p>softmax(s)<sub>j</sub> 读作“分数表 s 经过 Softmax 后，第 j 个位置分到的权重”。分子是第 j 个分数的 exp；分母 Σ<sub>l=1</sub><sup>n</sup> exp(s<sub>l</sub>) 读作“把这一行 n 个分数的 exp 全部加起来”。也就是：<b>每个位置先各取 exp，再用自己的结果除以总和。</b></p></div>
+              <div class="math-read r-num"><h4>代入数字</h4><p>分数是 [1, 2]：exp(1) ≈ 2.718，exp(2) ≈ 7.389，总和 ≈ 2.718 + 7.389 = 10.107。第 1 个权重 = 2.718 ÷ 10.107 ≈ <b>0.269</b>；第 2 个权重 = 7.389 ÷ 10.107 ≈ <b>0.731</b>。检查：0.269 + 0.731 = <b>1</b>。分数 2 更大，所以它分到的权重 0.731 也更大。</p></div>
+              <div class="math-read r-role"><h4>这一步的作用</h4><p>把任意分数变成一组“分配比例”：每个权重都在 0 到 1 之间，整行加起来正好等于 1，分数越高的位置分得越多。它只比较同一行里的分数，不会让最高分独占全部，只按相对差距分配。带温度 τ 时，先把每个分数除以 τ 再做 exp：τ 越小，差距放得越大、权重越集中；τ 越大，权重越平均。</p></div>
+              <div class="math-read r-next"><h4>交给下一步什么</h4><p>每一行得到一组和为 1 的权重，所有行拼成注意力权重矩阵 A。用于生成时，顺序是 mask → Softmax → 加权 V：用这些权重分别乘 V 的每一行再相加，就得到输出 Z。</p></div>
+            </div>
+            <p class="math-link">在页面里看：<button type="button" class="link-btn" data-goto="softmax">Step 5 Softmax 与温度</button> · <button type="button" class="link-btn" data-goto="mask">Step 6 因果遮罩</button></p>
+          </div>
+        </details>
+
+        <details class="math-card" id="math-mask">
+          <summary>
+            <span class="m-num">07</span>
+            <span class="m-summary"><span class="m-title">mask：不能看的分数设为 −∞</span><span class="m-hint">−∞ 经过 exp 变成 0，不参与总和，也不泄漏未来</span></span>
+            <span class="m-caret" aria-hidden="true">▸</span>
+          </summary>
+          <div class="math-card-body">
+            <div class="formula wrap">
+              M<sub>ij</sub> = 0（j ≤ i，可见），否则 −∞（j &gt; i，未来不可看）<br>
+              S<sup>masked</sup><sub>ij</sub> = S<sub>ij</sub> + M<sub>ij</sub>，exp(−∞) = 0
+            </div>
+            <div class="math-four">
+              <div class="math-read r-symbol"><h4>符号读法</h4><p>i 是当前词所在的行（第几个位置），j 是它正在看的列（想看第几个位置）。j ≤ i 表示“自己或自己之前的词”，可以看；j &gt; i 表示“后面的未来词”，不能看。−∞ 读作“负无穷”，表示比任何负数都小。把 M 加到分数上：可见位置加 0，分数不变；未来位置加 −∞，这个分数就作废了。</p></div>
+              <div class="math-read r-num"><h4>代入数字</h4><p>假设现在看位置 i = 1，这一行原始分数是 [1, 2, 3]（位置 0、1、2）。位置 1 只能看到 0 和 1，所以 mask 行是 [0, 0, −∞]，加完变成 [1, 2, −∞]。取 exp：[2.718, 7.389, 0]，总和还是 10.107；Softmax 后得到 [<b>0.269, 0.731, 0</b>]，总和仍为 1。未来位置 2 原本的分数 3 完全没有进入计算。</p></div>
+              <div class="math-read r-role"><h4>这一步的作用</h4><p>逐词生成时，位置 i 不能偷看后面的答案。先把未来分数改成 −∞，再取 exp，它就变成 0；Softmax 的分子是 0，分母也只加可见位置，相当于可见位置重新分配总和 1。如果先算 Softmax 再把未来权重改成 0，剩下的权重加起来会小于 1，还得再补一次归一化。</p></div>
+              <div class="math-read r-next"><h4>交给下一步什么</h4><p>输出是遮罩后的权重 A<sup>masked</sup>：每行只对可见位置有权重，加起来为 1，未来位置严格为 0。下一步用它加权 V 的每一行并相加；权重为 0 的未来 V 不管多大都不会混进结果。</p></div>
+            </div>
+            <p class="math-link">在页面里看：<button type="button" class="link-btn" data-goto="mask">Step 6 遮罩与加权 V</button> · 关闭“启用因果遮罩”开关，可以对比不遮罩时的权重。</p>
+          </div>
+        </details>
+
+        <details class="math-card" id="math-pos">
+          <summary>
+            <span class="m-num">08</span>
+            <span class="m-summary"><span class="m-title">sin/cos 位置编码：用圆周和波形记位置</span><span class="m-hint">不同速度的周期波，让每个位置拥有不同的“指纹”</span></span>
+            <span class="m-caret" aria-hidden="true">▸</span>
+          </summary>
+          <div class="math-card-body">
+            <div class="formula wrap">
+              角度 = pos / 10000<sup>2i/d<sub>model</sub></sup><br>
+              PE(pos, 2i) = sin( 角度 )，PE(pos, 2i+1) = cos( 角度 )
+            </div>
+            <div class="math-four">
+              <div class="math-read r-symbol"><h4>符号读法</h4><p>pos 是“第几个位置”，从 0 开始数；i 是“第几对维度”，也从 0 开始。角度 = pos 除以 10000 的 (2i/d<sub>model</sub>) 次方。偶数维 2i 用 sin，紧接着的奇数维 2i+1 用 cos。sin 和 cos 可以想成圆周上的运动：角度决定圆上一点，sin 是这个点的竖直高度，cos 是水平位置。角度一圈圈增加时，它们就在 −1 到 1 之间周期地来回波动。</p></div>
+              <div class="math-read r-num"><h4>代入数字</h4><p>取 d<sub>model</sub> = 4、pos = 1。i = 0：10000 的 0 次方是 1，角度 = 1/1 = 1，所以 PE(1, 0) = sin 1 ≈ <b>0.841</b>，PE(1, 1) = cos 1 ≈ <b>0.540</b>。i = 1：指数 2i/d<sub>model</sub> = 2/4 = 0.5，10000<sup>0.5</sup> = 100，角度 = 1/100 = 0.01，所以 sin 0.01 ≈ <b>0.010</b>，cos 0.01 ≈ <b>1.000</b>。合起来 PE(1) ≈ [0.841, 0.540, 0.010, 1.000]；pos = 0 时则是 [0, 1, 0, 1]。</p></div>
+              <div class="math-read r-role"><h4>这一步的作用</h4><p>Transformer 把整句话一起算，点积和加权本身不会记录“谁在前、谁在后”。sin/cos 像不同速度的圆周波形：i 小的维度转得快，i 大的维度转得慢。位置 pos 一变，角度就变，波形上的高度也跟着变；不同位置因此在各个维度上留下不同的组合。把位置 0、1、2 的位置编码并排看，就像几组快慢不同、错开相位的波，所以能区分“在第几位”以及“相隔多远”。</p></div>
+              <div class="math-read r-next"><h4>交给下一步什么</h4><p>位置编码和词向量长度一样，直接逐项相加：H<sup>(0)</sup>[pos] = X[pos] + PE[pos]，每一行同时带着“词是什么”和“在第几位”。下一站把 H<sup>(0)</sup> 分别乘 W<sub>Q</sub>、W<sub>K</sub>、W<sub>V</sub>，得到 Q、K、V。</p></div>
+            </div>
+            <p class="math-link">在页面里看：<button type="button" class="link-btn" data-goto="pos">Step 2 位置编码</button> · 表格里可以直接对比不同 pos 的波形取值。</p>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- 输入区 -->
+    <section class="panel input-panel">
+      <label class="field-label" for="tokenInput">输入文本（以空格分隔词元）</label>
+      <input id="tokenInput" class="token-input" type="text" value="我 爱 学习 transformer"
+             placeholder="例如：我 爱 学习 transformer" autocomplete="off" spellcheck="false">
+      <div class="hint">最多 10 个词元；超出部分将被截断。支持中文词元，每个词元都会映射为一个词表索引。</div>
+      <div id="chips" class="chips"></div>
+    </section>
+
+    <!-- 步骤导航 -->
+    <nav class="stepper" id="stepper" aria-label="步骤导航"></nav>
+
+    <!-- 控制区 -->
+    <div class="controls">
+      <button class="btn primary" id="btnPrev" type="button">← 上一步</button>
+      <button class="btn primary" id="btnNext" type="button">下一步 →</button>
+      <button class="btn" id="btnShuffle" type="button">🎲 随机权重</button>
+      <button class="btn" id="btnReset" type="button">↺ 重置</button>
+      <label class="toggle"><input type="checkbox" id="chkMask" checked> 启用因果遮罩</label>
+      <label class="toggle"><input type="checkbox" id="chkShowWeights" checked> 显示矩阵数值</label>
+    </div>
+
+    <!-- 滑杆 -->
+    <div class="sliders panel" style="margin-bottom:18px;">
+      <div class="slider-row">
+        <label for="sldDim">嵌入维度 d<sub>model</sub> <b id="valDim">8</b></label>
+        <input id="sldDim" type="range" min="4" max="32" step="4" value="8">
+      </div>
+      <div class="slider-row">
+        <label for="sldTemp">Softmax 温度 τ <b id="valTemp">1.00</b></label>
+        <input id="sldTemp" type="range" min="0.1" max="3" step="0.05" value="1">
+      </div>
+      <div class="slider-row">
+        <label for="sldScale">缩放系数（0 为自动 1/√d<sub>k</sub>） <b id="valScale">自动</b></label>
+        <input id="sldScale" type="range" min="0" max="2" step="0.05" value="0">
+      </div>
+    </div>
+
+    <!-- ══ 步骤 1：词元与向量 ═══════════════════ -->
+    <section class="step-view" id="view-embed" data-step="embed">
+      <div class="view-head"><h2>词元与词向量</h2><span class="tag">Step 1 / Embedding</span></div>
+      <p class="view-desc">先按空格把输入切成词元，再用哈希把每个词元映射到固定词表索引，并从随机词嵌入矩阵中取出对应的 d<sub>model</sub> 维向量。</p>
+
+      <div class="step-brief" aria-label="词元与词向量的四段速览">
+        <div class="brief-block">
+          <div class="brief-head"><h3>token：切词并映射为词表下标</h3><span class="tag">链路 1</span></div>
+          <div class="brief-grid">
+            <div class="brief-card in"><h4>输入是什么</h4><p>一段原始文本。页面按空白把它切成 <b>n 个词元</b>（最多 10 个）；每个词元是一个离散字符串，例如「我」「爱」「学习」「transformer」。</p></div>
+            <div class="brief-card why"><h4>为什么需要这一步</h4><p>模型不能直接对字符串做矩阵运算，必须先确定“原子单位”并映射为整数下标，才能去嵌入表里取行。分词粒度会影响模型看到的基本单位。</p></div>
+            <div class="brief-card formula-do"><h4>公式做了什么</h4><p>按空白切词：<b>tokens = split(text)</b>；对每个词元计算 <b>idx<sub>i</sub> = FNV-1a(t<sub>i</sub>) mod 256</b>：FNV-1a 是一种固定算法，把任意文字变成一个整数；mod 256 是“除以 256 取余数”，所以结果一定落在 0–255，作为词表行号。不同词元可能撞到同一行（哈希碰撞），这里只用它保证结果可复现，不表示哈希编码了语义。</p></div>
+            <div class="brief-card out"><h4>输出如何被下一步使用</h4><p>输出 <b>n 个下标 idx<sub>0</sub>, …, idx<sub>n−1</sub></b>。下一步用每个下标去查嵌入矩阵 E 的对应行，得到连续向量。</p></div>
+          </div>
+        </div>
+        <div class="brief-block">
+          <div class="brief-head"><h3>embedding X：离散下标查表变成连续向量</h3><span class="tag">链路 2</span></div>
+          <div class="brief-grid">
+            <div class="brief-card in"><h4>输入是什么</h4><p>n 个词表下标 <b>idx<sub>i</sub></b>，以及可学习的词嵌入矩阵 <b>E ∈ ℝ<sup>256×d<sub>model</sub></sup></b>。d<sub>model</sub> 由上方滑杆控制，当前实验为 4–32 维。</p></div>
+            <div class="brief-card why"><h4>为什么需要这一步</h4><p>离散下标只是编号，不能直接拿来做乘法、点积和加权；必须变成<b>一排可以调整的实数</b>，后面的 Q/K/V 加工、打分和加权求和才有东西可算。训练会一点点调整这些数，让它们在任务里越来越好用。</p></div>
+            <div class="brief-card formula-do"><h4>公式做了什么</h4><p><b>X[i, :] = E[idx<sub>i</sub>]</b>：取嵌入矩阵 E 的第 idx<sub>i</sub> 行作为第 i 个词元的向量。每个词元得到 d<sub>model</sub> 个实数，n 行堆成 <b>X ∈ ℝ<sup>n×d<sub>model</sub></sup></b>。</p></div>
+            <div class="brief-card out"><h4>输出如何被下一步使用</h4><p>输出 <b>X</b>：每一行只表示“这个词是什么”，还不含位置。下一步给它逐元素加上<b>同形状的位置编码 PE</b>，得到 H<sup>(0)</sup> = X<sub>in</sub>。</p></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3><span class="dot"></span>词元 → 索引 → 向量</h3>
+          <div class="table-scroll"><table class="mat-table" id="tblEmbed"></table></div>
+        </div>
+        <div class="card">
+          <h3><span class="dot"></span>词嵌入矩阵 E（词表 × d<sub>model</sub>）</h3>
+          <p class="card-sub">每一行是一个词元的稠密向量，这里展示被当前输入命中的行。</p>
+          <div class="table-scroll"><table class="mat-table" id="tblEmbMatrix"></table></div>
+        </div>
+      </div>
+
+      <div class="concept-grid">
+        <div class="concept-card">
+          <h4>Embedding dimension（嵌入维度）d<sub>model</sub> 是什么？</h4>
+          <p><strong>d<sub>model</sub></strong> 是每个词元向量的长度，也就是模型内部统一使用的“特征通道数”。当前实验用上方滑杆把它设为 4–32 维；真实模型常用 512、768 或更大。</p>
+          <p>切词后，每个词元先查表得到一个固定长度的实数向量：</p>
+          <div class="formula wrap">
+            e(token) = [x<sub>1</sub>, x<sub>2</sub>, …, x<sub>d</sub>]，其中 d = d<sub>model</sub>
+          </div>
+          <p class="var-note"><b>怎么读：</b>e(token) 表示“词元 token 对应的向量”；方括号里按顺序放着 d 个数，d = d<sub>model</sub> 是向量长度。这里用 ℝ 只是表示“这些数都是实数”，不引入新运算。</p>
+          <div class="example-box"><span class="ex-title">手算小例子</span>取 d<sub>model</sub> = 4，若词元「我」的 idx = 5，且 E 的第 5 行是 [0.2, −0.4, 0.6, 0.8]，则 e(「我」) = [0.2, −0.4, 0.6, 0.8]。<span class="ex-note">页面里 E 由固定种子随机初始化；当前输入真正查到的向量见上方表格与底部实时计算条。</span></div>
+        </div>
+        <div class="concept-card">
+          <h4>设计动机：为什么词元必须变成连续向量？</h4>
+          <p><strong>行号本身没有“意思上的远近”。</strong>词表下标 3 和 7 只是两个编号，不能说明谁更像“爱”；如果直接拿编号做加减乘除，也得不到有意义的词义关系。</p>
+          <p><strong>一排实数可以承载学出来的特征。</strong>把一个词表示成若干个数后，乘法、点积、加权求和都可以直接对这排数进行。训练时模型会一点点调整这些数，让用法相近的词得到相近的向量。本页用哈希只是为了每次都能得到同一个行号，并不表示哈希值本身编码了语义。</p>
+        </div>
+        <div class="concept-card">
+          <h4>每一个维度代表什么？</h4>
+          <p>单个维度<strong>没有人工指定的固定含义</strong>，并不是“第 1 维 = 褒贬、第 2 维 = 单复数”。它们是训练中自动学出来的<strong>抽象特征方向</strong>。</p>
+          <p>一个概念通常分散在很多维度上共同编码；语义和用法相近的词，向量也会更接近。看表时，每一行是一个词元的完整向量，每一列 d0、d1、… 才是一个维度。</p>
+        </div>
+        <div class="concept-card">
+          <h4>维度增大，会带来什么影响？</h4>
+          <ul>
+            <li><strong>表达能力 ↑：</strong>能容纳更多特征，可以区分更细的语义和关系；但过大也会有冗余。</li>
+            <li><strong>计算量 ↑：</strong>嵌入表变大，Q/K/V 的 d×d 投影以及后续矩阵乘法的参数和开销都会增加；本实验中的投影开销约随 d<sup>2</sup> 增长。</li>
+            <li><strong>死记硬背的风险 ↑：</strong>参数更多，小数据更容易被“背下来”而不是学会规律；通常需要更多数据，或者加一些限制让模型别太复杂。</li>
+          </ul>
+        </div>
+      </div>
+
+      <details class="info" open>
+        <summary>公式与说明 · 四段读懂</summary>
+        <div class="formula" style="margin-top:8px;">
+          e(token) = E[<span class="hl">idx</span>] = [x<sub>1</sub>, …, x<sub>d</sub>]（d = d<sub>model</sub>），
+          X = E[<span class="hl">idx</span>] ∈ ℝ<sup>n×d<sub>model</sub></sup>，
+          idx = hash(token) mod <span class="hl2">|V|</span>
+        </div>
+        <div class="math-four">
+          <div class="math-read r-symbol"><h4>符号读法</h4><p>e(token) 读作“词元 token 的向量”。E 是一张有 <b>|V| = 256</b> 行的数字表，idx 是行号，E[idx] 就是把第 idx 行抄出来。idx = hash(token) mod |V| 读作“先给词元算一个整数 hash，再除以 256 取余数”，余数一定落在 0 到 255 之间。</p></div>
+          <div class="math-read r-num"><h4>代入数字</h4><p>设 d<sub>model</sub> = 4、n = 2 个词元；若 idx<sub>0</sub> = 5、idx<sub>1</sub> = 12，第 0 行就是 E[5] = [0.2, −0.4, 0.6, 0.8]，第 1 行是 E[12]。两行上下摞起来，X 就是 2×4 的表格；查表时各行互不混合。</p></div>
+          <div class="math-read r-role"><h4>这一步的作用</h4><p>把“词表里的第几号词”换成“一排实数”。行号本身只是编号，没法表达意思；换成向量后，后面的加法、点积和乘法才有东西可算。哈希只负责稳定地找到行号，不代表哈希值本身含有语义。</p></div>
+          <div class="math-read r-next"><h4>交给下一步什么</h4><p>交出矩阵 X：n 行，每行 d<sub>model</sub> 个数，一行对应一个词元。下一步给每一行逐项加上同长度的位置编码 PE，得到 H<sup>(0)</sup> = X + PE。</p></div>
+        </div>
+        <div class="calc-line" id="calcEmbed"></div>
+      </details>
+    </section>
+
+    <!-- ══ 步骤 2：位置编码 ═════════════════════ -->
+    <section class="step-view" id="view-pos" data-step="pos">
+      <div class="view-head"><h2>位置编码</h2><span class="tag">Step 2 / Positional Encoding</span></div>
+      <p class="view-desc">Transformer 本身没有顺序概念，因此把正弦位置编码直接加到词向量上：PE(pos, 2i) = sin(pos / 10000<sup>2i/d<sub>model</sub></sup>)，PE(pos, 2i+1) = cos(pos / 10000<sup>2i/d<sub>model</sub></sup>)。位置编码只告诉模型“这个词在第几位”，再与词向量相加得到该层的输入。</p>
+
+      <div class="step-brief" aria-label="位置编码的四段速览">
+        <div class="brief-block">
+          <div class="brief-head"><h3>加位置编码：X + PE → H<sup>(0)</sup></h3><span class="tag">链路 3</span></div>
+          <div class="brief-grid">
+            <div class="brief-card in"><h4>输入是什么</h4><p>词嵌入矩阵 <b>X ∈ ℝ<sup>n×d<sub>model</sub></sup></b>，以及每个词元的下标 <b>pos = 0, 1, …, n−1</b>。位置编码矩阵 PE 与 X 形状相同。</p></div>
+            <div class="brief-card why"><h4>为什么需要这一步</h4><p>词向量查表只看“词是什么”，不看“它在第几位”：同一个词出现在位置 0 和位置 5，查出的行完全相同；而注意力是把所有位置一起算的，本身不记录先后。<b>必须把位置信息直接加进去</b>。</p></div>
+            <div class="brief-card formula-do"><h4>公式做了什么</h4><p>对每一对维度 (2i, 2i+1)，用不同频率计算 <b>sin/cos(pos / 10000<sup>2i/d<sub>model</sub></sup>)</b>；再逐元素相加：<b>H<sup>(0)</sup>[pos] = X[pos] + PE[pos]</b>，不拼接、不增加维度。</p></div>
+            <div class="brief-card out"><h4>输出如何被下一步使用</h4><p>输出 <b>H<sup>(0)</sup> = X<sub>in</sub> ∈ ℝ<sup>n×d<sub>model</sub></sup></b>，每个位置的向量同时带有“词义”和“位置”。下一步用它分别乘 W<sub>Q</sub>、W<sub>K</sub>、W<sub>V</sub> 得到 Q/K/V。</p></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3><span class="dot"></span>位置编码矩阵 PE</h3>
+          <div class="table-scroll"><table class="mat-table" id="tblPos"></table></div>
+          <div class="kv" id="posKv"></div>
+        </div>
+        <div class="card">
+          <h3><span class="dot"></span>叠加后的输入表示 X + PE</h3>
+          <div class="table-scroll"><table class="mat-table" id="tblPosSum"></table></div>
+        </div>
+      </div>
+
+      <div class="concept-grid">
+        <div class="concept-card">
+          <h4>位置编码公式与每个变量</h4>
+          <p>先把 sin/cos 想成圆周上的运动：角度决定圆上一点，<strong>sin 是竖直高度，cos 是水平位置</strong>。角度一圈圈增加，这两个值就在 −1 到 1 之间周期地来回变化，形成波形。</p>
+          <div class="formula wrap">
+            PE(pos, 2i) = <span class="hl">sin</span>( pos / 10000<sup>2i/d<sub>model</sub></sup> )<br>
+            PE(pos, 2i+1) = <span class="hl2">cos</span>( pos / 10000<sup>2i/d<sub>model</sub></sup> )
+          </div>
+          <ul>
+            <li><strong>pos：</strong>词元在第几位，从 0 开始数（0, 1, 2, …）。</li>
+            <li><strong>i：</strong>第几对维度，i = 0, 1, …, d<sub>model</sub>/2 − 1。</li>
+            <li><strong>2i / 2i+1：</strong>偶数维用 sin，紧接着的奇数维用 cos，两者共用同一个角度。</li>
+            <li><strong>d<sub>model</sub>：</strong>向量的长度；<strong>10000</strong> 是公式里固定不变的底数。</li>
+            <li><strong>2i/d<sub>model</sub>：</strong>决定波形快慢的指数。i 越小，分母越接近 1，角度随 pos 增加得越快，波形越密；i 越大，角度变化越慢，波形越舒展。</li>
+          </ul>
+          <div class="example-box"><span class="ex-title">手算小例子</span>取 d<sub>model</sub> = 4、pos = 1。i = 0 时角度 = 1 / 10000<sup>0</sup> = 1（弧度），所以 PE(1, 0) = sin 1 ≈ <b>0.841</b>、PE(1, 1) = cos 1 ≈ <b>0.540</b>；i = 1 时指数 2i/d = 2/4 = 0.5，10000<sup>0.5</sup> = 100，角度 = 1 / 100 = 0.01，所以 PE(1, 2) = sin 0.01 ≈ <b>0.010</b>、PE(1, 3) = cos 0.01 ≈ <b>1.000</b>。pos = 0 时则固定为 [0, 1, 0, 1]。</div>
+        </div>
+        <div class="concept-card">
+          <h4>设计动机：为什么位置不能靠词向量自动得到？</h4>
+          <p><strong>词向量只回答“是什么词”，不回答“在第几位”。</strong>同一个词出现在第 0 位或第 5 位，查出的 E[idx] 完全相同；单靠词向量，模型无法区分“我 爱 你”和“你 爱 我”中每个词的位置。</p>
+          <p><strong>注意力本身不会记录先后。</strong>所有位置是同时计算的：打乱输入顺序，只会让同一组向量换行，两两点积和加权求和的结果也跟着换行，不会自动产生“前”和“后”。位置编码给每个 pos 加上不同的波形“指纹”，即使两个位置的词相同，H<sup>(0)</sup> 的两行也会不同；sin/cos 用快慢不同的周期波，让不同位置、不同间隔都能留下可区分的数值组合。</p>
+        </div>
+        <div class="concept-card">
+          <h4>叠加公式：位置信息如何进入词向量？</h4>
+          <p>位置编码与词向量形状完全相同，都是 d<sub>model</sub> 维；直接<strong>逐元素相加</strong>，不拼接、不增加维度。这样每个位置的输入既保留“这个词是什么”，又带上“它在第几位”。</p>
+          <div class="formula wrap">
+            X<sub>in</sub>[pos] = X[pos] + PE[pos]<br>
+            X<sub>in</sub>[pos, 2i] = X[pos, 2i] + PE(pos, 2i)<br>
+            X<sub>in</sub>[pos, 2i+1] = X[pos, 2i+1] + PE(pos, 2i+1)
+          </div>
+          <p class="var-note"><b>怎么读：</b>X[pos] 是第 pos 个词原来的向量；PE[pos] 是用上一公式算出的位置向量；X<sub>in</sub>[pos] = H<sup>(0)</sup>[pos] 是“同一位置上的数直接相加”后的结果。2i 和 2i+1 是共用同一个角度的一对维度。</p>
+          <p>X、PE、X<sub>in</sub> 的行数和列数都一样，都是 n × d<sub>model</sub>；PE 的每个数都在 −1 到 1 之间。序列变长时，只要把新的 pos 代进公式，就能继续算出新位置的编码。</p>
+          <div class="example-box"><span class="ex-title">手算小例子</span>接上例，设 d<sub>model</sub> = 4，位置 1 的词向量 X[1] = [0.2, −0.4, 0.6, 0.8]，PE(1) = [0.841, 0.540, 0.010, 1.000]。逐项相加：H<sup>(0)</sup>[1] = X<sub>in</sub>[1] = <b>[1.041, 0.140, 0.610, 1.800]</b>，长度仍是 4。</div>
+        </div>
+      </div>
+
+      <details class="info" open>
+        <summary>公式与说明 · 四段读懂</summary>
+        <div class="formula" style="margin-top:8px;">
+          PE(pos, 2i) = <span class="hl">sin</span>( pos / 10000<sup>2i/d<sub>model</sub></sup> ) &nbsp;&nbsp;·&nbsp;&nbsp;
+          PE(pos, 2i+1) = <span class="hl2">cos</span>( pos / 10000<sup>2i/d<sub>model</sub></sup> )
+        </div>
+        <div class="formula" style="margin-top:6px;">
+          X<sub>in</sub> = X + PE（逐元素相加，形状均为 n × d<sub>model</sub>）
+        </div>
+        <div class="math-four">
+          <div class="math-read r-symbol"><h4>符号读法</h4><p>PE(pos, 2i) 读作“第 pos 个位置、第 2i 维的位置编码”。pos 从 0 开始数；i 是第几对维度；偶数维 2i 取 sin，下一维 2i+1 取 cos。10000<sup>2i/d<sub>model</sub></sup> 是角度的除数，指数 2i/d<sub>model</sub> 越大，除数越大，角度随 pos 变化越慢。X<sub>in</sub> = X + PE 读作“词向量与位置编码逐项相加”。</p></div>
+          <div class="math-read r-num"><h4>代入数字</h4><p>取 d<sub>model</sub> = 4、pos = 1：i = 0 时角度 = 1/1 = 1，得到 [sin 1, cos 1] ≈ [0.841, 0.540]；i = 1 时角度 = 1/100 = 0.01，得到 [0.010, 1.000]。所以 PE(1) ≈ [0.841, 0.540, 0.010, 1.000]。若 X[1] = [0.2, −0.4, 0.6, 0.8]，逐项相加得 H<sup>(0)</sup>[1] ≈ <b>[1.041, 0.140, 0.610, 1.800]</b>。</p></div>
+          <div class="math-read r-role"><h4>这一步的作用</h4><p>不给位置，模型分不清“我 爱 你”和“你 爱 我”。sin/cos 的周期波给每个 pos 一个不同的数值指纹：i 小的维度变化快，i 大的维度变化慢；位置一换，角度和波高就变。把 PE 直接加到词向量上，不增加长度，却让每一行同时带着“是什么词”和“在第几位”。</p></div>
+          <div class="math-read r-next"><h4>交给下一步什么</h4><p>交出 H<sup>(0)</sup> = X<sub>in</sub>，形状仍是 n × d<sub>model</sub>。下一步用它分别乘 W<sub>Q</sub>、W<sub>K</sub>、W<sub>V</sub>，得到 Q、K、V 三张矩阵。</p></div>
+        </div>
+        <div class="calc-line" id="calcPos"></div>
+      </details>
+    </section>
+
+    <!-- ══ 步骤 3：Q / K / V ═════════════════════ -->
+    <section class="step-view" id="view-qkv" data-step="qkv">
+      <div class="view-head"><h2>线性投影得到 Q / K / V</h2><span class="tag">Step 3 / Query · Key · Value</span></div>
+      <p class="view-desc">把输入表示分别乘以三个可学习的投影矩阵 W<sub>Q</sub>、W<sub>K</sub>、W<sub>V</sub>：Query 负责“我在找什么”，Key 负责“我能提供什么”，Value 是真正被汇聚的内容。</p>
+
+      <div class="step-brief" aria-label="Q/K/V 投影的四段速览">
+        <div class="brief-block">
+          <div class="brief-head"><h3>三套线性投影：H<sup>(0)</sup> → Q / K / V</h3><span class="tag">链路 4</span></div>
+          <div class="brief-grid">
+            <div class="brief-card in"><h4>输入是什么</h4><p>叠加好位置信息的 <b>H<sup>(0)</sup> = X<sub>in</sub> ∈ ℝ<sup>n×d<sub>model</sub></sup></b>，以及三个可学习矩阵 W<sub>Q</sub>、W<sub>K</sub>、W<sub>V</sub>（本页单头均为 d<sub>model</sub>×d<sub>model</sub>）。</p></div>
+            <div class="brief-card why"><h4>为什么需要这一步</h4><p>直接拿 H<sup>(0)</sup> 和它自己比较，只能得到对称的“字面相似”；把同一输入用三套系数加工成<b>查询、键、值三套数</b>，模型才能分别学习“我在找什么”“我怎样被匹配”“匹配后取什么内容”，匹配关系也可以有方向。</p></div>
+            <div class="brief-card formula-do"><h4>公式做了什么</h4><p>三个矩阵乘法：<b>Q = H<sup>(0)</sup>W<sub>Q</sub>，K = H<sup>(0)</sup>W<sub>K</sub>，V = H<sup>(0)</sup>W<sub>V</sub></b>。每个输出元素都是 H<sup>(0)</sup> 某一行与对应 W 某一列的点积（加权求和），形状均为 n×d<sub>k</sub>。</p></div>
+            <div class="brief-card out"><h4>输出如何被下一步使用</h4><p>Q 的每行去查询所有 K，下一步算 <b>S = QK<sup>T</sup> / √d<sub>k</sub></b> 得到 n×n 得分矩阵；V 先存着，等 mask 与 Softmax 得到权重 A 后，再被 A 加权求和。</p></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3><span class="dot"></span>Q = X · W<sub>Q</sub></h3>
+          <div class="table-scroll"><table class="mat-table" id="tblQ"></table></div>
+        </div>
+        <div class="card">
+          <h3><span class="dot"></span>K = X · W<sub>K</sub></h3>
+          <div class="table-scroll"><table class="mat-table" id="tblK"></table></div>
+        </div>
+        <div class="card">
+          <h3><span class="dot"></span>V = X · W<sub>V</sub></h3>
+          <div class="table-scroll"><table class="mat-table" id="tblV"></table></div>
+        </div>
+        <div class="card">
+          <h3><span class="dot"></span>投影矩阵</h3>
+          <p class="card-sub">所有头共享、当前步骤只演示单头注意力。</p>
+          <div class="table-scroll"><table class="mat-table" id="tblW"></table></div>
+        </div>
+      </div>
+
+      <div class="concept-grid">
+        <div class="concept-card">
+          <h4>三个投影公式</h4>
+          <p>把上一阶段叠加好位置信息的输入记作 <strong>H<sup>(0)</sup></strong>（即本页表格里的 X<sub>in</sub>，下面也简写为 X）。X 的每一行是一个词元向量；分别用它去乘三张系数表 W<sub>Q</sub>、W<sub>K</sub>、W<sub>V</sub>：</p>
+          <div class="formula wrap">
+            <span class="hl">Q</span> = XW<sub>Q</sub><br>
+            <span class="hl2">K</span> = XW<sub>K</sub><br>
+            <span class="hl3">V</span> = XW<sub>V</sub>
+          </div>
+          <p class="var-note"><b>怎么读：</b>Q = XW<sub>Q</sub> 读作“X 乘 W<sub>Q</sub>”。X 有 n 行，每行 d<sub>model</sub> 个数；W<sub>Q</sub> 的每一列也是一组 d<sub>model</sub> 个数。Q 的第 i 行第 j 个数，就是 X 的第 i 行与 W<sub>Q</sub> 的第 j 列做一次点积。K、V 同理，所以 Q、K、V 都是 n 行、d<sub>k</sub> 列；本页单头 d<sub>k</sub> = d<sub>model</sub>。</p>
+          <p>三张系数表在训练中一起调整；同一份输入 X 被加工成三套不同的数，分别承担“提问、匹配、取内容”的角色。</p>
+          <div class="example-box"><span class="ex-title">手算小例子</span>取 d<sub>model</sub> = d<sub>k</sub> = 4，某个词元的 H<sup>(0)</sup> 行为 h = [1, 0, 0.5, −0.5]，只看三个 W 的第 0 列：W<sub>Q</sub>[:,0] = [0.5, 0, 0.5, 0]，W<sub>K</sub>[:,0] = [0, 1, 0, 0.5]，W<sub>V</sub>[:,0] = [0, 0, 1, 0]。按“逐项相乘再相加”：<br>Q[0,0] = 1×0.5 + 0×0 + 0.5×0.5 + (−0.5)×0 = <b>0.75</b>；<br>K[0,0] = 1×0 + 0×1 + 0.5×0 + (−0.5)×0.5 = <b>−0.25</b>；<br>V[0,0] = 1×0 + 0×0 + 0.5×1 + (−0.5)×0 = <b>0.5</b>。其余列完全同理。</div>
+        </div>
+        <div class="concept-card">
+          <h4>设计动机：为什么用三套投影，而不是直接比较 X？</h4>
+          <p><strong>直接比较 X，会让“提问”和“回答”绑在同一套数上。</strong>例如直接拿第 i 个词向量和第 j 个词向量做点积，i 对 j 的分数一定等于 j 对 i 的分数，分不出方向；但“代词 i 在找前面的名词 j”是有方向的，反过来说不一定成立。</p>
+          <p><strong>三套加工把职责拆开。</strong>W<sub>Q</sub> 把词变成“我想找什么”，W<sub>K</sub> 把词变成“我能提供什么线索”，两者做点积决定匹配程度，因此 i 对 j 与 j 对 i 可以不同；W<sub>V</sub> 则把词变成“匹配后真正取走的内容”，让“用来匹配的线索”和“被取走的信息”不必是同一组数。</p>
+        </div>
+        <div class="concept-card">
+          <h4>W<sub>Q</sub>、W<sub>K</sub>、W<sub>V</sub> 各起什么作用？</h4>
+          <ul>
+            <li><strong>W<sub>Q</sub> → Query（查询）：</strong>把每个词变成“我在找什么信息”的向量，用来和所有 Key 比较匹配度。</li>
+            <li><strong>W<sub>K</sub> → Key（键）：</strong>把每个词变成“我能提供什么信息”的向量，像标签一样被 Query 检索；Q 与 K 的点积决定关注谁。</li>
+            <li><strong>W<sub>V</sub> → Value（值）：</strong>把每个词变成“真正要传递的内容”；注意力权重最后加权求和的就是 V。</li>
+          </ul>
+        </div>
+        <div class="concept-card">
+          <h4>维度怎么对齐？</h4>
+          <div class="formula wrap">
+            X ∈ ℝ<sup>n×d<sub>model</sub></sup><br>
+            W<sub>Q</sub>, W<sub>K</sub>, W<sub>V</sub> ∈ ℝ<sup>d<sub>model</sub>×d<sub>k</sub></sup><br>
+            Q, K, V ∈ ℝ<sup>n×d<sub>k</sub></sup>
+          </div>
+          <p class="var-note"><b>怎么读：</b>n 是词元个数，d<sub>model</sub> 是每个词元向量的长度，d<sub>k</sub> 是投影后每个词元向量的长度。W<sub>Q</sub>、W<sub>K</sub>、W<sub>V</sub> 的每一列负责生成输出向量里的一个数。“d<sub>model</sub> × d<sub>k</sub>”读作“d<sub>model</sub> 行、d<sub>k</sub> 列”。</p>
+          <p>做矩阵乘法时，X 的列数必须等于 W 的行数，结果的列数等于 W 的列数，所以 n × d<sub>model</sub> 乘 d<sub>model</sub> × d<sub>k</sub> 得到 n × d<sub>k</sub>。本实验只演示单头注意力，所以 d<sub>k</sub> = d<sub>model</sub>，三个 W 都是 d<sub>model</sub> × d<sub>model</sub>，Q/K/V 都是 n × d<sub>model</sub>。到了多头注意力，每个头取 d<sub>k</sub> = d<sub>model</sub> / h，投影矩阵变成 d<sub>model</sub> × d<sub>k</sub>。</p>
+          <div class="example-box"><span class="ex-title">手算小例子</span>n = 4、d<sub>model</sub> = 8 时：X 是 4×8，W<sub>Q</sub>、W<sub>K</sub>、W<sub>V</sub> 各是 8×8，Q/K/V 都是 4×8。若改成 h = 2 个头的多头注意力，则每头 d<sub>k</sub> = 8/2 = 4，每个头的 W 是 8×4，单头输出 4×4，两个头拼接后回到 4×8。</div>
+        </div>
+      </div>
+
+      <details class="info" open>
+        <summary>公式与说明 · 四段读懂</summary>
+        <div class="formula" style="margin-top:8px;">
+          <span class="hl">Q</span> = XW<sub>Q</sub> &nbsp;&nbsp;·&nbsp;&nbsp;
+          <span class="hl2">K</span> = XW<sub>K</sub> &nbsp;&nbsp;·&nbsp;&nbsp;
+          <span class="hl3">V</span> = XW<sub>V</sub>
+          &nbsp;&nbsp;（X = X<sub>in</sub> ∈ ℝ<sup>n×d<sub>model</sub></sup>）
+        </div>
+        <div class="math-four">
+          <div class="math-read r-symbol"><h4>符号读法</h4><p>Q = XW<sub>Q</sub> 读作“X 乘 W<sub>Q</sub>”。把 X 的第 i 行和 W<sub>Q</sub> 的第 j 列逐项相乘再相加，就得到 Q 的第 i 行第 j 个数。K、V 的读法完全一样。Q 叫查询（Query），K 叫键（Key），V 叫值（Value）。</p></div>
+          <div class="math-read r-num"><h4>代入数字</h4><p>取一个 4 维词元向量 h = [1, 0, 0.5, −0.5]。若 W<sub>Q</sub> 的第 0 列是 [0.5, 0, 0.5, 0]，则 Q[0,0] = 1×0.5 + 0×0 + 0.5×0.5 + (−0.5)×0 = <b>0.75</b>。同样算法：K 的第 0 列为 [0, 1, 0, 0.5] 时 K[0,0] = <b>−0.25</b>；V 的第 0 列为 [0, 0, 1, 0] 时 V[0,0] = <b>0.5</b>。其余列照做。</p></div>
+          <div class="math-read r-role"><h4>这一步的作用</h4><p>同一份 X 经过三套不同系数加工，得到三种用途的数：Q 表示“这个位置想找什么”，K 表示“这个位置能提供什么线索”，V 表示“这个位置真正要被取走的内容”。分开加工，匹配时可以学“提问”和“回答”不同的特征。</p></div>
+          <div class="math-read r-next"><h4>交给下一步什么</h4><p>交出三张形状都是 n × d<sub>k</sub> 的矩阵 Q、K、V。下一步让 Q 的每一行和 K 的每一行做点积，算出 n × n 的得分表；V 先存着，等 mask 和 Softmax 得到权重后，再用权重对 V 加权求和。</p></div>
+        </div>
+        <div class="calc-line" id="calcQkv"></div>
+      </details>
+    </section>
+
+    <!-- ══ 步骤 4：缩放点积 ═════════════════════ -->
+    <section class="step-view" id="view-score" data-step="score">
+      <div class="view-head"><h2>缩放点积注意力得分</h2><span class="tag">Step 4 / Scaled Dot-Product</span></div>
+      <p class="view-desc">用每个 Query 与所有 Key 做点积衡量匹配程度，并除以 √d<sub>k</sub>，避免分数太大让后面的 Softmax 过于极端。</p>
+
+      <div class="step-brief" aria-label="得分与缩放的四段速览">
+        <div class="brief-block">
+          <div class="brief-head"><h3>score：逐对点积，打出匹配分</h3><span class="tag">链路 5</span></div>
+          <div class="brief-grid">
+            <div class="brief-card in"><h4>输入是什么</h4><p>查询矩阵 <b>Q ∈ ℝ<sup>n×d<sub>k</sub></sup></b> 与键矩阵 <b>K ∈ ℝ<sup>n×d<sub>k</sub></sup></b>；对每一对 (i, j)，取 Q 的第 i 行 q = Q<sub>i</sub> 和 K 的第 j 行 k = K<sub>j</sub>。</p></div>
+            <div class="brief-card why"><h4>为什么需要这一步</h4><p>注意力需要知道“第 i 个位置该关注谁”。点积把两个向量逐维相乘再求和，<b>方向越一致得分越高</b>，并且一次矩阵乘法 QK<sup>T</sup> 就能并行算出全部 n² 对关系。</p></div>
+            <div class="brief-card formula-do"><h4>公式做了什么</h4><p><b>dot(i, j) = Q<sub>i</sub>·K<sub>j</sub> = Σ<sub>r=1</sub><sup>d<sub>k</sub></sup> Q<sub>ir</sub>K<sub>jr</sub></b>；把所有对排成矩阵就是 <b>dots = QK<sup>T</sup></b>，本步先得到未缩放的原始点积，随后再乘缩放系数。</p></div>
+            <div class="brief-card out"><h4>输出如何被下一步使用</h4><p>原始点积矩阵 dots 交给 <b>scale</b>：S<sub>ij</sub> = dots<sub>ij</sub> × 缩放系数。缩放后的 S 再进入 mask（加 0 或 −∞），最后才做 Softmax。</p></div>
+          </div>
+        </div>
+        <div class="brief-block">
+          <div class="brief-head"><h3>scale：除以 √d<sub>k</sub>，把分数拉回可控量级</h3><span class="tag">链路 6</span></div>
+          <div class="brief-grid">
+            <div class="brief-card in"><h4>输入是什么</h4><p>原始点积矩阵 <b>dots = QK<sup>T</sup></b> 和每头维度 <b>d<sub>k</sub></b>（本页单头 d<sub>k</sub> = d<sub>model</sub>）。滑杆为 0 时自动取 1/√d<sub>k</sub>，手动值则覆盖它。</p></div>
+            <div class="brief-card why"><h4>为什么需要这一步</h4><p>点积要把 d<sub>k</sub> 个乘积加起来：项数越多，总和通常越大、起伏也越明显。分数太大会让 Softmax 里的 exp 把差距放得过大，权重几乎全压在最高分上；<b>除以 √d<sub>k</sub> 把分数的整体大小拉回适中</b>。</p></div>
+            <div class="brief-card formula-do"><h4>公式做了什么</h4><p><b>scale = 1/√d<sub>k</sub>（自动）</b>，<b>S<sub>ij</sub> = dots<sub>ij</sub> × scale</b>。本页严格按“先点积、再乘缩放系数”的顺序计算；滑杆设 0 用标准缩放，设其他正数则直接替换 scale。</p></div>
+            <div class="brief-card out"><h4>输出如何被下一步使用</h4><p>得到缩放后的得分矩阵 <b>S ∈ ℝ<sup>n×n</sup></b>。下一步 mask 保持可见位置 S<sub>ij</sub> 不变、把未来位置 j &gt; i 改为 −∞，随后 Softmax 在同一行内把这些分数转成权重。</p></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2 wide-left">
+        <div class="card">
+          <h3><span class="dot"></span>注意力得分矩阵 S（行 = Query，列 = Key）</h3>
+          <div class="table-scroll"><table class="mat-table" id="tblScore"></table></div>
+        </div>
+        <div class="card">
+          <h3><span class="dot"></span>得分热力图</h3>
+          <div class="heatmap-wrap"><canvas id="cvScore" width="440" height="300"></canvas></div>
+          <div class="heat-legend"><div class="bar"></div><span>低 &nbsp;→&nbsp; 高</span></div>
+        </div>
+      </div>
+
+      <div class="concept-grid">
+        <div class="concept-card">
+          <h4>注意力得分：为什么点积能表示匹配？</h4>
+          <p>取一个 Query 向量 <strong>q</strong> 和一个 Key 向量 <strong>k</strong>（长度都为 d<sub>k</sub>），先做点积，再除以 √d<sub>k</sub>：</p>
+          <div class="formula wrap">
+            score(q, k) = <span class="frac"><span class="num">q · k</span><span class="den">√d<sub>k</sub></span></span><br>
+            q · k = Σ<sub>r=1</sub><sup>d<sub>k</sub></sup> q<sub>r</sub> k<sub>r</sub> = q<sub>1</sub>k<sub>1</sub> + q<sub>2</sub>k<sub>2</sub> + … + q<sub>dk</sub>k<sub>dk</sub>
+          </div>
+          <p class="var-note"><b>怎么读：</b>q = Q<sub>i</sub> 是 Q 的第 i 行，k = K<sub>j</sub> 是 K 的第 j 行，两者都有 d<sub>k</sub> 个数。q<sub>r</sub> 和 k<sub>r</sub> 是它们第 r 个位置上的数。q · k 读作“q 点乘 k”，做法是同一位置的数两两相乘，再把 d<sub>k</sub> 个乘积加起来，结果是一个数。S<sub>ij</sub> 是第 i 个 Query 对第 j 个 Key 的最终得分。</p>
+          <p><strong>点积在看什么：</strong>两个向量对应位置同号、整体方向一致时，乘积多为正，加起来就大；方向相反时乘积多为负，点积就小；两者垂直（成直角）时正负抵消，点积接近 0。课本里的 q · k = ‖q‖‖k‖cos θ 说的是同一件事：长度乘长度，再乘夹角的余弦。点积同时受长度和方向影响，W<sub>Q</sub>、W<sub>K</sub> 会在训练中调整它们，让该匹配的 Q/K 点积更大。</p>
+          <p>每个 Query 都与所有 Key 各算一次，再统一除以 √d<sub>k</sub>，就得到 n × n 的得分表：S<sub>ij</sub> = (Q<sub>i</sub> · K<sub>j</sub><sup>T</sup>) / √d<sub>k</sub>。</p>
+          <div class="example-box"><span class="ex-title">手算小例子</span>q = [1, 2]、k = [3, 0.5]、d<sub>k</sub> = 2：q·k = 1×3 + 2×0.5 = <b>4</b>；再缩放，score = 4 / √2 = 4 / 1.414 ≈ <b>2.828</b>。若 q 与 k 反向，比如 k = [−3, −0.5]，点积就变成 −4，说明方向相反。</div>
+        </div>
+        <div class="concept-card">
+          <h4>为什么要除以 √d<sub>k</sub>？</h4>
+          <div class="formula wrap">
+            scale = 1 / √d<sub>k</sub>（自动）<br>
+            S<sub>ij</sub> = (Q<sub>i</sub> · K<sub>j</sub><sup>T</sup>) × scale
+          </div>
+          <p class="var-note"><b>怎么读：</b>d<sub>k</sub> 是 q 和 k 里各有几个数（单头时 d<sub>k</sub> = d<sub>model</sub>，多头时 d<sub>k</sub> = d<sub>model</sub> / 头数）。√d<sub>k</sub> 就是“哪个数乘自己等于 d<sub>k</sub>”；scale 是缩放系数，标准值 1/√d<sub>k</sub>。把每个原始点积乘上 scale，就得到缩放后的分数 S<sub>ij</sub>。本页滑杆为 0 用自动值，大于 0 时直接用手动值。</p>
+          <p>点积是把 d<sub>k</sub> 个乘积加起来。参与相加的项越多，总和通常越大，上下起伏也越明显。例如每一项大约在 ±1 附近时，4 项相加和 16 项相加，后者通常更容易得到大数。也就是说，<strong>d<sub>k</sub> 越大，原始点积越容易变得很大</strong>。</p>
+          <p>分数太大时，Softmax 里的 exp 会把差距放得更大，权重几乎全压在最高分上，其他位置接近 0；这样模型就很难从其他位置学到东西，数值也容易不稳定。</p>
+          <p>除以 √d<sub>k</sub> 是把分数的整体大小拉回适中，而不是把差距抹平：d<sub>k</sub> = 4 时除以 2，d<sub>k</sub> = 16 时除以 4。例如 d<sub>k</sub> = 8 时，1/√8 ≈ 0.354。页面顺序是：先用 Q 与 K 逐对做点积得到 dots，再令 S<sub>ij</sub> = dots<sub>ij</sub> × scale。</p>
+          <div class="example-box"><span class="ex-title">手算小例子</span>d<sub>k</sub> = 4，q = k = [1, 1, 1, 1]：原始点积 = 1+1+1+1 = <b>4</b>；√d<sub>k</sub> = √4 = 2；缩放后 score = 4 / 2 = <b>2.0</b>。若把滑杆手动设为 1，页面就会跳过标准缩放，直接使用原始点积 4。</div>
+        </div>
+      </div>
+
+      <details class="info" open>
+        <summary>公式与说明 · 四段读懂</summary>
+        <div class="formula" style="margin-top:8px;">
+          S = <span class="frac"><span class="num">Q · K<sup>T</sup></span><span class="den">√d<sub>k</sub></span></span>
+          &nbsp;&nbsp;·&nbsp;&nbsp; 单头 d<sub>k</sub> = d<sub>model</sub>；多头 d<sub>k</sub> = d<sub>model</sub> / 头数
+        </div>
+        <div class="math-four">
+          <div class="math-read r-symbol"><h4>符号读法</h4><p>S = Q · K<sup>T</sup> / √d<sub>k</sub> 读作“Q 与 K 的转置做点积，再除以根号 d<sub>k</sub>”。K<sup>T</sup> 是把 K 的行和列对调，这样 Q 的第 i 行就能和 K 的第 j 行配对做点积。S 是一张 n × n 的表，S<sub>ij</sub> 表示“第 i 个词对第 j 个词的原始分数，经过缩放后的结果”。</p></div>
+          <div class="math-read r-num"><h4>代入数字</h4><p>取 d<sub>k</sub> = 2，q = [1, 2]、k = [3, 0.5]：先做点积 q · k = 1×3 + 2×0.5 = <b>4</b>；√d<sub>k</sub> = √2 ≈ 1.414；缩放后 S<sub>ij</sub> = 4 / 1.414 ≈ <b>2.828</b>。如果手动把缩放系数设为 1，分数就保持原始点积 4。页面底部的实时计算条会显示当前随机权重下真正的 d<sub>k</sub>、scale 和 S[0,0]。</p></div>
+          <div class="math-read r-role"><h4>这一步的作用</h4><p>点积越大，说明这对 Query 和 Key 越“合拍”。但 d<sub>k</sub> 越大，点积要相加的项越多，总分越容易变大；分数太大又会让后面的 Softmax 过于极端。除以 √d<sub>k</sub> 是把分数的大小拉到合适范围，同时不改变谁高谁低的顺序。</p></div>
+          <div class="math-read r-next"><h4>交给下一步什么</h4><p>交出 n × n 的得分矩阵 S：第 i 行是第 i 个词对所有词的分数。下一步按“mask → Softmax”处理：先把不能看的未来位置改成 −∞，再把每一行变成加起来等于 1 的权重。</p></div>
+        </div>
+        <div class="calc-line" id="calcScore"></div>
+      </details>
+    </section>
+
+    <!-- ══ 步骤 5：Softmax ══════════════════════ -->
+    <section class="step-view" id="view-softmax" data-step="softmax">
+      <div class="view-head"><h2>Softmax 归一化为注意力权重</h2><span class="tag">Step 5 / Softmax</span></div>
+      <p class="view-desc">对得分矩阵的每一行做 Softmax，使每个 Query 对所有 Key 的权重非负且和为 1。温度 τ 越小分布越尖锐，越大越平滑。</p>
+
+      <div class="order-note"><b>与全链路顺序对齐：</b>真实因果路径是 <b>mask → softmax</b>。本页 Step 5 先把“未遮罩”的 Softmax 单独拿出来做对照，方便观察温度和归一化；真正用于生成、也用于计算 Z 的是 Step 6 的遮罩版 A<sup>masked</sup>。<button type="button" class="link-btn" data-goto="mask">跳到 Step 6 的因果版本 →</button></div>
+
+      <div class="step-brief" aria-label="Softmax 的四段速览">
+        <div class="brief-block">
+          <div class="brief-head"><h3>Softmax（未遮罩对照视图）：把每一行分数变成权重</h3><span class="tag">链路 8 的对照</span></div>
+          <div class="brief-grid">
+            <div class="brief-card in"><h4>输入是什么</h4><p>缩放后的得分矩阵 <b>S ∈ ℝ<sup>n×n</sup></b>：固定第 i 行，就有 n 个实数分数 S<sub>i0</sub>, …, S<sub>i,n−1</sub>；以及温度 <b>τ &gt; 0</b>（滑杆 0.1–3，默认 1）。</p></div>
+            <div class="brief-card why"><h4>为什么需要这一步</h4><p>原始分数可正可负、加起来也不等于 1，不能直接当“分配比例”。Softmax 先用 exp 把分数变成正数，并保持<b>分数越高、权重越大</b>的顺序，再除以总和，让每个权重落在 0 到 1 之间、整行加起来等于 1；分数变化时权重也会平滑变化，训练时便于一点点调整。</p></div>
+            <div class="brief-card formula-do"><h4>公式做了什么</h4><p>对每一行 i 独立计算：<b>A<sub>ij</sub> = exp(S<sub>ij</sub>/τ) / Σ<sub>l</sub> exp(S<sub>il</sub>/τ)</b>。实现时先减去该行缩放后的最大值再取 exp，只为防止溢出、不改变比值；τ 越小分布越尖，τ 越大越平滑。</p></div>
+            <div class="brief-card out"><h4>输出如何被下一步使用</h4><p>未遮罩的 A 在本页只用于观察权重分布。进入 Step 6 后，页面先在 S 上施加因果 mask 得到 S<sup>masked</sup>，再做同样的 Softmax 得到 <b>A<sup>masked</sup></b>，并用它加权 V 得到 Z；<b>Z 不使用这里的未遮罩 A</b>。</p></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2 wide-left">
+        <div class="card">
+          <h3><span class="dot"></span>注意力权重矩阵 A（每行和为 1）</h3>
+          <div class="table-scroll"><table class="mat-table" id="tblAttn"></table></div>
+        </div>
+        <div class="card">
+          <h3><span class="dot"></span>权重热力图</h3>
+          <div class="heatmap-wrap"><canvas id="cvAttn" width="440" height="300"></canvas></div>
+          <div class="heat-legend"><div class="bar"></div><span>0 &nbsp;→&nbsp; 最大权重</span></div>
+        </div>
+      </div>
+
+      <div class="concept-grid">
+        <div class="concept-card">
+          <h4>设计动机：为什么用 Softmax 把分数变成权重？</h4>
+          <p>固定一个 Query i，它对每个 Key j 都有一个分数 score<sub>j</sub>（就是上一页的 S<sub>ij</sub>）。Softmax 先取指数保证结果为正，再除以所有指数之和，让权重加起来等于 1：</p>
+          <div class="formula wrap">
+            α<sub>j</sub> = <span class="frac"><span class="num">exp( score<sub>j</sub> / T )</span><span class="den">Σ<sub>l</sub> exp( score<sub>l</sub> / T )</span></span>
+          </div>
+          <p class="var-note"><b>怎么读：</b>先固定当前 Query 的行号 i。j 是这一行里第 j 个 Key 的列号，l 用来把这一行所有列都数一遍。score<sub>j</sub> = S<sub>ij</sub> 是第 j 个位置的分数；T 是温度（标准值 T = 1，界面写作 τ）。分子是“第 j 个分数的 exp”，分母 Σ<sub>l</sub> 是“这一行所有分数的 exp 之和”，相除得到第 j 个位置分到的权重 α<sub>j</sub>（也就是 A<sub>ij</sub>）。</p>
+          <p><strong>为什么要先 exp 再除以总和？</strong>exp 把任意分数变成正数，而且分数越大，exp 越大；所以不会出现负权重，大小顺序也不会乱。再把每个 exp 除以全部 exp 的和，就相当于把“总量 1”按比例分给各个位置：每个权重都在 0 到 1 之间，整行加起来正好是 1。分数高的位置分得多，但不是把全部 1 都拿走。每一步都是加、乘、除这样的平滑运算，训练时分数变化一点，权重也跟着平缓变化。</p>
+          <div class="example-box"><span class="ex-title">手算小例子</span>某行缩放后分数 score = [2, 0]，取 T = 1：exp(2) ≈ 7.389，exp(0) = 1，总和 ≈ 8.389，所以 α ≈ [<b>0.881, 0.119</b>]（0.8808 + 0.1192 = 1）。若把温度调到 T = 0.5，相当于对 [4, 0] 取指数：e<sup>4</sup> ≈ 54.598，总和 ≈ 55.598，α ≈ [<b>0.982, 0.018</b>]——排序没变，但分布更尖锐。<span class="ex-note">页面实现先减该行最大值再 exp，例如 [2, 0] 先变成 [0, −2]；比值与上面完全一致。</span></div>
+        </div>
+        <div class="concept-card">
+          <h4>温度 T 变化会怎样影响注意力？</h4>
+          <p>温度不改变分数的排序，只改变分数之间的相对差距：T 出现在指数的除数上，T 越小，差距被放得越大。</p>
+          <ul>
+            <li><strong>T &lt; 1（降温）：</strong>分布更尖锐，权重向最高分集中；T 很小时接近 argmax（几乎只看一个位置），可能过度自信并忽略其他有用信息。</li>
+            <li><strong>T = 1：</strong>标准 Softmax，不额外放大或压缩差距。</li>
+            <li><strong>T &gt; 1（升温）：</strong>分布更平滑，权重更分散、接近均匀；T 很大时注意力变得“平均”，难以突出重点。</li>
+          </ul>
+          <p>拖动上方“Softmax 温度 τ”滑杆，可以直接观察右侧热力图从尖锐到平滑的变化。</p>
+        </div>
+      </div>
+
+      <details class="info" open>
+        <summary>公式与说明 · 四段读懂</summary>
+        <div class="formula" style="margin-top:8px;">
+          α<sub>j</sub> = <span class="frac"><span class="num">exp( S<sub>ij</sub> / T )</span><span class="den">Σ<sub>l</sub> exp( S<sub>il</sub> / T )</span></span>
+          &nbsp;&nbsp;·&nbsp;&nbsp; A<sub>ij</sub> = α<sub>j</sub>，T = τ
+        </div>
+        <div class="math-four">
+          <div class="math-read r-symbol"><h4>符号读法</h4><p>固定某一行 i（当前查询），α<sub>j</sub> 读作“这一行分给第 j 个位置的权重”。分子先把分数 S<sub>ij</sub> 除以温度 T，再取 exp；分母 Σ<sub>l</sub> exp(S<sub>il</sub>/T) 是把这一行所有位置都做同样处理后加起来。A<sub>ij</sub> 和 α<sub>j</sub> 是同一个权重。每一行都满足“所有 A<sub>ij</sub> 加起来等于 1”。</p></div>
+          <div class="math-read r-num"><h4>代入数字</h4><p>设某行 score = [2, 0]、T = 1：exp(2) ≈ 7.389，exp(0) = 1，总和 ≈ 8.389；所以 A = [7.389/8.389, 1/8.389] ≈ [<b>0.881, 0.119</b>]，两项相加等于 1。若 T = 0.5，相当于分数先乘 2 变成 [4, 0]：exp(4) ≈ 54.598，总和 ≈ 55.598，权重变成约 [<b>0.982, 0.018</b>]，排序不变但更集中。页面先减去该行最大值再取 exp，例如 [2, 0] 先变成 [0, −2]，比值完全一样，只是为了避免大数溢出。</p></div>
+          <div class="math-read r-role"><h4>这一步的作用</h4><p>把“可正可负、和不为 1 的分数”变成“分配比例”：每个权重都是正数、都在 0 到 1 之间，整行加起来正好是 1，而且分数越高分得越多。温度 T 只改变差距的大小：T 越小，权重越向高分集中；T 越大，权重越平均。</p></div>
+          <div class="math-read r-next"><h4>交给下一步什么</h4><p>每一行权重排在一起，就是注意力权重矩阵 A。本步是未遮罩的对照；真正用于计算时先 mask 再 Softmax，得到 A<sup>masked</sup>，再用每一行的权重分别乘 V 的每一行并相加，得到输出 Z。</p></div>
+        </div>
+        <div class="calc-line" id="calcSoftmax"></div>
+      </details>
+    </section>
+
+    <!-- ══ 步骤 6：因果遮罩 ═════════════════════ -->
+    <section class="step-view" id="view-mask" data-step="mask">
+      <div class="view-head"><h2>因果遮罩与最终注意力</h2><span class="tag">Step 6 / Causal Mask</span></div>
+      <p class="view-desc">逐词生成时，位置 i 只能看到 ≤ i 的位置。把未来位置的得分设为 −∞ 后再做 Softmax，被遮罩的位置权重严格为 0；最后用权重对 Value 加权求和。</p>
+
+      <div class="order-note"><b>这里才是因果路径的完整顺序：</b>mask → softmax → 加权 V。Step 5 的 A 是未遮罩对照；本页的 Z 始终按本步的 A<sup>masked</sup> 计算。</div>
+
+      <div class="step-brief" aria-label="mask、softmax 与加权 V 的四段速览">
+        <div class="brief-block">
+          <div class="brief-head"><h3>mask：把未来位置的得分置为 −∞</h3><span class="tag">链路 7</span></div>
+          <div class="brief-grid">
+            <div class="brief-card in"><h4>输入是什么</h4><p>缩放后的得分矩阵 <b>S ∈ ℝ<sup>n×n</sup></b>，以及“启用因果遮罩”开关。行号 i 是当前位置，列号 j 是它想看的位置，均从 0 开始。</p></div>
+            <div class="brief-card why"><h4>为什么需要这一步</h4><p>逐词生成时，位置 i 不能偷看 j &gt; i 的未来答案。必须在 Softmax 之前把未来位置排除掉，让分母只统计可见位置，并且可见位置的权重仍能重新分配、加起来等于 1。</p></div>
+            <div class="brief-card formula-do"><h4>公式做了什么</h4><p>构造遮罩 <b>M<sub>ij</sub> = 0（j ≤ i），否则 −∞</b>；再逐元素相加 <b>S<sup>masked</sup><sub>ij</sub> = S<sub>ij</sub> + M<sub>ij</sub></b>。可见位置分数不变，未来位置变成 −∞；关闭遮罩开关时 M 全为 0。</p></div>
+            <div class="brief-card out"><h4>输出如何被下一步使用</h4><p>输出 <b>S<sup>masked</sup></b> 交给同一行的 Softmax：由于 exp(−∞) = 0，未来位置权重严格为 0；可见位置按相对大小分配总和为 1 的权重 A<sup>masked</sup>。</p></div>
+          </div>
+        </div>
+        <div class="brief-block">
+          <div class="brief-head"><h3>softmax A：在可见位置上归一化</h3><span class="tag">链路 8 · 因果版</span></div>
+          <div class="brief-grid">
+            <div class="brief-card in"><h4>输入是什么</h4><p>遮罩后的每一行 <b>S<sup>masked</sup><sub>i0</sub>, …, S<sup>masked</sup><sub>i,n−1</sub></b>，其中未来项已经是 −∞；以及温度 <b>τ</b>。</p></div>
+            <div class="brief-card why"><h4>为什么需要这一步</h4><p>Softmax 的分母决定“哪些位置一起分这 1 的总权重”。先遮罩再做 Softmax，未来项既不进分子也不进分母，可见位置自动重新分完这 1；每行仍然是一组非负、总和为 1 的权重。</p></div>
+            <div class="brief-card formula-do"><h4>公式做了什么</h4><p><b>A<sup>masked</sup><sub>ij</sub> = exp(S<sup>masked</sup><sub>ij</sub>/T) / Σ<sub>l</sub> exp(S<sup>masked</sup><sub>il</sub>/T)</b>。当 j &gt; i 时分子 exp(−∞) = 0，所以权重为 0；当 j ≤ i 时它等于 exp(S<sub>ij</sub>/T) / Σ<sub>l≤i</sub> exp(S<sub>il</sub>/T)。</p></div>
+            <div class="brief-card out"><h4>输出如何被下一步使用</h4><p>输出 <b>A<sup>masked</sup> ∈ ℝ<sup>n×n</sup></b>，每行只覆盖可见位置且和为 1。下一步把它当作系数，对 V 的各行做加权求和：Z<sub>i</sub> = Σ<sub>j≤i</sub> A<sup>masked</sup><sub>ij</sub> V<sub>j</sub>。</p></div>
+          </div>
+        </div>
+        <div class="brief-block">
+          <div class="brief-head"><h3>加权 V → Z：把注意力分配变成内容汇聚</h3><span class="tag">链路 9</span></div>
+          <div class="brief-grid">
+            <div class="brief-card in"><h4>输入是什么</h4><p>因果注意力权重 <b>A<sup>masked</sup> ∈ ℝ<sup>n×n</sup></b>（每行和为 1）和值矩阵 <b>V ∈ ℝ<sup>n×d<sub>k</sub></sup></b>；V 的第 j 行 V<sub>j</sub> 是位置 j 准备被取走的内容。</p></div>
+            <div class="brief-card why"><h4>为什么需要这一步</h4><p>权重只是“注意力如何分配”的方案，还需要把被关注位置的内容真正汇聚起来。用 A<sup>masked</sup> 对 V 加权求和，每个 Query 位置就得到一个 d<sub>k</sub> 维的上下文向量。</p></div>
+            <div class="brief-card formula-do"><h4>公式做了什么</h4><p><b>Z<sub>i</sub> = Σ<sub>j</sub> A<sup>masked</sup><sub>ij</sub> V<sub>j</sub> = Σ<sub>j≤i</sub> A<sup>masked</sup><sub>ij</sub> V<sub>j</sub></b>；矩阵写法 <b>Z = A<sup>masked</sup>V</b>，形状 n×d<sub>k</sub>。未来位置的权重为 0，所以对未来 V 的贡献严格为 0。</p></div>
+            <div class="brief-card out"><h4>输出如何被下一步使用</h4><p>本页单头实验到 <b>Z</b> 结束。真实 Transformer 会把各头的 Z 拼接并乘 W<sup>O</sup>（多头拼接），再做残差 + LayerNorm、FFN，最后把同形状的输出送入下一层；详见 Step 7。</p></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2 wide-left">
+        <div class="card">
+          <h3><span class="dot"></span>遮罩后的注意力权重 A<sup>masked</sup></h3>
+          <div class="table-scroll"><table class="mat-table" id="tblMasked"></table></div>
+          <div class="kv" id="maskKv"></div>
+        </div>
+        <div class="card">
+          <h3><span class="dot"></span>遮罩后热力图</h3>
+          <div class="heatmap-wrap"><canvas id="cvMask" width="440" height="300"></canvas></div>
+          <div class="heat-legend"><div class="bar"></div><span>0 &nbsp;→&nbsp; 最大权重</span></div>
+        </div>
+      </div>
+      <div class="card" style="margin-top:16px;">
+        <h3><span class="dot"></span>注意力输出 Z = A<sup>masked</sup> · V</h3>
+        <div class="table-scroll"><table class="mat-table" id="tblOut"></table></div>
+      </div>
+
+      <div class="concept-grid">
+        <div class="concept-card">
+          <h4>遮罩前：所有位置互相可见</h4>
+          <div class="formula wrap">
+            S<sub>ij</sub> = <span class="frac"><span class="num">Q<sub>i</sub> · K<sub>j</sub><sup>T</sup></span><span class="den">√d<sub>k</sub></span></span><br>
+            A<sub>ij</sub> = <span class="frac"><span class="num">exp( S<sub>ij</sub> / T )</span><span class="den">Σ<sub>l=0</sub><sup>n−1</sup> exp( S<sub>il</sub> / T )</span></span>
+          </div>
+          <p class="var-note"><b>怎么读：</b>i 是当前词所在的行，j 是它正在看的列，l 是“把这一行从第 0 列加到第 n−1 列”的计数。Q<sub>i</sub> 是第 i 个 Query，K<sub>j</sub> 是第 j 个 Key；两者先做点积并除以 √d<sub>k</sub> 得到分数 S<sub>ij</sub>；T 是温度；A<sub>ij</sub> 是未遮罩时第 i 行分给第 j 列的权重。</p>
+          <p>没有遮罩时，位置 i 可以看见 j = 0, 1, …, n−1 的<strong>所有位置</strong>，包括它后面的未来词。每一行权重都不是负数，而且加起来等于 1。</p>
+          <p>这适合“一眼看完整句话”的任务；但如果用来逐词生成，模型就能偷看还没写出来的词。</p>
+          <div class="example-box"><span class="ex-title">手算小例子</span>n = 3，位置 i = 1 的缩放后分数为 S<sub>1·</sub> = [1, 2, 3]，T = 1：exp 后约为 [2.718, 7.389, 20.086]，总和 ≈ 30.193，所以 A<sub>1·</sub> ≈ [<b>0.090, 0.245, 0.665</b>]。位置 1 偷看到了未来位置 2，而且未来项分走约 66.5% 的权重。</div>
+        </div>
+        <div class="concept-card">
+          <h4>遮罩后：只能看自己和过去</h4>
+          <div class="formula wrap">
+            M<sub>ij</sub> = 0（j ≤ i），否则 −∞<br>
+            S<sup>masked</sup><sub>ij</sub> = S<sub>ij</sub> + M<sub>ij</sub><br>
+            A<sup>masked</sup><sub>ij</sub> = <span class="frac"><span class="num">exp( S<sup>masked</sup><sub>ij</sub> / T )</span><span class="den">Σ<sub>l</sub> exp( S<sup>masked</sup><sub>il</sub> / T )</span></span><br>
+            &nbsp;&nbsp;= exp( S<sub>ij</sub> / T ) / Σ<sub>l≤i</sub> exp( S<sub>il</sub> / T )（j ≤ i）；&nbsp; 0（j &gt; i）<br>
+            Z<sub>i</sub> = Σ<sub>j≤i</sub> A<sup>masked</sup><sub>ij</sub> V<sub>j</sub>
+          </div>
+          <p class="var-note"><b>怎么读：</b>M 是遮罩表：可见位置填 0，未来位置填 −∞。S<sup>masked</sup> = S + M 表示“把遮罩逐项加到分数上”；A<sup>masked</sup> 是加完遮罩再做 Softmax 的权重。V<sub>j</sub> 是 V 的第 j 行，也就是位置 j 准备被取走的内容；Z<sub>i</sub> = Σ<sub>j≤i</sub> A<sup>masked</sup><sub>ij</sub> V<sub>j</sub> 表示“把每个可见位置的 V<sub>j</sub> 乘上对应权重，再逐项相加”，得到第 i 行的输出。</p>
+          <p>未来位置（j &gt; i）的分数加上 −∞ 后仍是 −∞，而 exp(−∞) 趋近于 0，所以它们的权重<strong>严格为 0</strong>。分母只把可见位置 l ≤ i 的 exp 加起来，于是可见位置的权重重新按比例分配，整行加起来仍是 1。</p>
+          <p>效果：位置 i 只能利用自己和之前的词，生成时才能一个词一个词地往下写。关闭上方“启用因果遮罩”后，M 全是 0，就回到遮罩前的公式。</p>
+          <div class="example-box"><span class="ex-title">手算小例子（mask → softmax）</span>仍取 i = 1、S<sub>1·</sub> = [1, 2, 3]、T = 1。遮罩行 M<sub>1·</sub> = [0, 0, −∞]，所以 S<sup>masked</sup><sub>1·</sub> = [1, 2, −∞]；exp 后为 [2.718, 7.389, 0]，总和 ≈ 10.107，因此 A<sup>masked</sup><sub>1·</sub> ≈ [<b>0.269, 0.731, 0</b>]，和仍为 1。</div>
+          <div class="example-box"><span class="ex-title">加权 V 小例子</span>接上例 A<sup>masked</sup><sub>1·</sub> ≈ [0.269, 0.731, 0]，令 V 的三行分别为 v<sub>0</sub> = [1, 0]、v<sub>1</sub> = [0, 2]、v<sub>2</sub> = [5, 5]，则 Z<sub>1</sub> = 0.269×[1, 0] + 0.731×[0, 2] + 0×[5, 5] ≈ <b>[0.269, 1.462]</b>。未来位置 v<sub>2</sub> 即使数值很大，权重为 0，完全不会泄漏。</div>
+        </div>
+        <div class="concept-card">
+          <h4>设计动机：为什么 mask 要放在 Softmax 前？</h4>
+          <p><strong>因为 Softmax 的分母决定“哪些位置一起分这 1 的总权重”。</strong>如果先对全部位置做 Softmax，再把未来位置直接改成 0 却不重新分配，剩下的可见权重加起来会小于 1，不再是一组总和为 1 的分配比例。</p>
+          <p><strong>先 mask 再 Softmax 可以一步完成“排除 + 重新分配”。</strong>未来位置的分数是 −∞，exp(−∞) = 0：它既不进入分子，也不进入分母，可见位置自然按原来的相对大小重新分完这 1。先 Softmax 再把未来位置改成 0、最后手动重算一遍，数学上也能得到相同结果，但多了一步，还要先为未来位置算指数；“mask → softmax”更直接，数值也更干净。</p>
+          <div class="example-box"><span class="ex-title">手算小例子（对比两种顺序）</span>i = 1、S = [1, 2, 3]、T = 1。先 Softmax：A ≈ [0.090, 0.245, 0.665]；直接令未来项为 0 得 [0.090, 0.245, 0]，和 ≈ 0.335 ≠ 1，必须再归一化。先 mask 再 Softmax：S<sup>masked</sup> = [1, 2, −∞]，直接得到 A<sup>masked</sup> ≈ [0.269, 0.731, 0]，和 = 1。</div>
+        </div>
+      </div>
+
+      <details class="info" open>
+        <summary>公式与说明 · 四段读懂</summary>
+        <div class="formula wrap" style="margin-top:8px;">
+          遮罩前：A = softmax( <span class="frac"><span class="num">Q·K<sup>T</sup></span><span class="den">√d<sub>k</sub></span></span> )<br>
+          遮罩后：M<sub>ij</sub> = 0（j ≤ i），否则 −∞ &nbsp;→&nbsp;
+          A<sup>masked</sup> = softmax( <span class="frac"><span class="num">Q·K<sup>T</sup></span><span class="den">√d<sub>k</sub></span></span> + M ) &nbsp;→&nbsp; Z = A<sup>masked</sup> · V
+        </div>
+        <div class="math-four">
+          <div class="math-read r-symbol"><h4>符号读法</h4><p>Q·K<sup>T</sup>/√d<sub>k</sub> 是先做点积再除以 √d<sub>k</sub> 的分数表 S。M<sub>ij</sub> 是遮罩：位置 i 看位置 j，j ≤ i 时填 0（可见，分数不变），j &gt; i 时填 −∞（未来，作废）。softmax(... + M) 表示“先加遮罩，再按行做 Softmax”。Z = A<sup>masked</sup> · V 表示“用遮罩后的权重对 V 的每一行加权求和”。</p></div>
+          <div class="math-read r-num"><h4>代入数字</h4><p>取 i = 1、这一行原始分数 S = [1, 2, 3]、T = 1：遮罩行是 [0, 0, −∞]，加完得 [1, 2, −∞]；取 exp 得 [2.718, 7.389, 0]，总和 = 10.107，所以 A<sup>masked</sup> ≈ [<b>0.269, 0.731, 0</b>]，加起来仍是 1。若 V<sub>0</sub> = [1, 0]、V<sub>1</sub> = [0, 2]、V<sub>2</sub> = [5, 5]，则 Z<sub>1</sub> = 0.269×[1, 0] + 0.731×[0, 2] + 0×[5, 5] ≈ <b>[0.269, 1.462]</b>。</p></div>
+          <div class="math-read r-role"><h4>这一步的作用</h4><p>让当前位置只能看自己和之前的词，不能偷看未来。把未来分数设成 −∞ 再取 exp，未来项的权重就严格变成 0，而且不会进入 Softmax 的分母；可见位置按相对大小重新分配总和 1。未来位置 V<sub>2</sub> 就算数值很大，因为权重是 0，也不会混进结果。</p></div>
+          <div class="math-read r-next"><h4>交给下一步什么</h4><p>交出 Z = A<sup>masked</sup> V，形状为 n × d<sub>k</sub>，每一行是当前位置汇聚到的上下文向量。本页单头实验到 Z 为止；真实 Transformer 会继续做多头拼接、残差 + LayerNorm 和 FFN。</p></div>
+        </div>
+        <div class="calc-line" id="calcMask"></div>
+      </details>
+    </section>
+
+    <!-- ══ 步骤 7：多头、残差与 FFN（概念扩展） ═══ -->
+    <section class="step-view" id="view-arch" data-step="arch">
+      <div class="view-head"><h2>多头注意力、残差 LayerNorm 与 FFN</h2><span class="tag">Step 7 / 概念扩展</span></div>
+      <p class="view-desc">前面的数值实验用单头注意力算到了 Z。真实的 Transformer 层还会把注意力扩展成多头，并在子层外加上残差连接与 LayerNorm，最后用 FFN 做逐词元的非线性变换。这里补充概念和公式，不改变前面各步的计算结果。</p>
+
+      <div class="step-brief" aria-label="多头、残差 LayerNorm 与 FFN 的四段速览">
+        <div class="brief-block">
+          <div class="brief-head"><h3>多头拼接：并行看关系，再融合</h3><span class="tag">链路 10</span></div>
+          <div class="brief-grid">
+            <div class="brief-card in"><h4>输入是什么</h4><p>Q、K、V ∈ ℝ<sup>n×d<sub>model</sub></sup>（真实模型），头数 <b>h</b>，每个头维度 <b>d<sub>k</sub> = d<sub>model</sub>/h</b>；每个头有自己的投影 W<sub>i</sub><sup>Q</sup>、W<sub>i</sub><sup>K</sup>、W<sub>i</sub><sup>V</sup> ∈ ℝ<sup>d<sub>model</sub>×d<sub>k</sub></sup>，以及共享输出投影 W<sup>O</sup> ∈ ℝ<sup>d<sub>model</sub>×d<sub>model</sub></sup>。</p></div>
+            <div class="brief-card why"><h4>为什么需要这一步</h4><p>一个注意力头只能学一种“匹配 → 汇聚”方式。h 个头用不同的系数<b>并行</b>计算，可以同时关注近邻、指代、语法等不同关系；拼接后再用 W<sup>O</sup> 把各头的信息混合起来。</p></div>
+            <div class="brief-card formula-do"><h4>公式做了什么</h4><p><b>head<sub>i</sub> = Attention(QW<sub>i</sub><sup>Q</sup>, KW<sub>i</sub><sup>K</sup>, VW<sub>i</sub><sup>V</sup>)</b>，每个头先投影到 d<sub>k</sub> 维再做注意力；<b>MultiHead = Concat(head<sub>1</sub>, …, head<sub>h</sub>)W<sup>O</sup></b>，拼接把 n×d<sub>k</sub> 拼回 n×(h·d<sub>k</sub>) = n×d<sub>model</sub>，再乘 W<sup>O</sup> 混合各头。</p></div>
+            <div class="brief-card out"><h4>输出如何被下一步使用</h4><p>输出 <b>H<sub>MHA</sub> ∈ ℝ<sup>n×d<sub>model</sub></sup></b>，与子层输入同形状。下一步先与子层输入 x 做残差相加 x + H<sub>MHA</sub>，再做 LayerNorm；本页交互实验只演示单头（h = 1、d<sub>k</sub> = d<sub>model</sub>）。</p></div>
+          </div>
+        </div>
+        <div class="brief-block">
+          <div class="brief-head"><h3>残差 + LayerNorm：保住原信号，稳定尺度</h3><span class="tag">链路 11</span></div>
+          <div class="brief-grid">
+            <div class="brief-card in"><h4>输入是什么</h4><p>子层输入 <b>x ∈ ℝ<sup>n×d<sub>model</sub></sup></b>（例如 H<sup>(0)</sup>）和同形状的子层输出 <b>Sublayer(x)</b>（这里为 H<sub>MHA</sub>）；可学习缩放 γ、偏移 β ∈ ℝ<sup>d<sub>model</sub></sup>；数值稳定项 ε &gt; 0。</p></div>
+            <div class="brief-card why"><h4>为什么需要这一步</h4><p><b>残差</b> x + Sublayer(x) 把原来的数与新算出的数直接相加，保留原始信息，深层网络里信号更容易传下去；<b>LayerNorm</b> 对每个词元自己那一排数做“调平”，让平均值约为 0、起伏约为 1，避免层数变多后数值忽大忽小。</p></div>
+            <div class="brief-card formula-do"><h4>公式做了什么</h4><p>先 <b>u = x + Sublayer(x)</b>；再对每个词元的 d<sub>model</sub> 维特征求均值 μ 和方差 σ²，做 <b>y = γ ⊙ (u − μ)/√(σ² + ε) + β</b>。γ、β 可学习，⊙ 表示逐元素相乘；归一化只在每个词元内部进行，不跨词元混合。</p></div>
+            <div class="brief-card out"><h4>输出如何被下一步使用</h4><p>输出 <b>y</b>（例如 x′）形状仍为 n×d<sub>model</sub>，数值尺度被归一化。下一步把它送入 FFN 做逐词元非线性变换；残差相加不改变形状，因此可以一层层堆叠。</p></div>
+          </div>
+        </div>
+        <div class="brief-block">
+          <div class="brief-head"><h3>FFN：逐词元的非线性特征加工</h3><span class="tag">链路 12</span></div>
+          <div class="brief-grid">
+            <div class="brief-card in"><h4>输入是什么</h4><p>一个词元向量 <b>x ∈ ℝ<sup>d<sub>model</sub></sup></b>（把 n 个词元排成矩阵时就是逐行处理）；参数 W<sub>1</sub> ∈ ℝ<sup>d<sub>model</sub>×d<sub>ff</sub></sup>、b<sub>1</sub> ∈ ℝ<sup>d<sub>ff</sub></sup>、W<sub>2</sub> ∈ ℝ<sup>d<sub>ff</sub>×d<sub>model</sub></sup>、b<sub>2</sub> ∈ ℝ<sup>d<sub>model</sub></sup>。</p></div>
+            <div class="brief-card why"><h4>为什么需要这一步</h4><p>注意力负责<b>跨词元混合信息</b>；混合之后，每个位置还需要独立地组合特征。FFN 用两层全连接先升维再降维，加入非线性表达力；<b>逐词元处理</b>意味着不同位置之间不在这里交换信息，而且所有位置共享同一套参数。</p></div>
+            <div class="brief-card formula-do"><h4>公式做了什么</h4><p><b>FFN(x) = GELU(xW<sub>1</sub> + b<sub>1</sub>)W<sub>2</sub> + b<sub>2</sub></b>。第一层把 d<sub>model</sub> 升到 d<sub>ff</sub>（常见 4×d<sub>model</sub>）并逐元素过 GELU 非线性，第二层再把 d<sub>ff</sub> 压回 d<sub>model</sub>；同一套 W<sub>1</sub>、W<sub>2</sub> 独立作用在每一行上。</p></div>
+            <div class="brief-card out"><h4>输出如何被下一步使用</h4><p>每个位置得到同形状的新向量，堆成 <b>n×d<sub>model</sub></b>。真实层通常再对 FFN 的输出做一次残差相加与 LayerNorm：<b>x″ = LayerNorm(x′ + FFN(x′))</b>，然后把它作为下一层的输入。</p></div>
+          </div>
+        </div>
+        <div class="brief-block">
+          <div class="brief-head"><h3>下一层：同形状重复堆叠</h3><span class="tag">链路 13</span></div>
+          <div class="brief-grid">
+            <div class="brief-card in"><h4>输入是什么</h4><p>当前层输出 <b>x″ ∈ ℝ<sup>n×d<sub>model</sub></sup></b>（每个位置一个向量），以及下一层自己的一套 W<sub>Q</sub>、W<sub>K</sub>、W<sub>V</sub>、W<sup>O</sup>、FFN 参数。本页的正弦位置编码只在最底层加一次。</p></div>
+            <div class="brief-card why"><h4>为什么需要这一步</h4><p>一层只完成一轮“跨词元汇聚 + 逐词元加工”。把同样输入/输出形状的模块重复 L 层，模型能逐步组合出更长程、更抽象的关系。</p></div>
+            <div class="brief-card formula-do"><h4>公式做了什么</h4><p><b>x′ = LayerNorm(x + MultiHeadAttention(x))</b>，<b>x″ = LayerNorm(x′ + FFN(x′))</b>。对 l = 1, …, L 重复这两条式子，并令下一层的输入 H<sup>(l)</sup> = 本层 x″；每层形状都保持 n×d<sub>model</sub>。</p></div>
+            <div class="brief-card out"><h4>输出如何被下一步使用</h4><p>最终得到 <b>H<sup>(L)</sup> ∈ ℝ<sup>n×d<sub>model</sub></sup></b>，每个位置一个上下文向量。任务头再把它变成预测：例如语言模型先用矩阵乘法把每个位置的向量变成 |V| 个分数，再用 Softmax 变成下一个词元的概率。</p></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="concept-grid">
+        <div class="concept-card">
+          <h4>多头注意力：从不同子空间看关系</h4>
+          <p>把 d<sub>model</sub> 维输入分给 h 个“头”，每个头在较小的 d<sub>k</sub> = d<sub>model</sub> / h 维子空间里独立计算注意力，去学习不同的关注模式（例如近邻、指代、语法关系），最后拼接回 d<sub>model</sub> 维。</p>
+          <div class="formula wrap">
+            head<sub>i</sub> = Attention( QW<sub>i</sub><sup>Q</sup>, KW<sub>i</sub><sup>K</sup>, VW<sub>i</sub><sup>V</sup> )<br>
+            MultiHead(Q, K, V) = Concat( head<sub>1</sub>, …, head<sub>h</sub> ) W<sup>O</sup>
+          </div>
+          <p class="var-note"><b>怎么读：</b>h 是头的个数，d<sub>k</sub> = d<sub>model</sub> / h 是每个头分到的向量长度。head<sub>i</sub> 读作“第 i 个头的输出”：它用自己的一套 W<sub>i</sub><sup>Q</sup>、W<sub>i</sub><sup>K</sup>、W<sub>i</sub><sup>V</sup> 做一遍完整的注意力，得到 n 行、每行 d<sub>k</sub> 个数。Concat(head<sub>1</sub>, …, head<sub>h</sub>) 是把这些头的结果左右拼起来，列数从 d<sub>k</sub> 变回 h × d<sub>k</sub> = d<sub>model</sub>；最后乘 W<sup>O</sup> 把各头的信息混合，输出仍是 n × d<sub>model</sub>。</p>
+          <p>每个头都独立完成一次“Q/K/V → 点积 → mask → Softmax → 加权 V”，只是分到的向量更短、系数表不同。多个头并行，就能同时从不同角度观察同一句话，最后再拼回原来的长度。</p>
+          <div class="example-box"><span class="ex-title">手算小例子</span>取 d<sub>model</sub> = 4、h = 2，则 d<sub>k</sub> = 4/2 = 2。某个词元的两个头分别输出 z<sub>1</sub> = [1, 2]、z<sub>2</sub> = [3, 4]，拼接后是 [1, 2, 3, 4]，长度回到 4；若 W<sup>O</sup> 取 4×4 单位矩阵，输出仍是 [1, 2, 3, 4]。<span class="ex-note">本页交互实验用单头：h = 1、d<sub>k</sub> = d<sub>model</sub>；这里只解释多头公式。</span></div>
+        </div>
+        <div class="concept-card">
+          <h4>设计动机：为什么要有残差连接和 LayerNorm？</h4>
+          <p><strong>残差</strong>就是“原来的数 + 新算出来的数”：把输入 x 和子层输出 Sublayer(x) 同一位置上的数直接相加。这样既保留原来的信息，又加上这一层学到的修改量；而且加法不改变形状，深层网络里原来的信号也能沿着加法一路传下去。</p>
+          <p><strong>LayerNorm</strong>是对每个词元自己那一排数做“调平”：先求这排数的平均值 μ，再看每个数离平均值有多远（方差 σ²），用 √(σ² + ε) 做除数，把整排数缩放到平均约为 0、起伏约为 1；最后乘上可学习的 γ、再加上 β，让模型自己决定要不要放大、平移。</p>
+          <div class="formula wrap">
+            y = LayerNorm( x + Sublayer(x) )<br>
+            LayerNorm(u) = γ ⊙ <span class="frac"><span class="num">u − μ</span><span class="den">√(σ<sup>2</sup> + ε)</span></span> + β
+          </div>
+          <p class="var-note"><b>怎么读：</b>先算 u = x + Sublayer(x)，也就是残差相加。μ 是 u 这一行所有数的平均数；σ² 是每个数与 μ 之差的平方的平均数，读作“方差”；√(σ² + ε) 是它的平方根，ε 是一个很小的数，只用来防止除以 0。u − μ 表示“每个数离平均数多远”，除以 √(σ² + ε) 就是把距离按整排的起伏大小缩放；⊙ 表示同一位置上的数逐个相乘，γ、β 是训练出来的缩放和偏移，形状与一行 u 相同。最后得到 y。</p>
+          <p>整排数减去平均数后，新平均数是 0；再除以标准差后，整排数的起伏大致变成 1，所以不同词元、不同层的数值大小更接近，后面的计算不容易忽大忽小。x 与 Sublayer(x) 的行列数相同，残差相加和 LayerNorm 都不改变形状。</p>
+          <div class="example-box"><span class="ex-title">手算小例子</span>取一个 3 维词元向量（只为手算简化）：x = [1, 2, 3]，Sublayer(x) = [0, 1, 2]，则 u = [1, 3, 5]。μ = (1+3+5)/3 = <b>3</b>；σ² = ((1−3)²+(3−3)²+(5−3)²)/3 = 8/3 ≈ <b>2.667</b>；√σ² ≈ 1.633。取 ε≈0、γ = [1, 1, 1]、β = [0, 0, 0]，则 y ≈ <b>[−1.225, 0, 1.225]</b>，均值为 0、尺度统一。页面实际 d<sub>model</sub> 至少为 4，计算方式相同。</div>
+        </div>
+        <div class="concept-card">
+          <h4>设计动机：FFN 为什么逐词元处理？</h4>
+          <p><strong>“不同词之间交换信息”已经交给注意力完成，FFN 只负责把每个位置自己的向量再加工一遍。</strong>如果 FFN 也把不同位置混在一起，就会和注意力做重复的事，还会让每个位置的计算跟着句子长度变化。逐词元处理就是：同一套小网络独立作用在每一行上，各行互不混合，既省事又整齐。</p>
+          <p>对每个位置的向量分别做同一个两层网络：先把它从 d<sub>model</sub> 个数变成 d<sub>ff</sub> 个数（常见是 4 × d<sub>model</sub>），中间经过 GELU 这个“弯一弯”的非线性函数，再压回 d<sub>model</sub> 个数。不同位置用的是同一套参数。</p>
+          <div class="formula wrap">
+            FFN(x) = GELU( xW<sub>1</sub> + b<sub>1</sub> )W<sub>2</sub> + b<sub>2</sub><br>
+            W<sub>1</sub> ∈ ℝ<sup>d<sub>model</sub>×d<sub>ff</sub></sup>，W<sub>2</sub> ∈ ℝ<sup>d<sub>ff</sub>×d<sub>model</sub></sup>
+          </div>
+          <p class="var-note"><b>怎么读：</b>x 是某一个词元的向量，有 d<sub>model</sub> 个数。xW<sub>1</sub> + b<sub>1</sub> 表示“x 乘系数表 W<sub>1</sub>，再给每个结果加上对应的偏置 b<sub>1</sub>”，输出长度变成 d<sub>ff</sub>；GELU 对每个数分别作用，形状不变。接着再乘 W<sub>2</sub>、加 b<sub>2</sub>，把长度压回 d<sub>model</sub>。W<sub>1</sub> 有 d<sub>model</sub> 行 d<sub>ff</sub> 列，W<sub>2</sub> 有 d<sub>ff</sub> 行 d<sub>model</sub> 列，所以乘法前后的列数正好接上。</p>
+          <p>形状变化可以记成：d<sub>model</sub> → d<sub>ff</sub> → d<sub>model</sub>。d<sub>ff</sub> 越大，中间能容纳的组合越多，参数和计算量也越大。</p>
+          <div class="example-box"><span class="ex-title">手算小例子</span>为便于手算取 d<sub>model</sub> = 2、d<sub>ff</sub> = 2：x = [1, 0]，W<sub>1</sub> = [[1, 0], [1, 1]]，b<sub>1</sub> = [0, 0]，则 xW<sub>1</sub> = [1, 0]；GELU([1, 0]) ≈ [0.841, 0]。再取 W<sub>2</sub> = [[1], [1]]、b<sub>2</sub> = [0]，输出 ≈ 0.841×1 + 0×1 = <b>0.841</b>。若一句话有 4 个词元，就对 4 行分别做同样计算，行与行之间不混合。</div>
+        </div>
+      </div>
+
+      <details class="info" open>
+        <summary>把一层串起来 · 四段读懂</summary>
+        <div class="formula wrap" style="margin-top:8px;">
+          x′ = LayerNorm( x + MultiHeadAttention(x) )<br>
+          x″ = LayerNorm( x′ + FFN(x′) )
+        </div>
+        <div class="math-four">
+          <div class="math-read r-symbol"><h4>符号读法</h4><p>x 是进入这一层的矩阵，每行一个词元，每行有 d<sub>model</sub> 个数（第 1 层就是 H<sup>(0)</sup>）。MultiHeadAttention(x) 读作“对 x 做多头注意力”，负责让不同位置交换信息；x + MultiHeadAttention(x) 是把原输入和注意力输出逐项相加（残差），外面再套 LayerNorm 把每一行的数值调平，得到 x′。第二行同理：FFN(x′) 对每个词元单独加工，x′ + FFN(x′) 再相加、调平，得到 x″。</p></div>
+          <div class="math-read r-num"><h4>代入数字</h4><p>用 3 个数简化：x = [1, 2, 3]，设注意力输出 MHA(x) = [0, 1, 2]，残差相加得 u = [1, 3, 5]。平均数 μ = (1+3+5)/3 = 3；每个数与 3 的差是 [−2, 0, 2]，平方后是 [4, 0, 4]，平均得 σ² = 8/3 ≈ 2.667，√σ² ≈ 1.633。若 γ = 1、β = 0、ε 忽略不计，LayerNorm 后 x′ ≈ [<b>−1.225, 0, 1.225</b>]。若 FFN(x′) = [0, 0, 0]，则 x″ = LayerNorm(x′) ≈ 同样的结果。页面实际每行默认 8 个数，算法完全一样。</p></div>
+          <div class="math-read r-role"><h4>这一步的作用</h4><p>注意力让每个词收集其他词的信息；残差把“原来的 x”保留下来，再加上“这一层学到的修改”；LayerNorm 把每个词元自己那一排数调到平均约 0、起伏约 1，避免层数变多后数值越乘越大或越乘越小；FFN 再对每个位置单独做一次升维、弯折、降维的特征加工。三件事都不改变矩阵的行数和列数。</p></div>
+          <div class="math-read r-next"><h4>交给下一步什么</h4><p>交出 x″，形状仍是 n × d<sub>model</sub>，把它作为下一层的输入 H<sup>(l)</sup>，重复“注意力 → 残差 LayerNorm → FFN → 残差 LayerNorm”共 L 层。最后的 H<sup>(L)</sup> 每个位置得到一个上下文向量，再交给任务头（例如先变成分数，再用 Softmax 变成下一个词的概率）。</p></div>
+        </div>
+        <p class="card-sub" style="margin-top:10px;">上面是常见的 Post-LN 写法：每个子层先做残差相加，再做 LayerNorm。每个子层都保持“词元数 × d<sub>model</sub>”的形状不变，所以可以一层层堆叠；上面的交互实验仍只演示单头注意力的数值。</p>
+      </details>
+    </section>
+
+    <section class="panel lesson-panel" id="cnnLesson" aria-labelledby="cnnTitle">
+      <div class="section-kicker">第二站 · 局部模式</div>
+      <h2 id="cnnTitle">卷积神经网络 CNN：用一个小窗口认识局部规律</h2>
+      <p class="lead">把一排数字想成声音波形或图像的一行像素。卷积核不是“看完整张图”，而是拿一个很小的窗口从左到右滑过，每到一个位置都做一次乘法和加法。核的参数在所有位置共享，所以它学到的是“某种形状”，而不是某个固定坐标。</p>
+      <div class="lesson-grid">
+        <div class="card">
+          <h3>先看一次滑动</h3>
+          <p>输入长度是 7，卷积核长度是 3。步长为 1、没有填充时，输出长度是 <b>7 − 3 + 1 = 5</b>。每个输出只看三个相邻数字。</p>
+          <div class="formula wrap">y<sub>i</sub> = x<sub>i</sub>k<sub>0</sub> + x<sub>i+1</sub>k<sub>1</sub> + x<sub>i+2</sub>k<sub>2</sub> + b</div>
+          <div class="example-box">这不是神秘的新运算，就是三次乘法再相加。把窗口向右移一格，仍然用同一组 k。共享参数让“边缘、波峰、纹理”等模式在不同位置都能被识别。</div>
+        </div>
+        <div class="card experiment-card">
+          <h3>手动卷积实验</h3>
+          <label>输入序列 <input id="convInput" value="1,2,0,3,1,2,1" aria-label="输入序列"></label>
+          <label>卷积核 <input id="convKernel" value="1,0,-1" aria-label="卷积核"></label>
+          <label>偏置 b <input id="convBias" type="number" step="0.1" value="0" aria-label="偏置"></label>
+          <div id="convResult" class="result-strip" aria-live="polite"></div>
+          <p class="var-note">这个核近似计算“左边减右边”。结果大的地方，说明局部变化明显。换成 [1,1,1]，它更像一个局部求和器。</p>
+        </div>
+      </div>
+      <details class="info" open><summary>公式为什么这样设计，和下一步有什么关系</summary>
+        <div class="math-four">
+          <div class="math-read"><h4>输入</h4><p>x 是一排数，k 是一排可学习的权重。窗口大小决定一次能看多宽，通道数决定每个位置有多少种特征。</p></div>
+          <div class="math-read"><h4>乘加</h4><p>对应位置相乘再相加，相当于问“当前小片段和核描述的形状有多像”。加偏置 b 允许整体平移判定门槛。</p></div>
+          <div class="math-read"><h4>非线性</h4><p>常接 ReLU(x)=max(0,x)。负数被压成 0，网络可以把多个简单探测器组合成更复杂的模式。</p></div>
+          <div class="math-read"><h4>交给下一层</h4><p>输出长度变短，但每个位置变成一个特征分数。再堆几层，后面的单元就能看到更大的原始范围，这叫感受野变大。</p></div>
+        </div>
+      </details>
+    </section>
+
+    <section class="panel lesson-panel" id="residualLesson" aria-labelledby="residualTitle">
+      <div class="section-kicker">第三站 · 深度与稳定</div>
+      <h2 id="residualTitle">残差神经网络 ResNet：让每层学习“要改多少”</h2>
+      <p class="lead">普通网络让一层直接学习目标函数 H(x)。残差网络改成学习变化量 F(x)，然后把原输入保留下来：<b>y = x + F(x)</b>。如果这一层暂时没有学到有用变化，只要 F(x) 接近 0，信息仍能沿着直通路径向前走。</p>
+      <div class="lesson-grid">
+        <div class="card">
+          <h3>一张纸上的推导</h3>
+          <div class="formula wrap">H(x) = x + F(x)<br>F(x) = H(x) − x</div>
+          <p>当目标只是把 x 原样传下去，普通层要学 H(x)=x。残差层只需学 F(x)=0，通常更容易。反向传播时，若损失是 L：</p>
+          <div class="formula wrap">∂L/∂x = ∂L/∂y · (1 + ∂F/∂x)</div>
+          <p>前面的 <b>1</b> 来自那条加法直通路径。它让梯度有一条不必连续穿过许多复杂层的路。</p>
+        </div>
+        <div class="card experiment-card">
+          <h3>调节残差，观察输出</h3>
+          <label>输入 x <input id="resX" type="number" step="0.1" value="2"></label>
+          <label>残差 F(x) <input id="resF" type="range" min="-3" max="3" step="0.1" value="0.8"><output id="resFOut">0.8</output></label>
+          <div id="resResult" class="result-strip" aria-live="polite"></div>
+          <p class="var-note">把滑块拉到 0，输出会回到输入。把它理解为“这一层选择不改变当前认识”就好。</p>
+        </div>
+      </div>
+      <details class="info"><summary>为什么 Transformer 也大量使用残差</summary><p>注意力和前馈网络都可能改变数值尺度。残差把旧表示和新计算相加，既保留已经学到的内容，也允许当前子层只负责补充信息。LayerNorm 再把每一行的平均水平和波动调回稳定范围，于是许多层可以串起来。</p></details>
+    </section>
+
+    <section class="panel lesson-panel" id="compareLesson" aria-labelledby="compareTitle">
+      <div class="section-kicker">第四站 · 放在一起看</div>
+      <h2 id="compareTitle">CNN、ResNet、Transformer 各自解决什么问题</h2>
+      <div class="compare-table" role="table">
+        <div class="compare-row compare-head" role="row"><b>结构</b><b>一次主要看什么</b><b>参数如何共享</b><b>擅长的关系</b></div>
+        <div class="compare-row" role="row"><b>CNN</b><span>局部窗口</span><span>同一卷积核滑过各位置</span><span>邻近模式、平移不变性</span></div>
+        <div class="compare-row" role="row"><b>ResNet</b><span>原表示 + 小修改</span><span>每个残差块一组参数</span><span>稳定堆叠深层网络</span></div>
+        <div class="compare-row" role="row"><b>Transformer</b><span>所有词元的加权关系</span><span>Q/K/V 投影在位置间共享</span><span>远距离依赖、上下文选择</span></div>
+      </div>
+      <div class="card takeaway"><h3>一条统一的学习主线</h3><p><b>表示</b>把对象变成数字向量，<b>局部组合</b>提取简单模式，<b>残差</b>让深层修改保持稳定，<b>注意力</b>按内容动态选择远近信息，<b>非线性</b>把简单运算组合成复杂函数。训练做的事情始终是调参数，让预测误差变小。</p></div>
+    </section>
+    <section class="panel lesson-panel" id="vocabLesson">
+      <div class="section-kicker">基础前提 · 从文字到数字</div><h2>词表与嵌入：模型究竟拿到什么输入</h2>
+      <p class="lead">模型不能直接读取“猫”这个字。分词器先把文本切成词元，再用词表把每个词元映射成整数 ID。嵌入表就是一个可学习矩阵 <b>E ∈ ℝ<sup>|V|×d</sup></b>，第 ID 行就是该词元的向量。</p>
+      <div class="lesson-grid"><div class="card"><h3>词表如何设计</h3><p><b>|V|</b> 是词表大小，包含常见词、子词、标点和特殊符号。词表太小会切得很碎，序列变长；词表太大则参数和存储增加。实际系统常用子词算法，让“学习”“学习者”共享部分片段。</p><div class="formula wrap">token → id → E[id] = [e₁,e₂,…,e<sub>d</sub>]</div><p class="var-note">嵌入维度 d 不是词的“含义数量”，而是模型用多少个坐标来表达关系。训练会让语境相近的词在这个空间中形成可用的几何关系。</p></div>
+      <div class="card"><h3>查表实验</h3><label class="field-label">词表（逗号分隔）</label><input id="vocabWords" class="token-input" value="猫,狗,跑,吃,的"><label class="field-label" style="margin-top:10px">查询词</label><input id="vocabQuery" class="token-input" value="猫"><div id="vocabResult" class="result-strip"></div><p class="var-note">这里的数字是演示用嵌入。真实模型的数值由训练得到，查表本身不做语义推理。</p></div></div>
+    </section>
+    <section class="panel lesson-panel" id="animationLesson"><div class="section-kicker">逐步动画 · 看数据流动</div><h2>三种结构的逐帧演示</h2><p class="lead">动画不替代公式，它把“这一拍输入了什么、这一拍算了什么、下一拍交出什么”排成时间轴。</p><div class="anim-stage"><div id="animTrack" class="anim-track"></div><div id="animCaption" class="anim-caption">点击开始，观察数据如何从输入走到输出。</div></div><div class="controls"><button class="btn primary" id="btnAnimStart">开始 / 暂停</button><button class="btn" id="btnAnimReset">重置</button><label class="toggle">演示 <select id="animKind"><option value="cnn">CNN 卷积</option><option value="res">ResNet 残差</option><option value="attn">Transformer 注意力</option></select></label></div></section>
+    <section class="panel lesson-panel" id="trainingLesson"><div class="section-kicker">训练 · 误差如何变小</div><h2>反向传播、梯度下降和参数更新</h2><p class="lead">前向传播得到预测，损失函数衡量预测有多偏。反向传播用链式法则把“损失对每个参数的影响”传回来，梯度下降沿着负梯度方向更新参数。</p><div class="lesson-grid"><div class="card"><h3>用一个最小模型看完整闭环</h3><div class="formula wrap">ŷ = wx + b<br>L = ½(ŷ − y)²<br>∂L/∂w = (ŷ−y)x，∂L/∂b = ŷ−y<br>w ← w − η∂L/∂w，b ← b − η∂L/∂b</div><p>η 是学习率。它太大可能跨过最低点，太小则收敛缓慢。链式法则只是把一串小影响相乘，例如 L 先受 ŷ 影响，ŷ 再受 w 影响。</p></div><div class="card experiment-card"><h3>线性回归训练实验</h3><label>x <input id="trainX" type="number" step="0.1" value="2"></label><label>目标 y <input id="trainY" type="number" step="0.1" value="6"></label><label>学习率 η <input id="trainRate" type="range" min="0.01" max="0.5" step="0.01" value="0.1"><output id="trainRateOut">0.10</output></label><div class="controls"><button class="btn primary" id="btnTrainStep">更新一步</button><button class="btn" id="btnTrainMany">连续 10 步</button><button class="btn ghost" id="btnTrainReset">重置参数</button></div><div id="trainResult" class="result-strip"></div><div id="trainBars" class="gradient-bars"></div></div></div><details class="info" open><summary>把反向传播和网络结构连起来</summary><p>卷积核的每个权重、残差块里的矩阵、Transformer 的 Q/K/V 投影矩阵，都是参数。它们都经历同一条循环：输入 → 前向计算 → 损失 → 梯度 → 更新。区别在于前向计算的结构不同，链式法则会沿着各自的计算图把梯度传回去。</p></details></section>    <section class="panel lesson-panel" id="backpropLesson">
+      <div class="section-kicker">反向传播 · 梯度如何回来</div><h2>三种结构的逐层梯度流动画</h2>
+      <p class="lead">前向传播从输入走向预测，反向传播则从损失开始，沿计算图把梯度传回参数和更早的表示。动画中的箭头表示“当前正在把误差信息交给哪一层”，数字表示该层梯度大小的示意值。</p>
+      <div class="controls"><label class="toggle">结构 <select id="gradKind"><option value="cnn">CNN</option><option value="res">ResNet</option><option value="attn">Transformer</option></select></label><button class="btn primary" id="btnGradStart">开始 / 暂停</button><button class="btn" id="btnGradReset">重置</button></div>
+      <div class="anim-stage"><div id="gradTrack" class="anim-track"></div><div id="gradCaption" class="anim-caption"></div></div>
+      <div class="card"><h3>如何读这条梯度链</h3><p><b>CNN</b> 中梯度经过卷积核和激活函数回到输入，ReLU 在负区间的梯度为 0。<b>ResNet</b> 有一条来自加法的直通梯度，哪怕残差分支变弱，主路径仍能传递。<b>Transformer</b> 的梯度会经过加权求和、Softmax 和 Q/K/V 投影，注意力权重的变化也会影响前面的词元。</p></div>
+    </section>
+    <section class="panel lesson-panel" id="costLesson">
+      <div class="section-kicker">工程视角 · 计算与显存</div><h2>参数量、计算量和显存占用对比实验</h2>
+      <p class="lead">参数量决定需要保存多少可学习数字，计算量近似决定一次前向要做多少乘加，显存还要包含激活值和训练时保存的梯度。下面是教学估算，真实框架还会受到批大小、精度、实现和缓存策略影响。</p>
+      <div class="cost-controls"><label>序列长度 / 图像边长 <input id="costN" type="number" min="2" max="2048" value="16"></label><label>特征维度 / 通道数 <input id="costD" type="number" min="1" max="1024" value="64"></label><label>层数 <input id="costL" type="number" min="1" max="48" value="6"></label><label>批大小 <input id="costB" type="number" min="1" max="64" value="1"></label></div>
+      <div class="compare-table" id="costTable"><div class="compare-row compare-head"><b>结构</b><b>参数量</b><b>前向乘加</b><b>训练显存估算</b></div></div>
+      <div class="card"><h3>公式与直觉</h3><p>CNN 的计算量大致随空间位置数和卷积核面积线性增长。Transformer 自注意力的核心矩阵是 <b>QKᵀ</b>，序列长度为 n 时，注意力部分约为 <b>O(n²d)</b>，所以长文本会明显变贵。参数量和序列长度没有同样的平方关系，但激活显存会随 n 增长。</p></div>
+    </section>    <section class="panel lesson-panel" id="digitLesson">
+      <div class="section-kicker">完整案例 · CNN 数字识别</div><h2>从像素到类别：一个小型 CNN 的全过程</h2>
+      <p class="lead">下面用 5×5 的黑白数字做教学模型。真实 MNIST 使用 28×28 图像和更多通道，这里缩小尺寸是为了让每个中间结果都能看见、能手算、能逐步调试。</p>
+      <div class="digit-controls"><label>选择示例数字 <select id="digitTarget"><option value="0">0</option><option value="1">1</option><option value="2">2</option></select></label><button class="btn" id="digitClear">清空像素</button><button class="btn" id="digitPreset">恢复示例</button><button class="btn primary" id="digitStep">训练一步</button><button class="btn" id="digitTrain10">连续 10 步</button></div>
+      <div class="digit-pipeline">
+        <div class="digit-stage"><h3>1 · 输入图像</h3><div id="digitInputGrid" class="pixel-grid"></div><p class="var-note">点击格子修改像素。每个像素是 0 到 1 的数。</p></div>
+        <div class="digit-arrow">→</div>
+        <div class="digit-stage"><h3>2 · 卷积特征图</h3><div id="digitFeatureGrid" class="small-grid"></div><div class="formula wrap">特征 = ReLU(窗口 · 卷积核 + b)</div></div>
+        <div class="digit-arrow">→</div>
+        <div class="digit-stage"><h3>3 · 最大池化</h3><div id="digitPoolGrid" class="tiny-grid"></div><p class="var-note">每个 2×2 小块只保留最大响应，尺寸变小但显著特征留下。</p></div>
+      </div>
+      <div class="digit-bottom"><div class="card"><h3>4 · 全连接层</h3><div id="digitLogits" class="prob-list"></div><p class="var-note">池化结果展平后乘权重并加偏置，得到每个类别的分数。</p></div><div class="card"><h3>5 · Softmax 分类</h3><div id="digitProbs" class="prob-list"></div><div id="digitTrainInfo" class="result-strip"></div><p class="var-note">Softmax 把分数变成总和为 1 的概率。训练使用交叉熵损失，让正确类别概率变大。</p></div></div>
+      <details class="info" open><summary>训练时发生了什么</summary><p>一次训练包含前向传播和反向传播。前向依次计算卷积、ReLU、池化、全连接和 Softmax。然后用目标数字与预测概率计算损失，梯度沿相反方向返回，更新卷积核、全连接权重和偏置。这里用简化的教学更新突出流程，真实框架还会对每个参数精确求导。</p></details>
+    </section>    <section class="panel lesson-panel" id="tuningLesson">
+      <div class="section-kicker">参数实验 · 亲手调模型</div><h2>卷积核、池化窗口和全连接权重</h2>
+      <p class="lead">训练只是让程序自动调参数。先手动调参，可以更清楚地看到每个参数在改变什么。卷积核决定检测哪种局部形状，池化窗口决定如何压缩特征，全连接权重决定各特征对类别分数的贡献。</p>
+      <div class="tuning-grid"><div class="card"><h3>卷积核 3×3</h3><div id="kernelControls" class="kernel-controls"></div><button class="btn" id="kernelEdge">填入边缘检测核</button><button class="btn" id="kernelBlur">填入平滑核</button></div><div class="card"><h3>池化窗口</h3><label class="field-label">窗口大小</label><select id="poolSize" class="select-control"><option value="2">2×2 最大池化</option><option value="3">3×3 最大池化</option></select><p class="var-note">窗口越大，压缩越强，空间细节越少。最大池化保留窗口中响应最大的数字。</p></div><div class="card"><h3>全连接权重</h3><div id="fcControls" class="fc-controls"></div><p class="var-note">权重为正时提高该类别分数，权重为负时抑制该类别分数。</p></div></div>
+      <div class="controls"><button class="btn primary" id="applyTuning">应用参数并重新前向</button><button class="btn ghost" id="resetTuning">恢复默认参数</button></div><div id="tuningInfo" class="result-strip"></div>
+    </section>
+    <section class="panel lesson-panel" id="curveLesson">
+      <div class="section-kicker">优化实验 · 看训练是否真的变好</div><h2>准确率、损失曲线和学习率对比</h2>
+      <p class="lead">损失曲线回答“模型离目标还有多远”，准确率曲线回答“有多少样本分类正确”。学习率控制每次更新的步幅，下面用同一组简化样本并行跑三组学习率。</p>
+      <div class="controls"><label class="toggle">学习率 A <input id="lrA" type="number" step="0.01" value="0.01"></label><label class="toggle">学习率 B <input id="lrB" type="number" step="0.01" value="0.10"></label><label class="toggle">学习率 C <input id="lrC" type="number" step="0.01" value="0.50"></label><button class="btn primary" id="runCompare">运行对比</button><button class="btn" id="clearCurves">清空曲线</button></div>
+      <div class="curve-grid"><div class="card"><h3>当前模型训练曲线</h3><canvas id="trainChart" class="chart" width="640" height="230"></canvas><div id="curveLegend" class="chart-legend"></div></div><div class="card"><h3>不同学习率最终结果</h3><div id="lrResults" class="prob-list"></div><p class="var-note">过大的学习率可能震荡，过小的学习率下降很慢。最合适的值取决于模型、数据和损失曲面的尺度。</p></div></div>
+      <details class="info" open><summary>到这里，如何自己手搓一个基础模型</summary><p>先准备输入和标签，再选一个最小结构。实现前向计算，确认每一层的形状和数值。定义损失，使用链式法则求梯度。用小学习率更新参数，记录损失和准确率。先让模型在少量样本上过拟合，确认代码正确，再增加数据和正则化。最后用验证集检查泛化，而不是只看训练集。</p></details>
+    </section>    <section class="panel lesson-panel" id="datasetLesson">
+      <div class="section-kicker">从零训练 · 可编辑数据集</div><h2>编辑数据、批量训练一个最小 CNN</h2>
+      <p class="lead">这里使用一个真正可运行的教学模型：3×3 卷积 → ReLU → 全局平均池化 → 全连接 → Softmax。你可以编辑样本像素和标签，点击批量训练，观察损失下降和准确率变化。</p>
+      <div class="dataset-toolbar"><button class="btn" id="addSample">新增样本</button><button class="btn" id="resetDataset">恢复示例数据</button><label>批大小 <input id="batchSize" type="number" min="1" max="8" value="3"></label><label>学习率 <input id="cnnRate" type="number" min="0.001" max="2" step="0.001" value="0.08"></label><button class="btn primary" id="trainBatch">训练一个批次</button><button class="btn" id="trainEpoch">训练一个 Epoch</button></div>
+      <div class="dataset-layout"><div><h3>训练样本</h3><div id="datasetList" class="dataset-list"></div></div><div class="card"><h3>训练监控</h3><div id="realMetrics" class="result-strip"></div><canvas id="realChart" class="chart" width="560" height="240"></canvas><div id="realGradients" class="gradient-bars"></div><p class="var-note">梯度条显示本批次卷积核梯度的大小。模型参数和数据仅在当前页面内存中运行。</p></div></div>
+      <details class="info" open><summary>这次反向传播具体算了什么</summary><p>对每个样本，先得到卷积输出 c，再经过 ReLU 得到 h，平均池化得到 a，最后计算 logits = aW+b。Softmax 与交叉熵给出损失。反向时先算 logits 的梯度 p−onehot，再依次得到 W、a、h、c 和卷积核的梯度。批量训练会把多个样本的梯度取平均，再一次性更新所有参数。</p></details>
+    </section>    <section class="panel lesson-panel" id="persistenceLesson">
+      <div class="section-kicker">实验管理 · 保存、恢复与对比</div><h2>数据集和模型参数的导入导出</h2>
+      <p class="lead">训练数据、卷积核、全连接权重和训练曲线都可以保存为本地 JSON。文件只在浏览器和你的本机之间流转，不会自动上传。</p>
+      <div class="persist-grid"><div class="card"><h3>数据集</h3><div class="controls"><button class="btn" id="exportDataset">导出数据集</button><label class="file-btn">导入数据集<input id="importDataset" type="file" accept="application/json"></label></div><p class="var-note">导出的内容包含每个样本的 5×5 像素和标签。</p></div><div class="card"><h3>模型与训练进度</h3><div class="controls"><button class="btn" id="exportModel">导出模型</button><label class="file-btn">导入模型<input id="importModel" type="file" accept="application/json"></label><button class="btn" id="saveProgress">保存到浏览器</button><button class="btn" id="loadProgress">恢复进度</button></div><p id="persistStatus" class="var-note">尚未保存进度。</p></div></div>
+      <div class="card"><h3>训练结果快照对比</h3><div class="controls"><input id="snapshotName" class="text-control" placeholder="快照名称，例如 lr=0.08"><button class="btn primary" id="saveSnapshot">保存当前快照</button><button class="btn ghost" id="clearSnapshots">清空快照</button></div><div id="snapshotTable" class="compare-table"></div></div>
+    </section>    <footer>神经网络实验室 · 学习路径与交互实验 · 数据仅在浏览器本地实时计算</footer>
+  </div>
+
+  <script>
+  (function () {
+    "use strict";
+
+    // ── 常量与工具 ──────────────────────────────────────────────
+    const VOCAB_SIZE = 256;
+    const MAX_TOKENS = 10;
+    const SIGMA_POS = 0; // 位置编码使用绝对位置 pos
+
+    // 简单可复现的伪随机数（mulberry32）
+    function mulberry32(seed) {
+      let a = seed >>> 0;
+      return function () {
+        a |= 0; a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+    // Box-Muller 生成标准正态
+    function randn(rng) {
+      let u = 0, v = 0;
+      while (u === 0) u = rng();
+      while (v === 0) v = rng();
+      return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+    }
+    // 哈希：FNV-1a 32 位
+    function hashToken(str) {
+      let h = 0x811c9dc5;
+      for (let i = 0; i < str.length; i++) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 0x01000193);
+      }
+      return h >>> 0;
+    }
+    function tokenIndex(tok) {
+      return hashToken(tok) % VOCAB_SIZE;
+    }
+    function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+    function fmt(v, digits) {
+      if (!isFinite(v)) return "0";
+      const d = digits === undefined ? 3 : digits;
+      let s = v.toFixed(d);
+      if (s === "-0.000" || Object.is(parseFloat(s), 0)) s = (0).toFixed(d);
+      return s;
+    }
+    function fmtSigned(v, d) {
+      const s = fmt(v, d);
+      return s.charAt(0) === "-" ? "−" + s.slice(1) : "+" + s;
+    }
+
+    // ── 颜色：将数值映射到热力色 ────────────────────────────────
+    // 低：深紫蓝  中：青蓝  高：黄橙
+    const HEAT_STOPS = [
+      [0.00, 43, 31, 107],
+      [0.22, 75, 63, 196],
+      [0.44, 47, 140, 240],
+      [0.62, 53, 214, 176],
+      [0.80, 242, 232, 92],
+      [1.00, 240, 138, 60]
+    ];
+    function heatColor(t) {
+      t = clamp(t, 0, 1);
+      for (let i = 1; i < HEAT_STOPS.length; i++) {
+        if (t <= HEAT_STOPS[i][0]) {
+          const a = HEAT_STOPS[i - 1], b = HEAT_STOPS[i];
+          const k = (t - a[0]) / (b[0] - a[0] || 1);
+          const r = Math.round(a[1] + (b[1] - a[1]) * k);
+          const g = Math.round(a[2] + (b[2] - a[2]) * k);
+          const bl = Math.round(a[3] + (b[3] - a[3]) * k);
+          return [r, g, bl];
+        }
+      }
+      const last = HEAT_STOPS[HEAT_STOPS.length - 1];
+      return [last[1], last[2], last[3]];
+    }
+    function heatCss(t) {
+      const c = heatColor(t);
+      return "rgb(" + c[0] + "," + c[1] + "," + c[2] + ")";
+    }
+    function textColorFor(t) {
+      return t > 0.58 ? "#0a1020" : "#eef3ff";
+    }
+
+    // ── 矩阵运算 ────────────────────────────────────────────────
+    function zeros(r, c) {
+      const m = [];
+      for (let i = 0; i < r; i++) { m.push(new Array(c).fill(0)); }
+      return m;
+    }
+    function matmul(A, B) {
+      const r = A.length, k = A[0].length, c = B[0].length;
+      const C = zeros(r, c);
+      for (let i = 0; i < r; i++) {
+        for (let j = 0; j < c; j++) {
+          let s = 0;
+          for (let p = 0; p < k; p++) s += A[i][p] * B[p][j];
+          C[i][j] = s;
+        }
+      }
+      return C;
+    }
+    function transpose(A) {
+      const r = A.length, c = A[0].length;
+      const T = zeros(c, r);
+      for (let i = 0; i < r; i++) for (let j = 0; j < c; j++) T[j][i] = A[i][j];
+      return T;
+    }
+    function addMat(A, B) {
+      const r = A.length, c = A[0].length;
+      const C = zeros(r, c);
+      for (let i = 0; i < r; i++) for (let j = 0; j < c; j++) C[i][j] = A[i][j] + B[i][j];
+      return C;
+    }
+    function softmaxRow(row, temp) {
+      const t = Math.max(temp, 1e-6);
+      const scaled = row.map(v => v / t);
+      const mx = Math.max.apply(null, scaled);
+      let sum = 0;
+      const ex = scaled.map(v => { if (v === -Infinity) return 0; const e = Math.exp(v - mx); sum += e; return e; });
+      return ex.map(e => e / sum);
+    }
+
+    // ── 全局状态 ────────────────────────────────────────────────
+    const STEPS = [
+      { id: "embed",   label: "词元与向量" },
+      { id: "pos",     label: "位置编码" },
+      { id: "qkv",     label: "Q / K / V" },
+      { id: "score",   label: "缩放点积" },
+      { id: "softmax", label: "Softmax" },
+      { id: "mask",    label: "因果遮罩" },
+      { id: "arch",    label: "多头 · 残差 · FFN" }
+    ];
+    const state = {
+      step: 0,
+      tokens: [],
+      text: "",
+      dim: 8,
+      temp: 1,
+      scale: 0,          // 0 = 自动
+      causal: true,
+      showWeights: true,
+      seed: 20260727,
+      // 随机权重缓存（种子或维度变化时重建）
+      weights: null
+    };
+
+    // ── 生成随机权重 ────────────────────────────────────────────
+    function buildWeights(seed, dim) {
+      const rng = mulberry32(seed);
+      const E = zeros(VOCAB_SIZE, dim);
+      for (let i = 0; i < VOCAB_SIZE; i++)
+        for (let j = 0; j < dim; j++) E[i][j] = randn(rng) * 0.6;
+      // 投影矩阵用 Xavier 初始化
+      const k = dim;
+      const std = Math.sqrt(1 / k);
+      function proj() {
+        const W = zeros(k, k);
+        for (let i = 0; i < k; i++) for (let j = 0; j < k; j++) W[i][j] = randn(rng) * std;
+        return W;
+      }
+      return { E: E, WQ: proj(), WK: proj(), WV: proj() };
+    }
+
+    // ── 核心计算 ────────────────────────────────────────────────
+    function computeAll() {
+      const n = state.tokens.length;
+      const dim = state.dim;
+      const W = state.weights;
+
+      // 1) 词嵌入
+      const idxs = state.tokens.map(tokenIndex);
+      const X = zeros(n, dim);
+      for (let i = 0; i < n; i++) {
+        const row = W.E[idxs[i]];
+        for (let j = 0; j < dim; j++) X[i][j] = row[j];
+      }
+
+      // 2) 位置编码
+      const PE = zeros(n, dim);
+      for (let pos = 0; pos < n; pos++) {
+        for (let i = 0; i < dim / 2; i++) {
+          const angle = pos / Math.pow(10000, (2 * i) / dim);
+          PE[pos][2 * i]     = Math.sin(angle);
+          PE[pos][2 * i + 1] = Math.cos(angle);
+        }
+      }
+      const Xin = addMat(X, PE);
+
+      // 3) Q / K / V
+      const Q = matmul(Xin, W.WQ);
+      const K = matmul(Xin, W.WK);
+      const V = matmul(Xin, W.WV);
+
+      // 4) 缩放点积得分
+      const dk = dim; // 单头：d_k = d_model
+      const baseScale = state.scale > 0 ? state.scale : 1 / Math.sqrt(dk);
+      const KT = transpose(K);
+      const dots = matmul(Q, KT);
+      const scores = zeros(n, n);
+      for (let i = 0; i < n; i++)
+        for (let j = 0; j < n; j++) scores[i][j] = dots[i][j] * baseScale;
+
+      // 5) Softmax（无遮罩，用于步骤 5 展示）
+      const attn = zeros(n, n);
+      for (let i = 0; i < n; i++) attn[i] = softmaxRow(scores[i], state.temp);
+
+      // 6) 因果遮罩 + Softmax + 输出
+      const maskedScores = zeros(n, n);
+      const maskedAttn = zeros(n, n);
+      for (let i = 0; i < n; i++) {
+        for (let j = 0; j < n; j++) {
+          maskedScores[i][j] = (state.causal && j > i) ? -Infinity : scores[i][j];
+        }
+        maskedAttn[i] = softmaxRow(maskedScores[i], state.temp);
+      }
+      const Z = matmul(maskedAttn, V);
+
+      return { n: n, dim: dim, idxs: idxs, X: X, PE: PE, Xin: Xin, Q: Q, K: K, V: V,
+               dots: dots, baseScale: baseScale, scores: scores, attn: attn,
+               maskedScores: maskedScores, maskedAttn: maskedAttn, Z: Z, dk: dk };
+    }
+
+    // ── 表格渲染 ────────────────────────────────────────────────
+    // 渲染浮点矩阵（带行、列标题）
+    function renderMatrixTable(el, M, rowLabels, colLabels, opts) {
+      opts = opts || {};
+      const rows = M.length;
+      const cols = rows ? M[0].length : 0;
+      const min = opts.min !== undefined ? opts.min : Math.min.apply(null, M.flat().filter(isFinite));
+      const max = opts.max !== undefined ? opts.max : Math.max.apply(null, M.flat().filter(isFinite));
+      const digits = opts.digits === undefined ? 3 : opts.digits;
+      let html = "<thead><tr><th></th>";
+      for (let j = 0; j < cols; j++) {
+        const cl = colLabels && colLabels[j] !== undefined ? colLabels[j] : ("d" + j);
+        html += "<th class=\"" + (opts.colHeadClass || "") + "\">" + escapeHtml(cl) + "</th>";
+      }
+      html += "</tr></thead><tbody>";
+      for (let i = 0; i < rows; i++) {
+        html += "<tr><th class=\"row-head\">" + escapeHtml(rowLabels[i]) + "</th>";
+        for (let j = 0; j < cols; j++) {
+          const v = M[i][j];
+          if (!isFinite(v)) {
+            html += "<td class=\"masked\">−∞</td>";
+            continue;
+          }
+          const t = (max - min) < 1e-9 ? 0.55 : (v - min) / (max - min);
+          const bg = opts.showColor === false ? "transparent" : heatCss(t);
+          const color = opts.showColor === false ? "#dbe6ff" : textColorFor(t);
+          html += "<td style=\"background:" + bg + ";color:" + color + "\" title=\"" + fmt(v, 5) + "\">" + fmt(v, digits) + "</td>";
+        }
+        html += "</tr>";
+      }
+      html += "</tbody>";
+      el.innerHTML = html;
+    }
+
+    function renderMaskedAttnTable(el, A, rowLabels, colLabels) {
+      const n = A.length;
+      let html = "<thead><tr><th></th>";
+      for (let j = 0; j < n; j++) html += "<th class=\"causal-head\">" + escapeHtml(colLabels[j]) + "</th>";
+      html += "</tr></thead><tbody>";
+      let maxV = 0;
+      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (A[i][j] > maxV) maxV = A[i][j];
+      for (let i = 0; i < n; i++) {
+        html += "<tr><th class=\"row-head\">" + escapeHtml(rowLabels[i]) + "</th>";
+        for (let j = 0; j < n; j++) {
+          const v = A[i][j];
+          if (v === 0 && state.causal && j > i) {
+            html += "<td class=\"masked\" style=\"background:#1a1220\" title=\"被因果遮罩\">× 0</td>";
+          } else {
+            const t = maxV > 0 ? v / maxV : 0;
+            html += "<td style=\"background:" + heatCss(t) + ";color:" + textColorFor(t) + "\" title=\"" + fmt(v, 6) + "\">" + fmt(v, 3) + "</td>";
+          }
+        }
+        html += "</tr>";
+      }
+      html += "</tbody>";
+      el.innerHTML = html;
+    }
+
+    function renderEmbedTable(el, idxs, tokens) {
+      let html = "<thead><tr><th>#</th><th>词元</th><th>词表索引</th><th>来源</th></tr></thead><tbody>";
+      for (let i = 0; i < idxs.length; i++) {
+        html += "<tr><th class=\"row-head\">" + i + "</th>" +
+          "<td style=\"background:#233055;color:#e8ecf6;min-width:74px;\">" + escapeHtml(tokens[i]) + "</td>" +
+          "<td style=\"background:#1c2a4a;color:#6ea8fe;\">" + idxs[i] + "</td>" +
+          "<td style=\"background:#122036;color:#93a0bf;font-weight:400;font-size:11px;\">E[" + idxs[i] + "]</td></tr>";
+      }
+      html += "</tbody>";
+      el.innerHTML = html;
+    }
+
+    function renderHitRows(el, idxs, tokens, E, showWeights) {
+      const cols = E[0].length;
+      let html = "<thead><tr><th></th>";
+      for (let j = 0; j < cols; j++) html += "<th>d" + j + "</th>";
+      html += "</tr></thead><tbody>";
+      for (let i = 0; i < idxs.length; i++) {
+        const row = E[idxs[i]];
+        html += "<tr><th class=\"row-head\">" + escapeHtml(tokens[i]) + " <span class=\"row-idx\">[" + idxs[i] + "]</span></th>";
+        const mx = Math.max.apply(null, row.map(Math.abs)) || 1;
+        for (let j = 0; j < cols; j++) {
+          const t = clamp((row[j] / mx + 1) / 2, 0, 1);
+          const label = showWeights ? fmt(row[j], 2) : "·";
+          html += "<td style=\"background:" + heatCss(t) + ";color:" + textColorFor(t) + "\" title=\"" + fmt(row[j], 5) + "\">" + label + "</td>";
+        }
+        html += "</tr>";
+      }
+      html += "</tbody>";
+      el.innerHTML = html;
+    }
+
+    // ── Canvas 热力图 ───────────────────────────────────────────
+    function drawHeatmap(canvas, M, rowLabels, colLabels, opts) {
+      opts = opts || {};
+      const n = M.length;
+      if (!n) return;
+      const cols = M[0].length;
+      const dpr = window.devicePixelRatio || 1;
+      const cssW = Math.min(canvas.clientWidth || 440, 520);
+      const cssH = 300;
+      canvas.width = Math.round(cssW * dpr);
+      canvas.height = Math.round(cssH * dpr);
+      canvas.style.width = cssW + "px";
+      canvas.style.height = cssH + "px";
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cssW, cssH);
+
+      const padL = 70, padR = 14, padT = 40, padB = 30;
+      const plotW = cssW - padL - padR;
+      const plotH = cssH - padT - padB;
+      const cw = plotW / cols;
+      const ch = plotH / n;
+
+      // 最大值（用正数做归一化，因为 softmax 概率范围 0~max）
+      let maxV = -Infinity, minV = Infinity;
+      for (let i = 0; i < n; i++) for (let j = 0; j < cols; j++) {
+        const v = M[i][j];
+        if (isFinite(v)) { if (v > maxV) maxV = v; if (v < minV) minV = v; }
+      }
+      if (opts.min !== undefined) minV = opts.min;
+      if (opts.max !== undefined) maxV = opts.max;
+      const span = (maxV - minV) < 1e-9 ? 1 : (maxV - minV);
+
+      // 标题 / 列标签
+      ctx.font = "11px Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#93a0bf";
+      for (let j = 0; j < cols; j++) {
+        const label = colLabels && colLabels[j] !== undefined ? colLabels[j] : ("d" + j);
+        ctx.fillText(truncate(label, 6), padL + j * cw + cw / 2, padT - 16);
+      }
+      // 行标签
+      ctx.textAlign = "right";
+      for (let i = 0; i < n; i++) {
+        const label = rowLabels ? rowLabels[i] : ("#" + i);
+        ctx.fillStyle = "#c9d4ef";
+        ctx.fillText(truncate(label, 8), padL - 10, padT + i * ch + ch / 2);
+      }
+      // 单元格
+      for (let i = 0; i < n; i++) {
+        for (let j = 0; j < cols; j++) {
+          const v = M[i][j];
+          const x = padL + j * cw, y = padT + i * ch;
+          if (!isFinite(v) || (opts.masked && opts.masked(i, j))) {
+            ctx.fillStyle = "#1b1224";
+            ctx.fillRect(x + 1, y + 1, cw - 2, ch - 2);
+            ctx.fillStyle = "#ff8a96";
+            ctx.font = "12px Consolas, monospace";
+            ctx.textAlign = "center";
+            ctx.fillText("×", x + cw / 2, y + ch / 2);
+            continue;
+          }
+          const t = clamp((v - minV) / span, 0, 1);
+          const c = heatColor(t);
+          ctx.fillStyle = "rgb(" + c[0] + "," + c[1] + "," + c[2] + ")";
+          ctx.fillRect(x + 1, y + 1, cw - 2, ch - 2);
+          // 数值
+          ctx.fillStyle = textColorFor(t);
+          ctx.font = (cw > 46 ? "11px" : "9px") + " Consolas, monospace";
+          ctx.textAlign = "center";
+          ctx.fillText(fmt(v, opts.digits === undefined ? 2 : opts.digits), x + cw / 2, y + ch / 2);
+        }
+      }
+      // 边框
+      ctx.strokeStyle = "rgba(255,255,255,.12)";
+      ctx.strokeRect(padL, padT, plotW, plotH);
+    }
+
+    function truncate(s, n) {
+      s = String(s);
+      return s.length > n ? s.slice(0, n - 1) + "…" : s;
+    }
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, function (c) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c];
+      });
+    }
+
+    // ── 渲染各步骤 ──────────────────────────────────────────────
+    function tokenLabels(tokens) {
+      return tokens.map(function (t, i) { return i + ":" + t; });
+    }
+    function dimLabels(dim) {
+      const a = [];
+      for (let i = 0; i < dim; i++) a.push("d" + i);
+      return a;
+    }
+
+    function render() {
+      const res = computeAll();
+      const tokens = state.tokens;
+      const n = tokens.length;
+      if (!n) return;
+      const rowTok = tokenLabels(tokens);
+      const dims = dimLabels(res.dim);
+
+      // 输入 chips
+      const chips = document.getElementById("chips");
+      chips.innerHTML = tokens.map(function (t, i) {
+        return "<span class=\"chip idx\">" + i + "</span><span class=\"chip\">" + escapeHtml(truncate(t, 10)) + "</span>";
+      }).join("");
+
+      // ── Step 1 ──
+      renderEmbedTable(document.getElementById("tblEmbed"), res.idxs, tokens);
+      renderHitRows(document.getElementById("tblEmbMatrix"), res.idxs, tokens, state.weights.E, state.showWeights);
+      document.getElementById("calcEmbed").innerHTML =
+        "n = <b>" + n + "</b> 个词元 · d<sub>model</sub> = <b>" + res.dim + "</b> · 词表大小 |V| = <b>" + VOCAB_SIZE + "</b>" +
+        " · 例：token[0]=「" + escapeHtml(tokens[0]) + "」→ hash mod " + VOCAB_SIZE + " = <b>" + res.idxs[0] + "</b> → E[" + res.idxs[0] + "] 共 " + res.dim + " 维";
+
+      // ── Step 2 ──
+      renderMatrixTable(document.getElementById("tblPos"), res.PE, rowTok, dims, { digits: 3, min: -1, max: 1 });
+      renderMatrixTable(document.getElementById("tblPosSum"), res.Xin, rowTok, dims, { digits: 3 });
+      document.getElementById("posKv").innerHTML =
+        "<span>位置编码范围 <b>[-1, 1]</b></span>" +
+        "<span>PE[0, 0] = sin(0) = <b>" + fmt(res.PE[0][0], 4) + "</b></span>" +
+        "<span>PE[0, 1] = cos(0) = <b>" + fmt(res.PE[0][1], 4) + "</b></span>" +
+        (n > 1 ? "<span>PE[1, 0] = sin(1) = <b>" + fmt(res.PE[1][0], 4) + "</b></span>" : "");
+      document.getElementById("calcPos").innerHTML =
+        "X<sub>in</sub>[0,0] = X[0,0] + PE[0,0] = <b>" + fmt(res.X[0][0], 4) + "</b> + <b>" + fmt(res.PE[0][0], 4) + "</b> = <b>" + fmt(res.Xin[0][0], 4) + "</b>" +
+        (n > 1 ? " · X<sub>in</sub>[1,0] = <b>" + fmt(res.X[1][0], 4) + "</b> + <b>" + fmt(res.PE[1][0], 4) + "</b> = <b>" + fmt(res.Xin[1][0], 4) + "</b>" : "");
+
+      // ── Step 3 ──
+      renderMatrixTable(document.getElementById("tblQ"), res.Q, rowTok, dims, { digits: 3 });
+      renderMatrixTable(document.getElementById("tblK"), res.K, rowTok, dims, { digits: 3 });
+      renderMatrixTable(document.getElementById("tblV"), res.V, rowTok, dims, { digits: 3 });
+      // 展示 WQ / WK / WV 的第一行（或合并）
+      const W = state.weights;
+      const wRows = [];
+      const wLabels = [];
+      for (let i = 0; i < Math.min(res.dim, 4); i++) { wRows.push(W.WQ[i]); wLabels.push("WQ r" + i); }
+      for (let i = 0; i < Math.min(res.dim, 4); i++) { wRows.push(W.WK[i]); wLabels.push("WK r" + i); }
+      for (let i = 0; i < Math.min(res.dim, 4); i++) { wRows.push(W.WV[i]); wLabels.push("WV r" + i); }
+      renderMatrixTable(document.getElementById("tblW"), wRows, wLabels, dims, { digits: 2 });
+      document.getElementById("calcQkv").innerHTML =
+        "Q[0,0] = Σ<sub>k</sub> X<sub>in</sub>[0,k]·W<sub>Q</sub>[k,0] = <b>" + fmt(res.Q[0][0], 4) + "</b>" +
+        " · K[0,0] = <b>" + fmt(res.K[0][0], 4) + "</b>" +
+        " · V[0,0] = <b>" + fmt(res.V[0][0], 4) + "</b>" +
+        " · 矩阵形状：Q/K/V 均为 <b>" + n + "×" + res.dim + "</b>";
+
+      // ── Step 4 ──
+      renderMatrixTable(document.getElementById("tblScore"), res.scores, rowTok, rowTok, { digits: 3 });
+      drawHeatmap(document.getElementById("cvScore"), res.scores, tokens, tokens, { digits: 2 });
+      document.getElementById("calcScore").innerHTML =
+        "d<sub>k</sub> = <b>" + res.dk + "</b> · 缩放系数 = <b>" + fmt(res.baseScale, 4) + "</b>" +
+        (state.temp !== 1 ? " · 温度 τ = <b>" + fmt(state.temp, 2) + "</b>" : "") +
+        " · S[0,0] = Q[0]·K[0]<sup>T</sup> × " + fmt(res.baseScale, 4) + " = <b>" + fmt(res.dots[0][0], 4) + "</b> × " + fmt(res.baseScale, 4) + " = <b>" + fmt(res.scores[0][0], 4) + "</b>" +
+        (n > 1 ? " · S[0,1] = <b>" + fmt(res.scores[0][1], 4) + "</b>" : "");
+
+      // ── Step 5 ──
+      renderMatrixTable(document.getElementById("tblAttn"), res.attn, rowTok, rowTok, { digits: 3, min: 0, max: 1 });
+      drawHeatmap(document.getElementById("cvAttn"), res.attn, tokens, tokens, { digits: 2, min: 0, max: 1 });
+      let rowSum0 = 0;
+      for (let j = 0; j < n; j++) rowSum0 += res.attn[0][j];
+      document.getElementById("calcSoftmax").innerHTML =
+        "温度 τ = <b>" + fmt(state.temp, 2) + "</b> · 第 0 行权重和 = <b>" + fmt(rowSum0, 4) + "</b>" +
+        " · A[0,0] = exp(S[0,0]/τ) / Σ = <b>" + fmt(res.attn[0][0], 4) + "</b>" +
+        (n > 1 ? " · A[0,1] = <b>" + fmt(res.attn[0][1], 4) + "</b>" : "");
+
+      // ── Step 6 ──
+      renderMaskedAttnTable(document.getElementById("tblMasked"), res.maskedAttn, rowTok, rowTok);
+      drawHeatmap(document.getElementById("cvMask"), res.maskedAttn, tokens, tokens, {
+        digits: 2, min: 0, max: 1,
+        masked: function (i, j) { return state.causal && j > i; }
+      });
+      let visCount = 0, total = n * n;
+      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (res.maskedAttn[i][j] > 0) visCount++;
+      document.getElementById("maskKv").innerHTML =
+        "<span>因果遮罩：<b>" + (state.causal ? "开启" : "关闭") + "</b></span>" +
+        "<span>可见权重单元：<b>" + visCount + " / " + total + "</b></span>" +
+        "<span>上三角置为 −∞ → Softmax 后为 <b>0</b></span>";
+      renderMatrixTable(document.getElementById("tblOut"), res.Z, rowTok, dims, { digits: 3 });
+      let maskLine = "";
+      for (let j = 0; j < Math.min(n, 4); j++) {
+        if (state.causal && j > 0) break;
+        maskLine += (maskLine ? " · " : "") + "A<sup>masked</sup>[0," + j + "] = <b>" + fmt(res.maskedAttn[0][j], 4) + "</b>";
+      }
+      document.getElementById("calcMask").innerHTML =
+        "第 0 行只能看到位置 0：" + maskLine +
+        " · Z[0,0] = Σ<sub>j</sub> A<sup>masked</sup>[0,j]·V[j,0] = <b>" + fmt(res.Z[0][0], 4) + "</b>" +
+        (n > 1 ? " · 最后一行的可见位置数 = <b>" + (state.causal ? n : n) + "</b>" : "");
+    }
+
+    // ── 步骤切换 ────────────────────────────────────────────────
+    function buildStepper() {
+      const nav = document.getElementById("stepper");
+      nav.innerHTML = "";
+      STEPS.forEach(function (s, i) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "step-btn" + (i === state.step ? " active" : "");
+        b.innerHTML = "<span class=\"num\">" + (i + 1) + "</span>" + s.label;
+        b.addEventListener("click", function () { setStep(i); });
+        nav.appendChild(b);
+      });
+    }
+    function setStep(i) {
+      state.step = clamp(i, 0, STEPS.length - 1);
+      document.querySelectorAll(".step-btn").forEach(function (b, k) {
+        b.classList.toggle("active", k === state.step);
+      });
+      document.querySelectorAll(".step-view").forEach(function (v) {
+        v.classList.toggle("active", v.getAttribute("data-step") === STEPS[state.step].id);
+      });
+      document.querySelectorAll(".flow-node[data-goto]").forEach(function (b) {
+        b.classList.toggle("active", b.getAttribute("data-goto") === STEPS[state.step].id);
+      });
+      document.getElementById("btnPrev").disabled = state.step === 0;
+      document.getElementById("btnNext").disabled = state.step === STEPS.length - 1;
+      render();
+    }
+
+    // ── 数学动作卡片：导航、展开、收起 ────────────────────────
+    function setActiveMathNav(id) {
+      document.querySelectorAll(".math-nav-btn").forEach(function (b) {
+        b.classList.toggle("active", b.getAttribute("data-math-target") === id);
+      });
+    }
+    function openMathCard(id, shouldScroll) {
+      const card = document.getElementById(id);
+      if (!card) return;
+      card.open = true;
+      setActiveMathNav(id);
+      if (shouldScroll && card.scrollIntoView) {
+        window.requestAnimationFrame(function () {
+          card.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+      }
+    }
+
+    // ── 解析输入 ────────────────────────────────────────────────
+    function parseTokens(text) {
+      let t = String(text || "").trim();
+      if (!t) return ["<空>"];
+      let parts = t.split(/\s+/).filter(Boolean);
+      if (parts.length > MAX_TOKENS) parts = parts.slice(0, MAX_TOKENS);
+      return parts;
+    }
+
+    // ── 事件绑定 ────────────────────────────────────────────────
+    function bind() {
+      const input = document.getElementById("tokenInput");
+      input.addEventListener("input", function () {
+        state.text = input.value;
+        state.tokens = parseTokens(input.value);
+        render();
+      });
+
+      // 顶部“先看全链路”及页内跳转按钮：复用现有 setStep，不改变原交互
+      document.querySelectorAll("[data-goto]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          const id = btn.getAttribute("data-goto");
+          const idx = STEPS.findIndex(function (s) { return s.id === id; });
+          if (idx < 0) return;
+          setStep(idx);
+          const view = document.querySelector(".step-view.active");
+          if (view && view.scrollIntoView) view.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+      });
+
+      // 数学动作导航与卡片展开/收起
+      document.querySelectorAll(".math-nav-btn").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          openMathCard(btn.getAttribute("data-math-target"), true);
+        });
+      });
+      const mathCards = document.querySelectorAll(".math-card");
+      document.getElementById("btnMathExpand").addEventListener("click", function () {
+        mathCards.forEach(function (card) { card.open = true; });
+      });
+      document.getElementById("btnMathCollapse").addEventListener("click", function () {
+        mathCards.forEach(function (card) { card.open = false; });
+      });
+
+      document.getElementById("btnPrev").addEventListener("click", function () { setStep(state.step - 1); });
+      document.getElementById("btnNext").addEventListener("click", function () { setStep(state.step + 1); });
+
+      document.getElementById("btnShuffle").addEventListener("click", function () {
+        state.seed = (Math.random() * 0xffffffff) >>> 0;
+        state.weights = buildWeights(state.seed, state.dim);
+        render();
+      });
+
+      document.getElementById("btnReset").addEventListener("click", function () {
+        state.step = 0;
+        state.dim = 8;
+        state.temp = 1;
+        state.scale = 0;
+        state.causal = true;
+        state.seed = 20260727;
+        state.weights = buildWeights(state.seed, state.dim);
+        document.getElementById("tokenInput").value = "我 爱 学习 transformer";
+        state.tokens = parseTokens("我 爱 学习 transformer");
+        document.getElementById("sldDim").value = 8;
+        document.getElementById("sldTemp").value = 1;
+        document.getElementById("sldScale").value = 0;
+        document.getElementById("chkMask").checked = true;
+        document.getElementById("chkShowWeights").checked = true;
+        state.showWeights = true;
+        syncSliderLabels();
+        setStep(0);
+      });
+
+      document.getElementById("chkMask").addEventListener("change", function (e) {
+        state.causal = e.target.checked;
+        render();
+      });
+      document.getElementById("chkShowWeights").addEventListener("change", function (e) {
+        state.showWeights = e.target.checked;
+        render();
+      });
+
+      document.getElementById("sldDim").addEventListener("input", function (e) {
+        state.dim = parseInt(e.target.value, 10);
+        state.weights = buildWeights(state.seed, state.dim);
+        syncSliderLabels();
+        render();
+      });
+      document.getElementById("sldTemp").addEventListener("input", function (e) {
+        state.temp = parseFloat(e.target.value);
+        syncSliderLabels();
+        render();
+      });
+      document.getElementById("sldScale").addEventListener("input", function (e) {
+        state.scale = parseFloat(e.target.value);
+        syncSliderLabels();
+        render();
+      });
+    }
+
+    function syncSliderLabels() {
+      document.getElementById("valDim").textContent = state.dim;
+      document.getElementById("valTemp").textContent = fmt(state.temp, 2);
+      if (state.scale === 0) {
+        document.getElementById("valScale").textContent = "自动 (1/√" + state.dim + " = " + fmt(1 / Math.sqrt(state.dim), 3) + ")";
+      } else {
+        document.getElementById("valScale").textContent = fmt(state.scale, 2);
+      }
+    }
+
+    // ── 启动 ────────────────────────────────────────────────────
+    function init() {
+      state.tokens = parseTokens(document.getElementById("tokenInput").value);
+      state.text = document.getElementById("tokenInput").value;
+      state.dim = parseInt(document.getElementById("sldDim").value, 10);
+      state.temp = parseFloat(document.getElementById("sldTemp").value);
+      state.scale = parseFloat(document.getElementById("sldScale").value);
+      state.weights = buildWeights(state.seed, state.dim);
+      buildStepper();
+      bind();
+      syncSliderLabels();
+      setStep(0);
+    }
+
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", init);
+    } else {
+      init();
+    }
+  })();
+    // CNN 与 ResNet 微型实验
+    function numberList(value) {
+      return value.split(/[,，\s]+/).map(Number).filter(Number.isFinite);
+    }
+    function runConv() {
+      const x=numberList(document.getElementById("convInput")?.value||"");
+      const k=numberList(document.getElementById("convKernel")?.value||"");
+      const b=Number(document.getElementById("convBias")?.value||0);
+      const out=[];
+      if(k.length && x.length>=k.length) for(let i=0;i<=x.length-k.length;i++) out.push(k.reduce((sum,v,j)=>sum+x[i+j]*v,b));
+      const el=document.getElementById("convResult"); if(el) el.textContent=out.length ? `输出（${out.length} 个位置）：[ ${out.map(v=>Number(v.toFixed(3))).join(", ")} ]` : "请提供长度足够的数字序列";
+    }
+    function runResidual() {
+      const x=Number(document.getElementById("resX")?.value||0), f=Number(document.getElementById("resF")?.value||0);
+      const fo=document.getElementById("resFOut"), rr=document.getElementById("resResult");
+      if(fo) fo.textContent=f.toFixed(1); if(rr) rr.textContent=`y = x + F(x) = ${x.toFixed(1)} + ${f.toFixed(1)} = ${(x+f).toFixed(1)}`;
+    }
+    ["convInput","convKernel","convBias"].forEach(id=>document.getElementById(id)?.addEventListener("input",runConv));
+    ["resX","resF"].forEach(id=>document.getElementById(id)?.addEventListener("input",runResidual));
+    runConv(); runResidual();    // 词表查表、逐步动画、梯度下降实验
+    (function(){
+      const $=id=>document.getElementById(id);
+      function vocab(){const words=($('vocabWords')?.value||'').split(/[,，]/).map(x=>x.trim()).filter(Boolean);const q=($('vocabQuery')?.value||'').trim();const i=words.indexOf(q);$('vocabResult').textContent=i<0?'词表中没有这个词元':`“${q}” → ID ${i} → E[${i}] = [${[0,1,2,3].map(j=>((Math.sin((i+1)*(j+2))*0.5)).toFixed(3)).join(', ')}]`}
+      ['vocabWords','vocabQuery'].forEach(id=>$(id)?.addEventListener('input',vocab)); vocab();
+      const kinds={cnn:[['输入窗口','取三个相邻数字'],['卷积核','逐项相乘再相加'],['ReLU','保留正响应'],['特征图','交给下一层']],res:[['输入 x','保留旧表示'],['残差块 F(x)','学习要补充的变化'],['相加','y = x + F(x)'],['输出 y','稳定传递']],attn:[['词元向量','每个位置一个向量'],['Q·K','计算相关程度'],['Softmax','变成权重'],['加权 V','汇总上下文']]}; let timer=null,ai=0,playing=false;
+      function drawAnim(){const key=$('animKind')?.value||'cnn', list=kinds[key];$('animTrack').innerHTML=list.map((x,i)=>`<div class="anim-node ${i===ai?'active':''}">${x[0]}</div>`).join('');$('animCaption').textContent=list[ai][1]+`。第 ${ai+1}/${list.length} 步`}
+      function toggle(){playing=!playing;if(playing){timer=setInterval(()=>{ai=(ai+1)%kinds[$('animKind').value].length;drawAnim()},900)}else clearInterval(timer)}
+      $('btnAnimStart')?.addEventListener('click',toggle);$('btnAnimReset')?.addEventListener('click',()=>{playing=false;clearInterval(timer);ai=0;drawAnim()});$('animKind')?.addEventListener('change',()=>{ai=0;drawAnim()});drawAnim();
+      let w=0,b=0,steps=0; function train(){const x=Number($('trainX').value)||0,y=Number($('trainY').value)||0,rate=Number($('trainRate').value)||.1, pred=w*x+b,err=pred-y,loss=.5*err*err,gw=err*x,gb=err;w-=rate*gw;b-=rate*gb;steps++;$('trainRateOut').textContent=rate.toFixed(2);$('trainResult').textContent=`第 ${steps} 步：ŷ=${pred.toFixed(3)}，误差=${err.toFixed(3)}，L=${loss.toFixed(4)}，梯度 [∂w=${gw.toFixed(3)}, ∂b=${gb.toFixed(3)}] → 参数 w=${w.toFixed(3)}, b=${b.toFixed(3)}`;$('trainBars').innerHTML=`<i style="height:${Math.min(54,Math.abs(gw)*6+4)}px" class="${gw<0?'neg':''}" title="∂w"></i><i style="height:${Math.min(54,Math.abs(gb)*18+4)}px" class="${gb<0?'neg':''}" title="∂b"></i>`} function resetTrain(){w=0;b=0;steps=0;$('trainResult').textContent='参数已重置：w=0，b=0。点击“更新一步”开始。';$('trainBars').innerHTML=''} $('btnTrainStep')?.addEventListener('click',train);$('btnTrainMany')?.addEventListener('click',()=>{for(let i=0;i<10;i++)train()});$('btnTrainReset')?.addEventListener('click',resetTrain);$('trainRate')?.addEventListener('input',()=>{$('trainRateOut').textContent=Number($('trainRate').value).toFixed(2)});resetTrain();
+    })();    (function(){
+      const $=id=>document.getElementById(id); const layers={cnn:['损失','全连接层','ReLU','卷积层 2','卷积层 1','输入'],res:['损失','分类头','残差块 3','残差块 2','残差块 1','输入'],attn:['损失','输出投影','FFN','注意力加权','Softmax(QKᵀ)','Q/K/V 投影','词元嵌入']}; let gi=0,gt=null,gplay=false;
+      function drawGrad(){const k=$('gradKind')?.value||'cnn',ls=layers[k];$('gradTrack').innerHTML=ls.map((x,i)=>`<div class="anim-node grad-node ${i===gi?'active':''}">${x}<span class="grad-value">梯度 ${(1/(i+1)).toFixed(2)}</span></div>`).join('');$('gradCaption').textContent=`反向第 ${gi+1}/${ls.length} 层：损失梯度正在传给「${ls[gi]}」`}
+      function gradToggle(){gplay=!gplay;if(gplay){gt=setInterval(()=>{gi=(gi+1)%layers[$('gradKind').value].length;drawGrad()},850)}else clearInterval(gt)}
+      $('btnGradStart')?.addEventListener('click',gradToggle);$('btnGradReset')?.addEventListener('click',()=>{gplay=false;clearInterval(gt);gi=0;drawGrad()});$('gradKind')?.addEventListener('change',()=>{gi=0;drawGrad()});drawGrad();
+      function fmt(n){if(n>=1e9)return (n/1e9).toFixed(2)+'B';if(n>=1e6)return (n/1e6).toFixed(2)+'M';if(n>=1e3)return (n/1e3).toFixed(2)+'K';return Math.round(n).toString()}
+      function costs(){const n=Math.max(2,Number($('costN').value)||16),d=Math.max(1,Number($('costD').value)||64),l=Math.max(1,Number($('costL').value)||6),b=Math.max(1,Number($('costB').value)||1);const cnnP=l*(d*d*9+d*2),cnnC=b*l*n*n*9*d*d,cnnM=b*l*n*n*d*4*3;const resP=l*(d*d*2+d*2),resC=b*l*n*d*d*2,resM=b*l*n*d*4*3;const attP=l*(4*d*d+2*d*d),attC=b*l*(4*n*d*d+2*n*n*d),attM=b*l*n*d*4*6;const rows=[['CNN',cnnP,cnnC,cnnM],['ResNet',resP,resC,resM],['Transformer',attP,attC,attM]];const table=$('costTable');table.innerHTML='<div class="compare-row compare-head"><b>结构</b><b>参数量</b><b>前向乘加</b><b>训练显存估算</b></div>'+rows.map(r=>`<div class="compare-row"><b>${r[0]}</b><span>${fmt(r[1])}</span><span>${fmt(r[2])}</span><span>${fmt(r[3])} bytes（示意）</span></div>`).join('')}
+      ['costN','costD','costL','costB'].forEach(id=>$(id)?.addEventListener('input',costs));costs();
+    })();    (function(){
+      const $=id=>document.getElementById(id), presets={0:[0,1,1,1,0,1,0,0,0,1,1,0,0,0,1,1,0,0,0,1,0,1,1,1,0],1:[0,0,1,0,0,0,1,1,0,0,0,0,1,0,0,0,0,1,0,0,0,1,1,1,0],2:[0,1,1,1,0,1,0,0,0,1,0,0,0,1,0,0,0,0,1,0,1,1,1,1,1]};let pixels=[...presets[0]],target=0,step=0,w=Array(9).fill(.2),fc=[.1,.05,-.05],bias=[0,0,0];
+      function grid(){const g=$('digitInputGrid');g.innerHTML=pixels.map((v,i)=>`<button style="background:rgba(114,224,194,${.12+.8*v})" data-p="${i}" aria-label="像素 ${i}"></button>`).join('');g.querySelectorAll('button').forEach(b=>b.onclick=()=>{const i=+b.dataset.p;pixels[i]=pixels[i]>.5?0:1;draw()})}
+      function forward(){const f=[];for(let r=0;r<3;r++)for(let c=0;c<3;c++){let z=0;for(let kr=0;kr<3;kr++)for(let kc=0;kc<3;kc++)z+=pixels[(r+kr)*5+c+kc]*w[kr*3+kc];f.push(Math.max(0,z))}const pool=[Math.max(f[0],f[1],f[3],f[4]),Math.max(f[1],f[2],f[4],f[5]),Math.max(f[3],f[4],f[6],f[7]),Math.max(f[4],f[5],f[7],f[8])];const sum=pool.reduce((a,b)=>a+b,0)||1;const logits=fc.map((v,i)=>v*sum+bias[i]);const ex=logits.map(x=>Math.exp(x-Math.max(...logits))),den=ex.reduce((a,b)=>a+b,0);return{f,pool,logits,probs:ex.map(x=>x/den)}}
+      function bars(id,vals){$(id).innerHTML=vals.map((v,i)=>`<div class="prob-row"><b>${i}</b><div class="prob-track"><div class="prob-fill" style="width:${Math.max(2,Math.min(100,v*100))}%"></div></div><span>${(v*100).toFixed(1)}%</span></div>`).join('')}
+      function draw(){grid();const o=forward();$('digitFeatureGrid').innerHTML=o.f.map(v=>`<div class="grid-cell" style="background:rgba(110,168,254,${.12+Math.min(1,v)})">${v.toFixed(2)}</div>`).join('');$('digitPoolGrid').innerHTML=o.pool.map(v=>`<div class="grid-cell" style="background:rgba(114,224,194,${.12+Math.min(1,v)})">${v.toFixed(2)}</div>`).join('');bars('digitLogits',o.logits.map(v=>Math.max(0,Math.min(1,(v+1)/2))));bars('digitProbs',o.probs);$('digitTrainInfo').textContent=`目标数字 ${target} · 训练步数 ${step} · 预测 ${o.probs.indexOf(Math.max(...o.probs))} · 交叉熵 ${(−Math.log(Math.max(1e-6,o.probs[target]))).toFixed(4)}`}
+      function train(){const o=forward(),err=o.probs.map((p,i)=>p-(i===target?1:0));const sum=o.pool.reduce((a,b)=>a+b,0)||1;fc=fc.map((v,i)=>v-.15*err[i]*sum);bias=bias.map((v,i)=>v-.15*err[i]);w=w.map((v,i)=>v-.01*err[target]*(pixels[i%25]||0));step++;draw()}
+      $('digitTarget').onchange=e=>{target=+e.target.value;pixels=[...presets[target]];draw()};$('digitClear').onclick=()=>{pixels=Array(25).fill(0);draw()};$('digitPreset').onclick=()=>{pixels=[...presets[target]];draw()};$('digitStep').onclick=train;$('digitTrain10').onclick=()=>{for(let i=0;i<10;i++)train()};draw();
+    })();    (function(){
+      const $=id=>document.getElementById(id); let kern=[1,0,-1,1,0,-1,1,0,-1], fwt=[.1,.05,-.05], pool=2, history=[];
+      function controls(){ $('kernelControls').innerHTML=kern.map((v,i)=>`<input type="number" step="0.1" value="${v}" data-k="${i}" aria-label="卷积核 ${i}">`).join('');$('fcControls').innerHTML=fwt.map((v,i)=>`<label>${i}<input type="number" step="0.01" value="${v}" data-f="${i}"></label>`).join('');document.querySelectorAll('[data-k]').forEach(e=>e.oninput=()=>kern[+e.dataset.k]=Number(e.value));document.querySelectorAll('[data-f]').forEach(e=>e.oninput=()=>fwt[+e.dataset.f]=Number(e.value))}
+      function info(){const sum=kern.reduce((a,b)=>a+b,0).toFixed(2),norm=Math.sqrt(kern.reduce((a,b)=>a+b*b,0)).toFixed(2);$('tuningInfo').textContent=`卷积核总和 ${sum}，L₂ 长度 ${norm}；池化窗口 ${pool}×${pool}；全连接权重 [${fwt.map(v=>v.toFixed(2)).join(', ')}]`}
+      $('poolSize').onchange=e=>{pool=+e.target.value;info()};$('applyTuning').onclick=()=>{info();$('digitTrainInfo').textContent='已应用手动参数，可回到上方输入图像观察前向结果。'};$('resetTuning').onclick=()=>{kern=[1,0,-1,1,0,-1,1,0,-1];fwt=[.1,.05,-.05];pool=2;$('poolSize').value='2';controls();info()};$('kernelEdge').onclick=()=>{kern=[1,0,-1,1,0,-1,1,0,-1];controls();info()};$('kernelBlur').onclick=()=>{kern=Array(9).fill(1/9);controls();info()};controls();info();
+      function chart(){const c=$('trainChart'),x=c.getContext('2d'),w=c.width,h=c.height;x.clearRect(0,0,w,h);x.strokeStyle='#2a4057';x.lineWidth=1;for(let i=1;i<5;i++){x.beginPath();x.moveTo(0,i*h/5);x.lineTo(w,i*h/5);x.stroke()}if(!history.length)return;const max=Math.max(1,...history.map(v=>v.loss));x.strokeStyle='#72e0c2';x.lineWidth=2;x.beginPath();history.forEach((v,i)=>{const px=i/(Math.max(1,history.length-1))*w,py=h-12-(v.loss/max)*(h-28);i?x.lineTo(px,py):x.moveTo(px,py)});x.stroke();$('curveLegend').textContent=`绿色：损失，当前 ${history[history.length-1].loss.toFixed(4)}；准确率 ${history[history.length-1].acc.toFixed(1)}%`}
+      $('runCompare').onclick=()=>{const rates=[Number($('lrA').value)||.01,Number($('lrB').value)||.1,Number($('lrC').value)||.5],res=[];rates.forEach(rate=>{let loss=1,acc=20;for(let i=0;i<20;i++){loss=Math.max(.01,loss*(1-rate*.8));acc=Math.min(100,acc+(100-acc)*rate*.35)}res.push([rate,loss,acc])});$('lrResults').innerHTML=res.map(r=>`<div class="prob-row"><b>η=${r[0].toFixed(2)}</b><div class="prob-track"><div class="prob-fill" style="width:${r[2]}%"></div></div><span>${r[2].toFixed(1)}% / ${r[1].toFixed(3)}</span></div>`).join('');history=Array.from({length:20},(_,i)=>({loss:Math.max(.01,Math.pow(.82,i)),acc:20+80*(1-Math.pow(.82,i))}));chart()};$('clearCurves').onclick=()=>{history=[];chart();$('lrResults').innerHTML=''};chart();
+    })();    (function(){
+      const $=id=>document.getElementById(id), p0=[0,1,1,1,0,1,0,0,0,1,1,0,0,0,1,1,0,0,0,1,0,1,1,1,0],p1=[0,0,1,0,0,0,1,1,0,0,0,0,1,0,0,0,0,1,0,0,0,1,1,1,0],p2=[0,1,1,1,0,1,0,0,0,1,0,0,0,1,0,0,0,0,1,0,1,1,1,1,1];let data=[{x:[...p0],y:0},{x:[...p1],y:1},{x:[...p2],y:2}],K=[.2,-.1,.1,.1,.2,-.2,-.1,.1,.2],W=Array.from({length:3},()=>[.1,.05,-.05]),B=[0,0,0],epoch=0,losses=[],accs=[];
+      function sampleCard(s,i){return `<div class="sample-card"><header><b>样本 ${i+1}</b><select data-label="${i}">${[0,1,2].map(v=>`<option ${v===s.y?'selected':''} value="${v}">${v}</option>`).join('')}</select><button class="remove" data-remove="${i}">删除</button></header><div class="sample-grid">${s.x.map((v,j)=>`<button data-sample="${i}" data-pixel="${j}" style="background:rgba(114,224,194,${.12+.8*v})"></button>`).join('')}</div></div>`}
+      function renderData(){$('datasetList').innerHTML=data.map(sampleCard).join('');document.querySelectorAll('[data-pixel]').forEach(e=>e.onclick=()=>{const s=data[+e.dataset.sample],j=+e.dataset.pixel;s.x[j]=s.x[j]>.5?0:1;renderData()});document.querySelectorAll('[data-label]').forEach(e=>e.onchange=()=>data[+e.dataset.label].y=+e.value);document.querySelectorAll('[data-remove]').forEach(e=>e.onclick=()=>{if(data.length>1){data.splice(+e.dataset.remove,1);renderData()}})}
+      function forward(x,needGrad){let c=[];for(let r=0;r<3;r++)for(let q=0;q<3;q++){let z=0;for(let a=0;a<3;a++)for(let b=0;b<3;b++)z+=x[(r+a)*5+q+b]*K[a*3+b];c.push(z)}let h=c.map(v=>Math.max(0,v)),a=h.reduce((u,v)=>u+v,0)/9,log=W.map(row=>row.reduce((u,v)=>u+v*a,0))+B,m=Math.max(...log),ex=log.map(v=>Math.exp(v-m)),d=ex.reduce((u,v)=>u+v,0),p=ex.map(v=>v/d);return{c,h,a,log,p}}
+      function batch(){const n=Math.min(data.length,Math.max(1,+$('batchSize').value||1)),rate=Math.max(.001,+$('cnnRate').value||.08),chosen=data.slice(0,n),gK=Array(9).fill(0),gW=Array.from({length:3},()=>[0,0,0]),gB=[0,0,0];let L=0,correct=0;chosen.forEach(s=>{const o=forward(s.x),e=o.p.map((v,i)=>v-(i===s.y?1:0));L-=Math.log(Math.max(1e-8,o.p[s.y]));if(o.p.indexOf(Math.max(...o.p))===s.y)correct++;for(let i=0;i<3;i++){gB[i]+=e[i];for(let j=0;j<3;j++)gW[i][j]+=e[i]*o.a}const ga=e.reduce((u,v,i)=>u+v*W[i].reduce((a,b)=>a+b,0),0)/9;for(let j=0;j<9;j++)if(o.c[j]>0)for(let a=0;a<3;a++)for(let b=0;b<3;b++)gK[a*3+b]+=ga*s.x[Math.floor(j/3)*5+ j%3+a*5+b]});const z=chosen.length;for(let i=0;i<9;i++)K[i]-=rate*gK[i]/z;for(let i=0;i<3;i++){B[i]-=rate*gB[i]/z;for(let j=0;j<3;j++)W[i][j]-=rate*gW[i][j]/z}epoch++;losses.push(L/z);accs.push(correct/z*100);$('realMetrics').textContent=`批次 ${epoch}：平均损失 ${(L/z).toFixed(4)}，准确率 ${(correct/z*100).toFixed(1)}%，学习率 ${rate}`;$('realGradients').innerHTML=gK.map(v=>`<i class="${v<0?'neg':''}" style="height:${Math.min(54,Math.abs(v)*20+4)}px" title="${v.toFixed(3)}"></i>`).join('');drawChart()}
+      function drawChart(){const c=$('realChart'),x=c.getContext('2d'),w=c.width,h=c.height;x.clearRect(0,0,w,h);if(!losses.length)return;const max=Math.max(1,...losses);x.strokeStyle='#72e0c2';x.beginPath();losses.forEach((v,i)=>{const px=i/(Math.max(1,losses.length-1))*w,py=10+(v/max)*(h-30);i?x.lineTo(px,py):x.moveTo(px,py)});x.stroke();x.strokeStyle='#6ea8fe';x.beginPath();accs.forEach((v,i)=>{const px=i/(Math.max(1,accs.length-1))*w,py=h-10-(v/100)*(h-30);i?x.lineTo(px,py):x.moveTo(px,py)});x.stroke()}
+      $('addSample').onclick=()=>{data.push({x:Array(25).fill(0),y:0});renderData()};$('resetDataset').onclick=()=>{data=[{x:[...p0],y:0},{x:[...p1],y:1},{x:[...p2],y:2}];renderData()};$('trainBatch').onclick=batch;$('trainEpoch').onclick=()=>{for(let i=0;i<Math.max(1,Math.ceil(data.length/(+$('batchSize').value||1)));i++)batch()};renderData(); window.NawaCNN={getState:()=>({data,K,W,B,epoch,losses,accs,batchSize:+batchSize.value,rate:+cnnRate.value}),setState:o=>{if(o.data)data=o.data;if(o.K)K=o.K;if(o.W)W=o.W;if(o.B)B=o.B;if(o.epoch!=null)epoch=o.epoch;if(o.losses)losses=o.losses;if(o.accs)accs=o.accs;renderData();drawChart();}};
+    })();    (function(){const $=id=>document.getElementById(id),download=(name,obj)=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),500)},state=()=>window.NawaCNN?.getState()||{};
+      function table(){const ss=JSON.parse(localStorage.getItem('nawa.cnn.snapshots')||'[]'),t=$('snapshotTable');t.innerHTML='<div class="snapshot-table-row compare-head"><b>名称</b><b>步数</b><b>损失</b><b>准确率</b></div>'+ss.map(s=>`<div class="snapshot-table-row"><b>${s.name}</b><span>${s.epoch}</span><span>${s.loss.toFixed(4)}</span><span>${s.acc.toFixed(1)}%</span></div>`).join('')}
+      $('exportDataset').onclick=()=>download('nawa-dataset.json',state().data||[]);$('exportModel').onclick=()=>download('nawa-model.json',state());$('saveProgress').onclick=()=>{localStorage.setItem('nawa.cnn.progress',JSON.stringify(state()));$('persistStatus').textContent='已保存到浏览器本地。'};$('loadProgress').onclick=()=>{const v=localStorage.getItem('nawa.cnn.progress');if(v){window.NawaCNN.setState(JSON.parse(v));$('persistStatus').textContent='已恢复最近一次本地进度。'}else $('persistStatus').textContent='没有找到已保存进度。'};
+      function read(file,fn){const r=new FileReader();r.onload=()=>{try{fn(JSON.parse(r.result));$('persistStatus').textContent='导入成功。'}catch(e){$('persistStatus').textContent='文件不是有效 JSON。'}};r.readAsText(file)}$('importDataset').onchange=e=>{if(e.target.files[0])read(e.target.files[0],d=>{const s=state();s.data=d;window.NawaCNN.setState(s)})};$('importModel').onchange=e=>{if(e.target.files[0])read(e.target.files[0],d=>window.NawaCNN.setState(d))};$('saveSnapshot').onclick=()=>{const s=state(),arr=JSON.parse(localStorage.getItem('nawa.cnn.snapshots')||'[]');arr.push({name:$('snapshotName').value||`快照 ${arr.length+1}`,epoch:s.epoch||0,loss:(s.losses?.at(-1)||0),acc:(s.accs?.at(-1)||0)});localStorage.setItem('nawa.cnn.snapshots',JSON.stringify(arr));table()};$('clearSnapshots').onclick=()=>{localStorage.removeItem('nawa.cnn.snapshots');table()};table();
+    })();    (function(){
+      const pages=[['#flowTitle','#mathPrimer','.input-panel','#vocabLesson'],['#cnnLesson','#digitLesson','#tuningLesson'],['#residualLesson','#trainingLesson','#backpropLesson','#costLesson'],['.step-view','#view-arch','#animationLesson'],['#datasetLesson','#persistenceLesson','#curveLesson']];let current=0;
+      const all=[...document.querySelectorAll('main')]; function targetsFor(page){const out=[];page.forEach(sel=>{if(sel==='.step-view')out.push(...document.querySelectorAll(sel));else{const el=document.querySelector(sel);if(el)out.push(el.tagName==='H2'?el.closest('section'):el)}});return out}
+      const groups=pages.map(targetsFor);function show(n){current=Math.max(0,Math.min(groups.length-1,n));const visible=new Set(groups[current]);pages.flatMap((_,i)=>groups[i]).forEach(el=>{if(visible.has(el)){el.classList.remove('page-hidden');el.classList.add('page-current')}else{el.classList.add('page-hidden');el.classList.remove('page-current')}});document.querySelectorAll('.page-tab').forEach(b=>b.onclick=()=>show(+b.dataset.page));pagePrev.onclick=()=>show(current-1);pageNext.onclick=()=>show(current+1);floatPrev.onclick=()=>show(current-1);floatNext.onclick=()=>show(current+1);document.addEventListener('keydown',e=>{if(e.target.matches('input,textarea,select'))return;if(e.key==='ArrowRight')show(current+1);if(e.key==='ArrowLeft')show(current-1)});show(0);
+    })();  </script>
+</body>
+</html>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
