@@ -1010,6 +1010,7 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
     const compare=el('button','','对比本机模型'), results=el('pre');
     compare.hidden=true;
     results.style.cssText='max-height:80px;overflow:auto;white-space:pre-wrap';
+    const neuralLive=el('pre'); neuralLive.style.cssText='margin:8px 12px;padding:10px;background:#0d1622;color:#9fe8d0;white-space:pre-wrap;line-height:1.5'; neuralLive.textContent='神经网络链路：等待数据';
     compare.onclick=async()=>{
       compare.disabled=true;
       results.textContent='正在重跑最近一段录音…';
@@ -1020,7 +1021,7 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
       } catch(e) { results.textContent='复核失败 '+e.message; }
       finally { compare.disabled=false; }
     };
-    models.append(modelTitle,counts,speech,play,compare,replay,results);
+    models.append(modelTitle,counts,speech,neuralLive,play,compare,replay,results);
     card.append(models);
     const wakeLive=el('div');
     wakeLive.id='wake-live';
@@ -1041,6 +1042,7 @@ textarea.g-in{resize:vertical;min-height:32px;word-break:break-all}
         const data=await api('/api/runtime/models');
         if(!data.calls) return;
         compare.hidden=play.hidden=!data.has_sample;
+        const neural=data.neural||{}; neuralLive.textContent=['输入特征  speech='+Number(neural.speech_activity||0).toFixed(2)+'  acoustic='+Number(neural.acoustic_intent||0).toFixed(2),'ASR  '+(neural.transcript||'—')+'  semantic='+Number(neural.semantic_confidence||0).toFixed(2),'融合  visible='+!!neural.person_visible+'  looking='+!!neural.looking+'  recent='+!!neural.recent_dialogue,'候选事件  '+(neural.candidate?'可能在呼叫':'未触发')+'  confidence='+Number(neural.confidence||0).toFixed(2)+'  '+(neural.shadow?'shadow':'active'),'LLM  负责理解候选事件并决定是否回应'].join('\n');
         const netReady=!!data.netReady, netEnabled=!!data.netEnabled;
         const netScore=Number(data.netScore)||0, netSim=Number(data.netSimilarity)||0;
         wlState.textContent=!netReady?'未加载':(netEnabled?'启用':'影子');

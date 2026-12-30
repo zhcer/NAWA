@@ -1641,6 +1641,22 @@ void registerControlRoutes(httplib::Server& stServer, ControlContext& stCtx) {
             {"netFrames",r.netFrames.load()},{"netHits",r.netHits.load()},
             {"streamHits",r.streamHits.load()},{"streamLeadMs",r.streamLeadMs.load()}};
         {
+            std::lock_guard<std::mutex> lock(r.addressingMutex);
+            out["neural"] = {
+                {"speech_activity", r.addressingState.audio.speech_activity},
+                {"acoustic_intent", r.addressingState.audio.acoustic_intent},
+                {"transcript", r.addressingState.semantic.transcript},
+                {"semantic_confidence", r.addressingState.semantic.confidence},
+                {"person_visible", r.addressingState.person_visible},
+                {"looking", r.addressingState.looking},
+                {"recent_dialogue", r.addressingState.recent_dialogue},
+                {"candidate", r.addressingCandidate.candidate},
+                {"confidence", r.addressingCandidate.confidence},
+                {"shadow", r.addressingCandidate.shadow},
+                {"model_id", r.addressingCandidate.model_id}
+            };
+        }
+        {
             std::lock_guard<std::mutex> lock(r.sampleMutex);
             if(!r.lastSpeech.empty()) out["speech"]=Json::parse(r.lastSpeech);
             out["has_sample"]=!r.sampleWav.empty();

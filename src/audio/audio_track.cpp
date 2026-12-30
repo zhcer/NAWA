@@ -8,7 +8,9 @@
 #include "nawa/audio/audio_track.h"
 #include "nawa/audio/processing/audio_processing.h"
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <utility>
 
 #include "nawa/audio/iaudio_capture.h"
@@ -57,6 +59,13 @@ public:
                 break;
             }
             m_upRecognizer->setUtteranceHandler([this](const Utterance& stUtt) {
+                {
+                    std::lock_guard<std::mutex> lock(wakeRuntime().addressingMutex);
+                    wakeRuntime().addressingState.semantic.transcript = stUtt.m_sText;
+                    wakeRuntime().addressingState.semantic.confidence = 0.0F;
+                    wakeRuntime().addressingCandidate = neural::fuseAddressing(
+                        wakeRuntime().addressingState, true);
+                }
                 if (true == static_cast<bool>(m_stCb.m_fnUtterance)) {
                     m_stCb.m_fnUtterance(stUtt);
                 }
@@ -244,7 +253,16 @@ private:
     void acceptAndReport(const float* pSamples, int32_t s32Count, int64_t s64TsMs) {
         bool bSpeaking = false;
 
-        (void)s64TsMs;
+        float energy = 0.0F;
+        for (int32_t i = 0; i < s32Count; ++i) energy += pSamples[i] * pSamples[i];
+        const float rms = s32Count > 0 ? std::sqrt(energy / static_cast<float>(s32Count)) : 0.0F;
+        auto& runtime = wakeRuntime();
+        {
+            std::lock_guard<std::mutex> lock(runtime.addressingMutex);
+            runtime.addressingState.audio.speech_activity = std::clamp(rms * 12.0F, 0.0F, 1.0F);
+            runtime.addressingState.audio.timestamp_ms = s64TsMs;
+            runtime.addressingCandidate = neural::fuseAddressing(runtime.addressingState, true);
+        }
         m_upRecognizer->acceptPcm(pSamples, s32Count, s64TsMs);
         bSpeaking = m_upRecognizer->isSpeaking();
         wakeRuntime().listening = bSpeaking;

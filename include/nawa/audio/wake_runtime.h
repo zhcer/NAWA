@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <mutex>
 #include <vector>
+#include "nawa/neural/addressing.h"
 
 namespace nawa {
 /// 最近一次推理的墙钟耗时和累计次数。
@@ -71,6 +72,18 @@ struct WakeRuntime {
     std::atomic<bool> netReady{false}, netEnabled{false}, netProfile{false};
     std::atomic<float> netScore{0.0F}, netSimilarity{0.0F};
     std::atomic<int> netVersion{0};
+    std::mutex addressingMutex;
+    neural::MultimodalState addressingState;
+    neural::AddressingCandidate addressingCandidate;
+    void updateAddressing(const neural::MultimodalState& state, bool shadow=true) {
+        std::lock_guard<std::mutex> lock(addressingMutex);
+        addressingState = state;
+        addressingCandidate = neural::fuseAddressing(state, shadow);
+    }
+    neural::AddressingCandidate addressing() {
+        std::lock_guard<std::mutex> lock(addressingMutex);
+        return addressingCandidate;
+    }
     std::atomic<uint64_t> netFrames{0}, netHits{0}, streamHits{0};
     std::atomic<int> streamLeadMs{-1};
     std::atomic<bool> needObjects{false},needFace{false};

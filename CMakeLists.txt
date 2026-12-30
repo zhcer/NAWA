@@ -55,6 +55,8 @@ set(NAWA_CORE_SOURCES
   src/config/config.cpp
   src/learning.cpp
   src/identity.cpp
+  src/neural/network_registry.cpp
+  src/neural/addressing.cpp
   src/control/runtime_stats.cpp
   src/control/runtime_tunables.cpp
   src/control/command_queue.cpp
@@ -227,6 +229,13 @@ target_include_directories(nawa_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/include
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 add_test(NAME nawa_tests COMMAND nawa_tests)
+
+add_executable(nawa_addressing_tests
+  tests/test_addressing.cpp
+  src/neural/addressing.cpp)
+target_include_directories(nawa_addressing_tests PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME nawa_addressing_tests COMMAND nawa_addressing_tests)
 
 add_executable(nawa_pool_tests
   tests/test_thread_pool.cpp
