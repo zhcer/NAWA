@@ -42,10 +42,10 @@ build/nawa.exe --config configs/local.json
 
 ### 本地采集与训练
 
-本机 Python 环境位于 `%LOCALAPPDATA%\NAWA\dev-agent\wake-env`。新环境需 Python 3.12、numpy、torch、onnx、onnxruntime，主动录音还需 sounddevice。以下操作从仓库根目录执行，录音仅在手动启动 record 并按回车后开始。不要把个人音频放入编码工作区。
+本机 Python 环境位于 `%LOCALAPPDATA%\NAWA\wake-env`。新环境需 Python 3.12、numpy、torch、onnx、onnxruntime，主动录音还需 sounddevice。以下操作从仓库根目录执行，录音仅在手动启动 record 并按回车后开始。请勿提交个人音频。
 
 ~~~powershell
-$py = "$env:LOCALAPPDATA\NAWA\dev-agent\wake-env\Scripts\python.exe"
+$py = "$env:LOCALAPPDATA\NAWA\wake-env\Scripts\python.exe"
 & $py scripts/wake_samples.py record --count 10 --seconds 2
 & $py scripts/wake_samples.py list
 & $py scripts/wake_samples.py label --id $id --class positive --split enroll

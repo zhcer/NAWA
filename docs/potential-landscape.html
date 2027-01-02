@@ -1,0 +1,870 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NAWA · 从一滴水到一个人</title>
+<style>
+:root{--text:#e9f2ff;--muted:#9db0c9;--accent:#65d8ff;--line:#29415e}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(circle at 20% 0,#152d49 0,#09111f 50%);color:var(--text);font:15px/1.5 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1260px;margin:auto;padding:28px 20px 48px}
+h1{margin:0 0 6px;font-size:28px}
+p{color:var(--muted);margin:6px 0}
+.panel{min-width:0;border:1px solid var(--line);border-radius:14px;padding:16px;box-shadow:0 12px 30px #0003}
+.legend{display:flex;flex-wrap:wrap;color:var(--muted);font-size:13px}
+output{text-align:right;color:var(--accent)}
+details{color:var(--muted)}summary{cursor:pointer}
+@media(max-width:550px){main{padding:14px 9px}}
+#field{--ice:#76dafa;--green:#71ebbd;--peach:#ffbc85;font-variant-numeric:tabular-nums}
+#field .frow{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+#field .wide{justify-content:space-between}
+#field .fgrid{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(320px,1fr);gap:14px}
+#field .panel{margin-top:14px;background:#101e30}
+#field h2{margin:0;font-size:17px}
+#field button,#field select{font:inherit;font-size:14px;padding:7px 12px;background:#152c43;border-radius:8px;border:1px solid #35526d;color:#d5e6fa;cursor:pointer}
+#field button:hover{border-color:#90e9ff}
+#field button:disabled{opacity:.5;cursor:default}
+#field button.selected,#field button.primary{background:var(--green);color:#10253a;border-color:transparent;font-weight:bold}
+#field .eyebrow{letter-spacing:2px;color:var(--green);font:13px Consolas,monospace}
+#field .fnotes{font-size:13px;color:#aac0d8}
+#field .fbar{margin:14px 0 0}
+#field .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}
+#field .stats div{background:#0b1829;border-radius:8px;padding:8px 12px;color:#a7bed5;font-size:13px}
+#field .stats strong{display:block;font:22px Consolas,monospace;color:var(--ice)}
+#field .stats div:nth-child(3) strong{color:var(--green)}
+#field .stats div:last-child strong{color:var(--peach)}
+#field hr{border:none;border-top:1px solid var(--line);margin:14px 0}
+#field #terrain{background:radial-gradient(ellipse,#11283e,#081423);width:100%;display:block;margin:12px 0;border-radius:10px;cursor:crosshair}
+#field .fp{display:grid;grid-template-columns:98px minmax(0,1fr) 40px;align-items:center;font-size:14px;gap:8px;margin:10px 0}
+#field input{accent-color:var(--ice);min-width:0}
+#field .story{padding:10px 14px;border-left:3px solid var(--green);background:#0b192a;margin:10px 0;min-height:83px}
+#field .story b{color:var(--green)}
+#field .story p{font-size:14px}
+#field .legend{gap:9px}
+#field .trackline{background:#21354a;height:5px;overflow:hidden;border-radius:5px}
+#field .trackline i{display:block;height:100%;background:var(--green)}
+#field .check{padding:12px 0;border-bottom:1px solid var(--line)}
+#field .testbar{display:grid;grid-template-columns:110px 1fr 56px;align-items:center;gap:8px;font-size:14px}
+#field #trend{display:block;width:100%;margin:10px 0;background:#0c192a;border-radius:8px}
+#field .scores{overflow:auto}
+#field table{border-collapse:collapse;width:100%;white-space:nowrap;text-align:right;font-size:14px}
+#field td,#field th{padding:8px;border-bottom:1px solid #29415e}
+#field th:first-child,#field td:first-child{text-align:left}
+#field th{color:#abc1da;font-weight:400}
+#field strong{color:var(--green)}
+#field .compact{font-size:13px;padding:5px 9px}
+@media(max-width:910px){#field .fgrid{grid-template-columns:1fr;gap:0}}
+@media(max-width:580px){#field .stats{grid-template-columns:repeat(2,1fr)}#field .panel{padding:10px}#field h1{font-size:23px}}
+[hidden]{display:none!important}
+:root{--paper:#edf5ff;--blue:#83cdff;--jade:#79e5c2;--orange:#ffc585}
+body{min-height:100vh;background:radial-gradient(ellipse at 20% 5%,#132c45,transparent 65%),#091421}
+main{max-width:1200px;padding-top:20px}
+#topline,.gline{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#topline{padding-bottom:16px;border-bottom:1px solid #294058;margin-bottom:19px}
+#topline b{letter-spacing:2px;color:var(--jade);font:600 15px Consolas,monospace}
+#topline div{display:flex;gap:3px;background:#081423;border-radius:10px;padding:4px}
+#topline button,#guide button{cursor:pointer;font:inherit;font-weight:500;color:#c2d4eb;background:#152a3e;border:1px solid #36546b;padding:9px 17px;border-radius:8px}
+#topline button{padding:7px 16px;border:0;background:transparent}
+#topline button[aria-pressed=true]{background:#244158;color:white}
+#guide button:hover,#topline button:hover{color:white;border-color:var(--blue)}
+#guide button:disabled{opacity:.42;cursor:default}
+#guide button.important{background:var(--jade);border-color:transparent;color:#06262c;font-weight:700}
+#guide{font-size:16px;line-height:1.68}
+#guide p{color:#c6d8eb}
+#guide h1{font-size:clamp(23px,2.8vw,31px);margin:0}
+#guide h2{font-size:23px;line-height:1.42;margin:9px 0 12px}
+#guide .smalltype,#guide small{color:#a6bfd6;font-size:14px}
+#stages{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin:17px 0}
+#stages button{display:flex;align-items:center;gap:10px;border:0;padding:10px;background:#13263a;justify-content:center}
+#stages span{font:15px Consolas,monospace;color:#85a8c4}
+#stages button[aria-current=step]{box-shadow:inset 0 -3px var(--jade);background:#1c4149;color:var(--jade)}
+#stages button[aria-current=step] span{color:inherit}
+#book{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(330px,1fr);gap:16px;align-items:start}
+#guide figure,#guide article{margin:0;min-width:0;padding:20px;border:1px solid #29435c;border-radius:15px;background:#101f31}
+#guide figure{background:#0b1a2a;display:flex;flex-direction:column;justify-content:flex-start;position:sticky;top:12px}
+#guide canvas{display:block;width:100%;border-radius:10px;margin:12px 0;background:radial-gradient(ellipse at center,#142f46,#0d2032)}
+#guide #scene{color:var(--jade);font-weight:600}
+#guide a{color:var(--blue)}
+#guide .reading{color:var(--blue);font-family:Consolas,monospace}
+#guide #legendGuide{display:flex;flex-wrap:wrap;gap:5px 20px;font-size:14px}
+#guide #legendGuide i{font-style:normal}
+#guide figcaption{margin-top:8px;font-size:15px;color:#c6d8eb}
+#guide .calc{border-radius:9px;padding:13px 15px;background:#0a1828;margin:16px 0}
+#guide .calc b{color:var(--jade)}
+#guide .calc p{margin:5px 0;font-size:15px}
+#guide #experiment{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin:16px 0 8px}
+#guide #experiment button{font-size:15px;padding:7px 13px}
+#guide #experiment.pairgrid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+#guide #experiment.pairgrid button{padding:6px 4px;font-size:14px;text-align:center}
+#guide #experiment button[aria-pressed=true]{color:var(--jade);border-color:var(--jade)}
+#guide input{width:100%;accent-color:var(--jade);cursor:pointer}
+#guide .bar{height:9px;background:#20354c;border-radius:9px;margin:7px 0 10px;overflow:hidden}
+#guide .bar div{height:100%;transition:width .24s}
+#guide .guidefoot{margin-top:15px}
+#guide .guidefoot span{color:#a9c3d9;font-size:14px}
+#guide .footer{color:#89a1bd;font-size:13px;text-align:center;margin-top:22px}
+#field .fnotes{font-size:15px;color:#bad0e8}
+#field .story p,#field .fp{font-size:15px}
+@media(max-width:880px){#book{grid-template-columns:1fr}#stages{grid-template-columns:repeat(3,1fr)}#guide figure,#guide article{padding:14px}#guide figure{position:static}#guide .guidefoot{position:sticky;bottom:0;padding:8px;background:#0b192a;z-index:1}}
+@media(max-width:560px){#guide .guidefoot span,#topline b{display:none}#topline div{width:100%}#topline button{flex:1}#stages button{padding:7px 2px;gap:4px;font-size:14px}#guide .guidefoot button{padding:9px 12px}#stages{margin:11px 0}#guide h2{font-size:20px}}
+</style></head>
+<body><main>
+<header id="topline"><b>NAWA　/　认知实验室</b><div><button id="guideBtn" aria-pressed="true">跟着看</button><button id="labBtn" aria-pressed="false">自由实验</button></div></header>
+<section id="guide">
+<h1>一滴刺激，怎样留下记忆？</h1>
+<p>先看一个点，再跟踪一条线，最后检验一片区域。每一步都可以停下来、往回看。</p>
+<nav id="stages" aria-label="讲解步骤"></nav>
+<div id="book">
+<figure>
+<div class="gline"><b id="pictureTitle"></b><span id="frameLabel" class="reading"></span></div>
+<canvas id="lessonMap" width="1200" height="730" role="img"></canvas>
+<div id="legendGuide"></div><figcaption id="watch"></figcaption>
+</figure>
+<article>
+<div id="scene"></div><h2 id="question"></h2><p id="explain"></p>
+<div id="experiment"></div>
+<div class="calc" id="numbers" aria-live="polite"></div>
+<p id="takeaway"></p>
+</article>
+</div>
+<div class="gline guidefoot"><button id="prevLesson">← 上一步</button><span id="where"></span><button class="important" id="nextLesson">下一步 →</button></div>
+<div class="footer">Henchen Zha　·　手稿 0.3　·　引导演示与自由实验共用计算模型，互不改写进度。</div>
+</section>
+<section id="field" hidden>
+<div class="frow wide"><h1>从一滴水到一个人</h1><span class="eyebrow">HENCHEN ZHA　/　0.3</span></div>
+<p>只给网络一片相邻的感知单元。反复滴入几组刺激，看看水流能否冲出一条下次还找得到的路。</p>
+<div class="frow fbar">
+<button class="primary" id="flowPlay">播放实验</button><button id="flowOnce">下一次刺激</button><button id="flowFrame">逐帧</button>
+<select aria-label="播放速度" id="flowSpeed"><option value="2.6">慢速</option><option value="1.15" selected>正常速度</option><option value=".27">快速</option></select>
+<button id="flowEnd">推演到末尾</button><button id="flowReset">重置地形</button>
+</div>
+<div class="fgrid">
+<section class="panel">
+<div class="frow wide"><h2>局部势场</h2><span class="eyebrow" id="fclock"></span></div>
+<div class="stats">
+<div>短时沟壑<strong id="tempCount"></strong></div><div>固化沟壑<strong id="fixedCount"></strong></div>
+<div>候选端点<strong id="regionCount"></strong></div><div>全场总势<strong id="potentialSum"></strong></div>
+</div>
+<canvas id="terrain" width="1170" height="810" aria-label="117 个感知位置的短时势、局部流动与沟壑"></canvas>
+<div class="frow wide"><div class="legend" style="margin:0"><span style="color:#ffbc85">◎ 刺激落点</span><span style="color:#e995cd">● 负势</span><span style="color:#7bddff">● 正势</span><span style="color:#6ca9ef">┄ 临时</span><span style="color:#71ebbd">━ 固化</span><span style="color:#ffd98e">◌ 候选区</span></div>
+<label class="fnotes"><input id="outline" type="checkbox" checked> 显示观察结果</label></div>
+<div class="story" aria-live="polite"><b id="phaseTitle"></b><p id="phaseText"></p></div>
+<div class="frow"><button id="inspectMode" class="selected compact">点选观察</button><button id="dropMode" class="compact">自选落点</button><button id="sendDrops" class="compact" disabled>投放刺激</button><button id="clearDrops" class="compact">清空选择</button></div>
+<p class="fnotes" id="modeHint">点选任意单元，查看右侧分流比例。自选多个邻近落点可实验同步刺激。</p>
+</section>
+<aside class="panel">
+<h2>01　给网络什么刺激？</h2>
+<div class="frow fbar"><select id="sequence" aria-label="刺激序列"><option value="events">重复同步</option><option value="shuffled">打乱时序</option><option value="fixed">关闭学习</option></select><select id="sources" aria-label="输入来源数"><option value="2">2 组来源</option><option value="3" selected>3 组来源</option><option value="4">4 组来源</option></select><button id="newSeed">换一组输入</button></div>
+<p class="fnotes" id="seedText"></p>
+<p class="fnotes">切换输入设置会重置地形。每组有 36 次输入，混入持续背景和偶发噪声。</p>
+<div id="fieldParams"></div>
+<div class="frow"><button id="waitTau">静置 1τ</button><button id="waitFull">充分静置</button></div>
+<hr>
+<div class="frow wide"><h2>02　亲和性从哪来？</h2><b class="eyebrow" id="cellID"></b></div>
+<p class="fnotes">若下一滴水落在选中位置，最容易流向哪里？比较初始与当前分配，列出前三条路径。</p>
+<div class="scores"><table><thead><tr><th>邻居</th><th>初始</th><th>当前</th><th>短时 u</th><th>长期 m</th></tr></thead><tbody id="shares"></tbody></table></div>
+<hr><h2>03　沟壑留下了吗？</h2>
+<canvas id="trend" width="630" height="164" aria-label="最近各次操作的短时沟壑与固化沟壑数"></canvas>
+<p class="fnotes">最近 48 步 · <span style="color:#6ca9ef">蓝线 临时</span>　<span style="color:#71ebbd">绿线 固化</span>。同一条路径可以同时具有两种痕迹。</p>
+</aside></div>
+<div class="fgrid">
+<section class="panel"><div class="frow wide"><h2>04　从不同线索回到同一片区域？</h2><button id="backField" hidden>返回势场</button></div>
+<p class="fnotes">忽略短时痕迹，冻结学习。在每个固化连通区先选距离最远的两点，再从剩余位置选一对复核。点「对照探测」查看两次响应的重叠。</p>
+<div id="probes"></div></section>
+<section class="panel"><h2>05　会不会只是碰巧？</h2>
+<p class="fnotes">独立重跑同一组完整输入，对比原始、乱序与无学习。不会覆盖上面的地形。</p>
+<button id="compareField">运行三组对照</button>
+<div class="scores" id="compareResult"></div></section>
+</div>
+<details class="panel"><summary>模型规则、读图方法与验证边界</summary>
+<p>初始只有 13 × 9 个无名位置。距离 d ≤ 2.25 的位置局部相连。每个外部落点记 −q，邻居按 g / Σg 分得 +q。g = (0.08 + min(6, u + m)) / d。0.08 使空白地形仍可开辟新路。圆点颜色表示动态势的正负，亮点沿势差方向运动。</p>
+<p>每次输入从静息开始，同步计算 18 步 F = g × 势差，步长取 0.76 / 最大邻接传递能力之和。每条边一端流出另一端等额流入。随后让剩余动态势充分消散，在本次末尾写入痕迹。动画插值只用于显示。按「逐帧」检查具体计算步。</p>
+<p>局部学习只看外部变化。两处同步时，证据 s = q × (1 − 两处中较高的历史出现频率)，频率用 (出现次数 + 1) / (输入次数 + 2) 平滑。仅一端出现时，旧短时痕迹额外乘 0.45。随后 v = ρu + s，c = η × max(0, v − θ)，u = v − c，m = m + c。没有共同刺激时不固化。这里是抑制高频背景的候选规则，并未证明因果关系。</p>
+<p>观察器沿 m ≥ 0.5 的边找至少四个位置的连通区。探测响应为非输入位置在 18 步内累计的绝对流量。两对互不重复的线索都满足响应余弦相似度 ≥ 0.50 且比同位置空白网络提高 ≥ 0.12 才标作候选。观察编号只用于本帧展示，不参与传播或学习。候选不等于已识别出一个人。</p>
+<p>生成器按选择的来源数随机生成局部信号，每组七个位置，逐次随机漏掉部分位置。网络只收到位置集合。来源组别只用于生成输入与最后评分。乱序分别置换每个位置的时间序列，保留各自的总频次。对照评分使用所有不同位置的单点探测，同源均值减异源均值，越大表示越有区分度。初始空间邻近也会提高分数，因此需比较空白基线。</p>
+<p>这是离散模拟，参数为实验假设。本实验聚焦局部扩散、沟壑固化与候选端点形成。刷新不保存实验。自选刺激也会更新频率，三组对照始终只使用生成器输入。</p>
+</details>
+</section>
+</main>
+<script id="fieldModel">
+function landscapeModel(){
+  // Coordinates encode proximity only. No node has an identity or a category.
+  const W=13,H=9,N=W*H,range=Array.from({length:N},(_,i)=>i);
+  const distance=(a,b)=>Math.hypot(a%W-b%W,Math.floor(a/W)-Math.floor(b/W));
+  function network(){
+    const edges=[],adj=range.map(()=>[]);
+    for(const a of range) for(let b=a+1;b<N;b++){
+      const d=distance(a,b);
+      if(d>2.25)continue;
+      const e={a,b,d,u:0,m:0};
+      edges.push(e);adj[a].push(e);adj[b].push(e);
+    }
+    return {edges,adj,hits:new Float64Array(N),n:0};
+  }
+  const other=(e,i)=>e.a===i?e.b:e.a;
+  function conduct(e,rest=false){
+    return (.08+Math.min(6,Math.max(0,e.m+(rest?0:e.u))))/e.d;
+  }
+  function pulse(net,sites,q,rest=false){
+    const x=new Float64Array(N),response=new Float64Array(N);
+    for(const i of sites){
+      const sum=net.adj[i].reduce((z,e)=>z+conduct(e,rest),0);
+      x[i]-=q;
+      for(const e of net.adj[i])x[other(e,i)]+=q*conduct(e,rest)/sum;
+    }
+    const frames=[x];
+    const g=net.edges.map(e=>conduct(e,rest));
+    const totals=new Float64Array(N);
+    net.edges.forEach(({a,b},i)=>{totals[a]+=g[i];totals[b]+=g[i]});
+    const dt=.76/Math.max(...totals);
+    for(let t=0;t<18;t++){
+      const prev=frames[t],next=prev.slice();
+      net.edges.forEach(({a,b},i)=>{
+        const flow=dt*g[i]*(prev[a]-prev[b]);
+        next[a]-=flow;next[b]+=flow;
+        // Observe received activity, excluding the direct input itself.
+        if(!sites.has(a))response[a]+=Math.abs(flow);
+        if(!sites.has(b))response[b]+=Math.abs(flow);
+      });
+      frames.push(next);
+    }
+    return {frames,response};
+  }
+  // Only externally supplied coincidences write traces. A ubiquitous
+  // background channel contributes progressively less novel evidence.
+  function learn(net,sites,{rho,theta,eta,q}){
+    net.n++;
+    for(const i of sites)net.hits[i]++;
+    for(const e of net.edges){
+      const freq=i=>(net.hits[i]+1)/(net.n+2);
+      const both=sites.has(e.a)&&sites.has(e.b);
+      const s=both?q*(1-Math.max(freq(e.a),freq(e.b))):0;
+      const mismatch=sites.has(e.a)!==sites.has(e.b);
+      if(mismatch)e.u*=.45;
+      const v=rho*e.u+s;
+      const c=s?eta*Math.max(0,v-theta):0;
+      e.u=v-c;e.m+=c;
+    }
+  }
+  function cosine(x,y){
+    let dot=0,xx=0,yy=0;
+    for(let i=0;i<N;i++){dot+=x[i]*y[i];xx+=x[i]*x[i];yy+=y[i]*y[i]}
+    return xx&&yy?dot/Math.sqrt(xx*yy):0;
+  }
+  const blank=network();
+  function probe(net){
+    const cache=new Map();
+    return i=>{
+      if(!cache.has(i))cache.set(i,pulse(net,new Set([i]),1,true).response);
+      return cache.get(i);
+    };
+  }
+  const baseline=probe(blank);
+  // This observer cannot write to the network.
+  function observe(net){
+    const seen=new Set(),groups=[],read=probe(net);
+    for(const i of range){
+      if(seen.has(i))continue;
+      const ids=[i];seen.add(i);
+      for(const id of ids)for(const e of net.adj[id]){
+        const j=other(e,id);
+        if(e.m>=.5&&!seen.has(j)){ids.push(j);seen.add(j)}
+      }
+      if(ids.length<4)continue;
+      function testPair(pool){
+        let a=pool[0],b=a;
+        for(const j of pool)for(const k of pool)if(distance(j,k)>distance(a,b)){a=j;b=k}
+        const score=cosine(read(a),read(b)),prior=cosine(baseline(a),baseline(b));
+        return {a,b,score,prior,pass:score>=.5&&score-prior>=.12};
+      }
+      const first=testPair(ids);
+      const second=testPair(ids.filter(id=>id!==first.a&&id!==first.b));
+      groups.push({ids,...first,second,pass:first.pass&&second.pass});
+    }
+    return groups;
+  }
+  // Synthetic generator. Only the sets of active sites enter learn().
+  function dataset(seed,sources=3){
+    const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+    const pick=list=>list[Math.floor(rnd()*list.length)];
+    const used=new Set(),patterns=[];
+    for(let j=0;j<sources;j++){
+      const center=pick(range.filter(i=>!used.has(i)&&range.filter(k=>!used.has(k)&&distance(i,k)<=1.5).length>=7));
+      const pool=range.filter(i=>!used.has(i)&&distance(i,center)<=1.5);
+      const ids=[center];
+      while(ids.length<7)ids.push(pick(pool.filter(i=>!ids.includes(i))));
+      ids.forEach(i=>used.add(i));patterns.push(ids);
+    }
+    const spare=range.filter(i=>!used.has(i)),background=pick(spare);
+    const events=[];
+    for(let n=0;n<36/sources;n++){
+      const order=[...patterns];
+      while(order.length){
+        const ids=order.splice(Math.floor(rnd()*order.length),1)[0];
+        events.push(new Set([...ids.filter(()=>rnd()>.08),background,pick(spare)]));
+      }
+    }
+    const shuffled=events.map(()=>new Set());
+    for(const id of range){
+      const column=events.map(row=>row.has(id));
+      for(let i=column.length-1;i>0;i--){
+        const j=Math.floor(rnd()*(i+1));
+        [column[i],column[j]]=[column[j],column[i]];
+      }
+      column.forEach((on,i)=>{if(on)shuffled[i].add(id)});
+    }
+    return {patterns,events,shuffled};
+  }
+  function score(net,patterns){
+    const read=probe(net);
+    let same=0,cross=0,n=0,k=0;
+    for(const a of patterns)for(const b of patterns)for(const i of a)for(const j of b)if(i!==j){
+      const c=cosine(read(i),read(j));
+      if(a===b){same+=c;n++}else{cross+=c;k++}
+    }
+    return {same:same/n,cross:cross/k,gap:same/n-cross/k};
+  }
+  return {range,W,H,network,conduct,other,pulse,learn,observe,dataset,score};
+}
+</script>
+
+<script>
+(()=>{
+  const $=id=>document.getElementById(id), M=landscapeModel();
+  const pen=$('terrain').getContext('2d'), coords=M.range.map(i=>[45+90*(i%M.W),45+90*Math.floor(i/M.W)]);
+  const opts=[
+    ['q','撞击强度 q','每个外部落点分给周围的势的多少；同步时新证据 s 也按它缩放',.5,8,.5,3],
+    ['rho','间隔保留 ρ','相邻两窗之间旧的短时痕迹 u 保留多少，默认 0.92 即保留 92%',.1,1,.01,.92],
+    ['theta','定势阈值 θ','短时痕迹 u 累积超过它，超出部分才转为长期痕迹 m',1,10,.5,4],
+    ['eta','转入比例 η','超过阈值的部分有多少转入长期，默认 1 即全部转入',.1,1,.1,1]
+  ];
+  $('fieldParams').innerHTML=opts.map(([key,name,hint,min,max,step,v])=>`<label class="fp">${name}<input id="f_${key}" type="range" min="${min}" max="${max}" step="${step}" value="${v}"><output id="out_${key}"></output></label><p class="fnotes">${hint}</p>`).join('');
+  const params=()=>Object.fromEntries(opts.map(([k])=>[k,+$('f_'+k).value]));
+  const pct=n=>(100*n).toFixed(1)+'%',fmt=n=>n.toFixed(3);
+  let net,data,seed=1,index,groups,history,active,play,previous,selected,autoSelect,drawing=false,overlay=null;
+  const drops=new Set();
+  const controlMode=()=>$('sequence').value;
+  function info(title,body){$('phaseTitle').textContent=title;$('phaseText').textContent=body}
+  function timeline(){
+    const ctx=$('trend').getContext('2d');
+    const max=Math.max(1,...history.flat());
+    ctx.clearRect(0,0,630,164);
+    ctx.font='22px Consolas';ctx.fillStyle='#a4bdd7';ctx.fillText(max,6,26);ctx.fillText('0',6,146);
+    for(const [j,color] of [[0,'#6ca9ef'],[1,'#71ebbd']]){
+      ctx.beginPath();ctx.strokeStyle=color;ctx.lineWidth=4;
+      history.forEach((a,i)=>ctx.lineTo(54+564*i/Math.max(5,history.length-1),140-119*a[j]/max));
+      ctx.stroke();
+    }
+  }
+  function shares(){
+    const list=net.adj[selected],total=list.reduce((v,e)=>v+M.conduct(e),0);
+    const base=list.reduce((v,e)=>v+1/e.d,0);
+    $('cellID').textContent='#'+selected;
+    $('shares').innerHTML=[...list].sort((a,b)=>M.conduct(b)-M.conduct(a)).slice(0,3).map(e=>
+      `<tr><td>#${M.other(e,selected)}</td><td>${pct(1/e.d/base)}</td><td style="color:#71ebbd">${pct(M.conduct(e)/total)}</td><td>${e.u.toFixed(2)}</td><td>${e.m.toFixed(2)}</td></tr>`).join('');
+  }
+  function report(){
+    const tmp=net.edges.filter(e=>e.u>1e-6).length, fixed=net.edges.filter(e=>e.m>0).length;
+    groups=M.observe(net);
+    $('regionCount').textContent=groups.filter(g=>g.pass).length;
+    $('tempCount').textContent=tmp;$('fixedCount').textContent=fixed;
+    history.push([tmp,fixed]);if(history.length>48)history.shift();
+    timeline();shares();
+    $('probes').innerHTML=groups.map((g,i)=>`<div class="check"><div class="frow wide">
+     <b style="color:${g.pass?'#71ebbd':'#a8b9cf'}">${g.pass?'候选':'待验证'} · 区域 ${i+1}</b>
+     <span class="fnotes">${g.ids.length} 个位置　#${g.a} / #${g.b}</span>
+     <button class="compact" data-group="${i}">对照探测</button></div>
+     ${[['空白相似度',g.prior],['静置后相似度',g.score]].map(([name,v],j)=>`<div class="testbar">${name}<div class="trackline"><i style="width:${pct(v)};background:${j?'#71ebbd':'#6994bd'}"></i></div>${fmt(v)}</div>`).join('')}
+      <div class="frow wide"><span class="fnotes">复核 #${g.second.a} / #${g.second.b}　${fmt(g.second.prior)} → ${fmt(g.second.score)}</span><button class="compact" data-group="${i}" data-second="1">探测复核组</button></div></div>`).join('')||'<p>还没有足够强的连通区。先让相邻落点反复同步。</p>';
+  }
+  function dot(x,y,r,fill,stroke,width=2){
+    pen.beginPath();pen.arc(x,y,r,0,Math.PI*2);
+    if(fill){pen.fillStyle=fill;pen.fill()}
+    if(stroke){pen.lineWidth=width;pen.strokeStyle=stroke;pen.stroke()}
+  }
+  function draw(){
+    const frame=active?Math.floor(active.t):0;
+    const x=active?.frames[frame];
+    $('fclock').textContent='输入 '+index+' / 36　·　'+(active?'扩散 '+frame+' / 18':'静息');
+    $('potentialSum').textContent=x?Math.abs(x.reduce((a,b)=>a+b,0))<1e-9?'0':x.reduce((a,b)=>a+b,0).toExponential(2):'0';
+    pen.clearRect(0,0,1170,810);
+    pen.lineCap='round';
+    if($('outline').checked&&!overlay){
+      for(const g of groups.filter(g=>g.pass))for(const id of g.ids)dot(...coords[id],54,'#ffd98e0f','#ffdc8b50');
+    }
+    function line(a,b,color,w){
+      pen.beginPath();pen.moveTo(...coords[a]);pen.lineTo(...coords[b]);
+      pen.strokeStyle=color;pen.lineWidth=w;pen.stroke();
+    }
+    for(const e of net.edges){
+      if(e.d===1)line(e.a,e.b,'#203850',1.6);
+      if(overlay)continue;
+      if(e.m>0)line(e.a,e.b,'#56eab6bb',1+Math.min(11,3*Math.sqrt(e.m)));
+      if(e.u>1e-6){
+        pen.setLineDash([5,9]);line(e.a,e.b,'#75aaffbd',1+Math.min(4,e.u));pen.setLineDash([]);
+      }
+    }
+    if(x&&!overlay){
+      const scale=active.q;
+      for(const e of net.edges){
+        const diff=x[e.a]-x[e.b],f=Math.abs(diff)*M.conduct(e)/scale;
+        if(f<.00025)continue;
+        const a=coords[e.a],b=coords[e.b],p=(active.t*.23)%1,t=diff>0?p:1-p;
+        pen.globalAlpha=Math.min(1,Math.sqrt(f)*6);
+        dot(a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1]),4,'#cff7ff');
+      }
+      pen.globalAlpha=1;
+    }
+    for(const i of M.range){
+      const [a,b]=coords[i],s=x?x[i]:0;
+      const v=Math.min(1,Math.sqrt(Math.abs(s)/(active?.q||1))*2);
+      if(v>.02)dot(a,b,12+30*v,s>0?'#5ae2ff30':'#ff83ce35');
+      dot(a,b,6+12*v,v>.02?(s>0?'#73e9ff':'#ff9ddd'):'#7894b3');
+      if(overlay){
+        const r=overlay.left[i],t=overlay.right[i];
+        if(r+t>0)dot(a,b,5+32*Math.sqrt(Math.max(r,t)),`rgb(${Math.round(75+180*t)},${Math.round(80+155*r)},${Math.round(80+155*Math.max(r,t))})`);
+        if(i===overlay.a||i===overlay.b)dot(a,b,29,null,i===overlay.a?'#59eaff':'#ff83cf',5);
+      }else{
+        if(active?.sites.has(i)||drops.has(i))dot(a,b,27,null,'#ffc07a',4);
+        if(i===selected)dot(a,b,21,null,'#ffffff',2);
+      }
+    }
+    if($('outline').checked&&!overlay)groups.forEach((g,i)=>{
+      if(!g.pass)return;
+      const [a,b]=coords[Math.min(...g.ids)];
+      dot(a+24,b-23,19,'#ffd98e');
+      pen.fillStyle='#0a1726';pen.textAlign='center';pen.font='bold 22px Consolas';pen.fillText(i+1,a+24,b-16);
+    });
+  }
+  function leaveProbe(){
+    overlay=null;$('backField').hidden=true;
+  }
+  function buttons(){
+    $('flowPlay').textContent=play?'暂停':index===36&&!active?'重新播放':active||index?'继续播放':'播放实验';
+    $('flowOnce').disabled=$('flowFrame').disabled=$('flowEnd').disabled=index===36&&!active;
+    $('sendDrops').disabled=!drops.size;
+    for(const [key] of opts)$('out_'+key).textContent=$('f_'+key).value;
+  }
+  function pause(){play=false;buttons()}
+  function reset(){
+    selectMode(false);
+    index=0;net=M.network();history=[];active=null;selected=58;autoSelect=true;drops.clear();leaveProbe();
+    data=M.dataset(seed,Number($('sources').value));pause();report();draw();
+    $('seedText').textContent='输入种子 '+seed+'　·　117 个位置，初始无沟壑';
+    $('compareResult').innerHTML='';
+    info('从静息开始','点击播放。橙圈标出外部刺激，观察短时起伏如何退去，哪些连接能留下来。');
+  }
+  function begin(sites,manual=false){
+    leaveProbe();
+    const p=params();
+    active={...M.pulse(net,sites,p.q),...p,sites,t:0,manual};
+    if(autoSelect){selected=sites.values().next().value;shares()}
+    info('局部扰动 · '+sites.size+' 个落点','每滴产生 −'+p.q+' 的局部偏差。正向份额沿现有地形分配，随后由势差驱动扩散。');
+  }
+  function next(){
+    const list=controlMode()==='shuffled'?data.shuffled:data.events;
+    begin(list[index++]);
+  }
+  function finish(){
+    if(!active)return;
+    const manual=active.manual;
+    if(controlMode()!=='fixed')M.learn(net,active.sites,active);
+    active=null;report();
+    const n=groups.filter(g=>g.pass).length;
+    info(n?'发现 '+n+' 个候选区域':+ $('fixedCount').textContent?'局部沟壑已固化':'等待更多共同证据',
+      controlMode()==='fixed'?'学习关闭，刺激仅产生短时势差。':n?'充分静置后用两处不同线索探测。下方可核对候选区与空白基线。':'蓝色虚线表示会消退的痕迹。反复同步超过阈值，绿色通路才会保留。');
+    if(index===36||manual)pause();
+    buttons();
+  }
+  function frame(now){
+    if(play){
+      if(!active)next();
+      else{
+        active.t+=Math.max(0,Math.min(100,now-previous))*19/(1000*+$('flowSpeed').value);
+        if(active.t>=19)finish();
+      }
+      draw();
+    }
+    previous=now;requestAnimationFrame(frame);
+  }
+  $('flowPlay').onclick=()=>{
+    if(play)return pause();
+    if(index===36&&!active)reset();
+    leaveProbe();play=true;previous=performance.now();buttons();
+  };
+  $('flowOnce').onclick=()=>{pause();if(!active)next();finish();draw()};
+  $('flowFrame').onclick=()=>{
+    pause();if(!active)next();
+    else if(active.t>=18)finish();
+    else active.t=Math.floor(active.t)+1;
+    draw();
+  };
+  $('flowEnd').onclick=()=>{
+    pause();finish();
+    while(index<36){next();finish()}
+    draw();
+  };
+  $('flowReset').onclick=reset;
+  $('sequence').onchange=$('sources').onchange=reset;
+  $('newSeed').onclick=()=>{seed++;reset()};
+  $('outline').onchange=draw;
+  $('fieldParams').oninput=()=>{
+    pause();buttons();$('compareResult').textContent='';
+    info('参数已修改','新参数从下一次输入生效。当前扩散仍使用本次开始时的参数。');
+  };
+  function rest(full){
+    pause();finish();leaveProbe();
+    for(const e of net.edges)e.u=full?0:e.u*Math.exp(-1);
+    report();draw();info(full?'充分静置 · 短时痕迹已清零':'静置 1τ · 短时痕迹保留 36.8%','绿色沟壑保持原样。观察候选区能否在没有短时痕迹的情况下重新激活。');
+  }
+  $('waitTau').onclick=()=>rest(false);$('waitFull').onclick=()=>rest(true);
+  function selectMode(on){
+    pause();drawing=on;
+    $('inspectMode').classList.toggle('selected',!on);$('dropMode').classList.toggle('selected',on);
+    $('modeHint').textContent=on?'点击单元加入或取消落点，再投放。建议交替刺激两组位置，持续不变的背景会被降权。':'点选任意位置，观察相邻通路的分流。白圈为观察位置。';
+  }
+  $('dropMode').onclick=()=>selectMode(true);$('inspectMode').onclick=()=>selectMode(false);
+  $('terrain').onclick=e=>{
+    pause();leaveProbe();
+    const r=e.currentTarget.getBoundingClientRect();
+    const id=Math.floor((e.clientY-r.top)*M.H/r.height)*M.W+Math.floor((e.clientX-r.left)*M.W/r.width);
+    if(!net.adj[id])return;
+    selected=id;autoSelect=false;
+    if(drawing){if(drops.has(id))drops.delete(id);else drops.add(id)}
+    shares();buttons();draw();
+    info('位置 #'+id+' · '+net.adj[id].length+' 条局部路径',drawing?'已选 '+drops.size+' 个落点。可重复投放。':'表中比例由每条通路的传递能力除以该位置的总传递能力计算。');
+  };
+  $('clearDrops').onclick=()=>{drops.clear();autoSelect=true;buttons();draw()};
+  $('sendDrops').onclick=()=>{
+    pause();finish();begin(new Set(drops),true);play=true;previous=performance.now();buttons();draw();
+  };
+  $('probes').onclick=e=>{
+    if(e.target.dataset.group===undefined)return;
+    pause();
+    const group=groups[+e.target.dataset.group];
+    const {a,b}=e.target.dataset.second?group.second:group;
+    const map=i=>{
+      const r=M.pulse(net,new Set([i]),1,true).response;
+      return r.map(v=>v/Math.max(...r));
+    };
+    overlay={a,b,left:map(a),right:map(b)};$('backField').hidden=false;draw();
+    info('冻结探测 · #'+a+' 与 #'+b,'青圈与粉圈分别为两次独立刺激。青色和粉色为各自的响应，越接近白色说明两者都较强。两图分别按峰值归一化。');
+    $('terrain').scrollIntoView({block:'center'});
+  };
+  $('backField').onclick=()=>{leaveProbe();draw();info('回到势场','对照探测没有写入任何痕迹。')};
+  $('compareField').onclick=()=>{
+    pause();
+    const rows=[['同步','events'],['乱序','shuffled'],['空白',null]].map(([label,key])=>{
+      const n=M.network(),p=params();
+      if(key)for(const sites of data[key])M.learn(n,sites,p);
+      const r=M.score(n,data.patterns);
+      return `<tr><td>${label}</td><td>${fmt(r.same)}</td><td>${fmt(r.cross)}</td><td>${fmt(r.gap)}</td><td>${M.observe(n).filter(g=>g.pass).length}</td></tr>`;
+    });
+    $('compareResult').innerHTML='<table><thead><tr><th>组</th><th>同源</th><th>异源</th><th>差值</th><th>候选</th></tr></thead><tbody>'+rows.join('')+'</tbody></table><p class="fnotes">差值越大，区分越明显。乱序也可能形成偶然关联，不能只看候选数量。</p>';
+  };
+  $('guideBtn').addEventListener('click',pause);
+  reset();requestAnimationFrame(frame);
+})();
+</script>
+<script>
+(() => {
+  const $=id=>document.getElementById(id), M=landscapeModel();
+  // A and B are observation coordinates in the default example, never model inputs to learning.
+  const A=69,B=70, blank=M.network(), {events}=M.dataset(1,3);
+  const wave=M.pulse(blank,new Set([A]),3).frames;
+  const params={rho:.92,q:3,theta:4,eta:1};
+  function snapshot(n){
+    const net=M.network();
+    for(let i=0;i<n;i++)M.learn(net,events[i],params);
+    return net;
+  }
+  const mature=snapshot(events.length), region=M.observe(mature).find(g=>g.ids.includes(A));
+  const response=id=>M.pulse(mature,new Set([id]),1,true).response;
+  const left=response(region.a), right=response(region.b);
+  const names=['刺激落入','势的扩散','同步留痕','越过阈值','纹路成形','端点检验'];
+  const mint='#79e5c2',blue='#83cdff',gold='#ffc585',pink='#fa9dd5',white='#edf5ff';
+  const canvas=$('lessonMap'), ctx=canvas.getContext('2d');
+  const xy=i=>[600+(i%M.W-4.5)*145,365+(Math.floor(i/M.W)-5)*145];
+  function dot(x,y,r,color,ring=false){
+    ctx.beginPath();ctx.arc(x,y,r,0,2*Math.PI);
+    if(ring){ctx.strokeStyle=color;ctx.lineWidth=5;ctx.stroke()}
+    else{ctx.fillStyle=color;ctx.fill()}
+  }
+  function line(a,b,color,width,dash=[]){
+    ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.lineCap='round';
+    ctx.strokeStyle=color;ctx.lineWidth=width;ctx.setLineDash(dash);ctx.stroke();ctx.setLineDash([]);
+  }
+  function label(text,x,y,color=white,size=33){
+    ctx.font='600 '+size+'px system-ui, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+    ctx.fillStyle=color;ctx.fillText(text,x,y);
+  }
+  function grid(){
+    ctx.clearRect(0,0,1200,730);
+    for(const i of M.range) dot(...xy(i),9,'#36526a');
+  }
+  function legend(items){
+    $('legendGuide').innerHTML=items.map(([color,text])=>'<i style="color:'+color+'">'+text+'</i>').join('');
+  }
+  function diagram(title,time,caption){
+    $('pictureTitle').textContent=title;$('frameLabel').textContent=time;
+    $('watch').textContent=caption;canvas.setAttribute('aria-label',title+'，'+time+'。'+caption);
+  }
+  function bar(v,color){
+    return '<div class="bar"><div style="background:'+color+';width:'+Math.min(100,100*v)+'%"></div></div>';
+  }
+  function info(html){$('numbers').innerHTML=html}
+  function choice(labels,index,update){
+    $('experiment').classList.toggle('pairgrid',labels.length>5);
+    const buttons=labels.map((text,i)=>{
+      const btn=document.createElement('button');btn.textContent=text;
+      btn.onclick=()=>select(i);$('experiment').append(btn);return btn;
+    });
+    function select(i){
+      buttons.forEach((b,j)=>b.setAttribute('aria-pressed',i===j));update(i);
+    }
+    select(index);
+  }
+  let timer=null,stage=0;
+  function stop(){clearInterval(timer);timer=null;if($('playWave'))$('playWave').textContent='播放扩散'}
+  function pulseView(t){
+    grid();
+    const x=wave[t],format=v=>(v>0?'+':'')+v.toFixed(4);
+    for(const e of blank.adj[A])line(xy(A),xy(M.other(e,A)),'#345674',3);
+    for(const i of M.range){
+      const v=Math.abs(x[i]),color=x[i]<0?pink:blue;
+      if(v<1e-7)continue;
+      const r=6+47*Math.sqrt(v/3);
+      dot(...xy(i),r+13,color+'25');dot(...xy(i),r,color);
+    }
+    for(const [i,name] of [[A,'A'],[B,'B']]){
+      const [cx,cy]=xy(i);dot(cx,cy,62,i===A?gold:white,true);
+      label(name,cx,cy-98,i===A?gold:white,40);
+    }
+    legend([[gold,'◎ A 落点'],[white,'◎ B 邻居'],[pink,'● 负势'],[blue,'● 正势']]);
+    diagram('局部放大 · A 与周围的位置','第 '+t+' / 18 帧',
+      stage?'圆越小，势的绝对值越小。拖回第 0 帧，再看 A 和 B 的变化。':'灰点是尚未命名的感知位置。细线表示 A 已有的邻接通路，尚未留下记忆。');
+    info('A 的势　<b>'+format(x[A])+'</b><br>B 的势　<b>'+format(x[B])+'</b><p>全场正负相加 ≈ 0</p>');
+  }
+  function playControls(){
+    $('experiment').innerHTML='<button id="playWave">播放扩散</button><button id="rewindWave">回到落点</button><input aria-label="扩散帧" id="waveTime" type="range" min="0" max="18" value="0">';
+    const slider=$('waveTime'),show=t=>{slider.value=t;pulseView(t)};
+    slider.oninput=()=>{stop();show(+slider.value)};
+    $('rewindWave').onclick=()=>{stop();show(0)};
+    $('playWave').onclick=()=>{
+      if(timer)return stop();
+      if(+slider.value===18)show(0);
+      $('playWave').textContent='暂停';
+      timer=setInterval(()=>{show(+slider.value+1);if(+slider.value===18)stop()},270);
+    };
+    show(0);
+    if(!matchMedia('(prefers-reduced-motion: reduce)').matches)$('playWave').click();
+  }
+  // 第 3 步：只改第 2 个窗口的外部名单，用同一个模型重放。
+  // 名单里除 A、B 外固定为真实序列第 2 窗的其余位置；扩散响应不会写回。
+  const OUTSIDE=[...events[1]].filter(i=>i!==A&&i!==B);
+  const SHARE0=100*M.conduct(blank.adj[A].find(edge=>edge.b===B))/blank.adj[A].reduce((sum,k)=>sum+M.conduct(k),0);
+  const W2=[['真实第2窗 AB同步','真实序列第 2 窗的名单'],['仅 A','只有 A 在名单'],['都没来','A、B 都不在名单']];
+  // 三个按钮只改写第 2 窗名单里 A、B 是否出现，其余位置取自真实序列。
+  function replay(kind){ // 每个对照都从空白用同一个模型重放，互不共享状态
+    const net=M.network();M.learn(net,events[0],params);
+    const sites=new Set(OUTSIDE); // 本窗里 A、B 以外的外部位置，来自真实名单
+    if(kind===0){if(events[1].has(A))sites.add(A);if(events[1].has(B))sites.add(B)}
+    if(kind===1){sites.add(A)} // 仅 A：A 在名单，B 不在；B 被 A 扩散点亮不算同步
+    const initB=M.pulse(net,new Set(sites),params.q).frames[0][B]; // 第 2 窗学习前的 B 总势
+    M.learn(net,sites,params);
+    return {net,sites,initB};
+  }
+  const edgeAB=net=>net.adj[A].find(edge=>edge.b===B);
+  const shareAB=net=>100*M.conduct(edgeAB(net))/net.adj[A].reduce((sum,k)=>sum+M.conduct(k),0);
+  // 与模型 learn() 相同的记账，按窗口逐次累计 h、n，再算 s、衰减、v、c、u、m。
+  function batchOf(sites){
+    const hitsA=sites.filter(s=>s.has(A)).length,hitsB=sites.filter(s=>s.has(B)).length;
+    const n=sites.length,fA=(hitsA+1)/(n+2),fB=(hitsB+1)/(n+2),last=sites[sites.length-1];
+    const both=last.has(A)&&last.has(B),mismatch=last.has(A)!==last.has(B);
+    const s=both?params.q*(1-Math.max(fA,fB)):0;
+    const r=mismatch?0.45:1,pre=params.rho*r*edgeAB(blank).u+s;
+    const c=s?params.eta*Math.max(0,pre-params.theta):0;
+    return {hitsA,hitsB,n,fA,fB,both,mismatch,s,r,pre,c,u:pre-c};
+  }
+  function step3(kind){
+    const {net,sites,initB}=replay(kind),e=edgeAB(net),nextShare=shareAB(net);
+    ctx.clearRect(0,0,1200,730);
+    for(const [x,nm,id] of [[220,'A',A],[980,'B',B]]){
+      const hit=sites.has(id);
+      if(hit){
+        line([x,100],[x,238],gold,5,[8,18]);dot(x,100,17,gold);
+        line([x-20,220],[x,244],gold,6);line([x+20,220],[x,244],gold,6);
+      }
+      dot(x,365,77,'#12293e');dot(x,365,77,hit?gold:white,true);
+      label(nm,x,365,hit?gold:white,52);label('#'+id,x,492);
+    }
+    const uOk=e.u>1e-6;
+    if(uOk)line([305,365],[895,365],blue,4+Math.min(8,e.u*6),[24,40]);
+    if(uOk)label('短时痕迹 u = '+e.u.toFixed(4),600,290,blue,40);
+    else if(e.m>1e-6)label('长期痕迹 m = '+e.m.toFixed(4),600,290,mint,40);
+    else label('u = 0 · m = 0　这条路上没有留下痕迹',600,290,'#9db0c9',34);
+    if(e.m>1e-6&&uOk)label('长期痕迹 m = '+e.m.toFixed(4),600,487,mint,40);
+    label('第 2 窗 B 总势 '+(initB>=0?'+':'')+initB.toFixed(4),600,102,gold,36);
+    label('下次 B 份额　'+SHARE0.toFixed(2)+'% → '+nextShare.toFixed(2)+'%',600,676,white,36);
+    legend([[gold,'↓ 外部刺激'],[blue,'┄ 短时痕迹 u（u=0 时不画）'],[mint,'━ 长期痕迹 m']]);
+    diagram('只看 A 与 B 之间的沟壑','第 2 / 36 次输入','箭头只标 A、B 是否在外部名单。B 被 A 扩散点亮不算同步，不写痕迹。');
+    return {e,nextShare,initB};
+  }
+  function step3Info(kind){
+    const {net,sites,initB}=replay(kind),e=edgeAB(net),b=batchOf(events.slice(0,1).concat([sites]));
+    const sum=net.adj[A].reduce((z,k)=>z+M.conduct(k),0),g=M.conduct(e);
+    const rho=params.rho,q=params.q,theta=params.theta,eta=params.eta;
+    const lead=[
+      '同步指同一窗口两处都收到外部刺激。两边各出现1次，常见程度都是 (1+1)÷(2+2)=0.50。强度3打折后，新增证据3×(1−0.50)=1.50，写在A、B之间的路上。',
+      'B 有响应，却没收到外部刺激。这条路没加深，A 的其他出口加深了，B 的份额反而下降。',
+      'A、B 都没收到外部刺激。其他位置仍能让 B 亮起，A 的各条路保持原样。'
+    ][kind];
+    return `<p>${lead}</p>
+    <details><summary>展开详情：逐项算 h、f、s、u、m、g 与出口合计</summary>
+    <p>B 总势（学习前，B 所在位置的总势）　x(B) = <b>${initB>=0?'+':''}${initB.toFixed(4)}</b>　由所有邻居分来的势与 B 自身的外部刺激叠加</p>
+    <p>n = 窗口数；h(A)、h(B) = A、B 在外部名单里出现的次数（只数直接外部输入，扩散点亮不算）</p>
+    <p>① n = ${b.n}　h(A) = ${b.hitsA}　h(B) = ${b.hitsB}</p>
+    <p>② f = 平滑频率。分子加 1、分母加 2，是先假想各出现一次、各缺席一次，避免样本少时直接判成 0 或 1。</p>
+    <p>　f(A) = (h(A)+1)/(n+2) = (${b.hitsA}+1)/(${b.n}+2) = ${b.fA.toFixed(4)}　f(B) = (h(B)+1)/(n+2) = (${b.hitsB}+1)/(${b.n}+2) = ${b.fB.toFixed(4)}</p>
+    <p>③ s = 新证据（本次同步留给这条路的支持量，与 u 同刻度）。q = 刺激强度，越高单次扰动越大。越常见的位置越可能碰巧在同一窗出现，因此这次同步提供的新证据越少（常见程度 f 越高，1 − f 越小）。${b.both?`${b.both?'A、B 各出现 1 次、常见程度都是 0.50：':''}s = q × (1 − 较高 f) = ${q} × (1 − ${Math.max(b.fA,b.fB).toFixed(4)}) = ${b.s.toFixed(4)}`:'s = 0（没有共同刺激）'}</p>
+    <p>④ 旧值衰减与累积。ρ = 间隔保留率，r = 一端出现时的额外保留系数（仅一端出现为 0.45，否则为 1），u<sub>旧</sub> = 上窗留下的短时痕迹；θ = 定势阈值，η = 转入比例，c = 本次转入量，v = 转入前累积量。</p>
+    <p>　v = ρ·r·u<sub>旧</sub> + s = ${rho} × ${b.r} × ${edgeAB(blank).u.toFixed(4)} + ${b.s.toFixed(4)} = ${b.pre.toFixed(4)}　→　c = η·max(0, v − θ) = ${eta} × max(0, ${b.pre.toFixed(4)} − ${theta}) = ${b.c.toFixed(4)}</p>
+    <p>⑤ u = 短时痕迹，m = 长期痕迹；u = v − c = ${b.u.toFixed(4)}，m = ${e.m.toFixed(4)}</p>
+    <p>⑥ g = 传递能力，d = A、B 的直线距离；Σg = A 的全部出口合计。计算 g 时，痕迹贡献 min(6, u + m) 最多取 6；痕迹本身仍可继续累积。</p>
+    <p>　g = (0.08 + min(6, u + m)) / d = (0.08 + ${Math.min(6,e.u+e.m).toFixed(4)}) / ${e.d} = ${g.toFixed(4)}　Σg（A 的 ${net.adj[A].length} 条出口）= ${sum.toFixed(4)}</p>
+    <p>⑦ p = 下次只刺激 A 时 B 分到的份额；p = g / Σg = ${g.toFixed(4)} / ${sum.toFixed(4)} = <b>${shareAB(net).toFixed(2)}%</b>　仅预测下次分配，不再写痕迹</p>
+    </details>
+    <p><a href="potential-landscape-manuscript.md">手稿第 4.4 节《如果从这次经历中拿掉声音呢？》</a></p>`;
+  }
+  function pairStep(){
+    choice(W2.map(w=>w[0]),0,kind=>{
+      step3(kind);
+      info(step3Info(kind));
+    });
+  }
+  // 第 4 步：按真实序列看第 n 次输入后这条沟壑。旧值取 n-1 窗，新值取 n 窗。
+  function pair(n){
+    const prev=snapshot(n-1),net=snapshot(n),pe=edgeAB(prev),e=edgeAB(net);
+    const share=g=>100*M.conduct(g.adj[A].find(edge=>edge.b===B))/g.adj[A].reduce((sum,k)=>sum+M.conduct(k),0);
+    const at=events[n-1],hA=events.slice(0,n).filter(s=>s.has(A)).length,hB=events.slice(0,n).filter(s=>s.has(B)).length;
+    const both=at.has(A)&&at.has(B),mismatch=at.has(A)!==at.has(B);
+    const fA=(hA+1)/(n+2),fB=(hB+1)/(n+2),s=both?params.q*(1-Math.max(fA,fB)):0;
+    const r=mismatch?0.45:1,v=params.rho*r*pe.u+s,c=s?params.eta*Math.max(0,v-params.theta):0;
+    const uOk=e.u>1e-6;
+    ctx.clearRect(0,0,1200,730);
+    for(const [x,name,id] of [[220,'A',A],[980,'B',B]]){
+      const hit=at.has(id);
+      if(hit){
+        line([x,100],[x,238],gold,5,[8,18]);dot(x,100,17,gold);
+        line([x-20,220],[x,244],gold,6);line([x+20,220],[x,244],gold,6);
+      }
+      dot(x,365,77,'#12293e');dot(x,365,77,hit?gold:white,true);
+      label(name,x,365,hit?gold:white,52);label('#'+id,x,492);
+    }
+    if(uOk)line([305,365],[895,365],blue,4+Math.min(8,e.u*6),[24,40]);
+    label(uOk?'短时 u = '+e.u.toFixed(4):'u = 0　没有短时痕迹（不画虚线）',600,290,uOk?blue:'#9db0c9',38);
+    if(e.m>1e-6)line([305,405],[895,405],mint,7+Math.min(12,e.m*9));
+    label(e.m>1e-6?'长期 m = '+e.m.toFixed(4):'m = 0　没有固化',600,487,e.m>1e-6?mint:'#9db0c9',38);
+    label(both?'两处都在外部名单：本次同步':mismatch?'只有一端在外部名单：本次不加深':'A、B 都不在名单：没有新证据',600,102,gold,38);
+    label('从 A 分给 B 的比例　'+share(blank).toFixed(2)+'% → '+share(net).toFixed(2)+'%',600,676,white,36);
+    legend([[gold,'↓ 外部名单里的位置'],[blue,'┄ 短时痕迹 u（u=0 时不画）'],[mint,'━ 长期痕迹 m']]);
+    diagram('只看 A 与 B 之间的沟壑','第 '+n+' / 36 次输入','线越粗，痕迹越深。下方比较空白时和此刻，单独刺激 A 时 B 分到的比例。');
+    const how=s?c>0?`累积 v = ${v.toFixed(4)}，超过 θ = ${params.theta} 的 ${c.toFixed(4)} 转入长期。`:`累积 v = ${v.toFixed(4)}，未超过 θ = ${params.theta}，全部留在短时。`:`本轮没有共同刺激，s = 0，旧痕迹保留 ${(params.rho*r*pe.u).toFixed(4)}，不固化。`;
+    info(`短时 u = <b>${e.u.toFixed(4)}</b>　长期 m = <b>${e.m.toFixed(4)}</b><p class="line">${how}</p>`+bar(e.u/4,blue)+
+      `<details><summary>展开：第 ${n} 窗这一路怎么算</summary>
+      <p>第 ${n-1} 窗旧值：u<sub>旧</sub> = ${pe.u.toFixed(4)}，m<sub>旧</sub> = ${pe.m.toFixed(4)}；本轮外部名单 ${both?'含 A、B 两处':mismatch?'只含一端':'不含 A、B'}</p>
+      <p>① 新证据 s：n = ${n} 次输入，h(A) = ${hA}，h(B) = ${hB}；f(A) = (${hA}+1)/(${n}+2) = ${fA.toFixed(4)}，f(B) = (${hB}+1)/(${n}+2) = ${fB.toFixed(4)}；${both?`s = q × (1 − 较高 f) = ${params.q} × (1 − ${Math.max(fA,fB).toFixed(4)}) = ${s.toFixed(4)}`:'本次没有共同刺激，s = 0'}</p>
+      <p>② 旧值保留：ρ · r · u<sub>旧</sub> = ${params.rho} × ${r} × ${pe.u.toFixed(4)} = ${(params.rho*r*pe.u).toFixed(4)}　（ρ = 间隔保留率 ${params.rho}；r = 仅一端出现额外保留系数 0.45，其余为 1）</p>
+      <p>③ 累积：本轮旧 u × ρ × r + s = ${(params.rho*r*pe.u).toFixed(4)} + ${s.toFixed(4)} = v = ${v.toFixed(4)}${r===1?'（本次 r = 1，即旧 u × ρ + s）':''}</p>
+      <p>④ 转入：c = η · max(0, v − θ) = ${params.eta} × max(0, ${v.toFixed(4)} − ${params.theta}) = ${c.toFixed(4)}　（θ = 定势阈值 ${params.theta}，η = 转入比例 ${params.eta}）</p>
+      <p>⑤ 新值：u = v − c = ${(v-c).toFixed(4)}，m = m<sub>旧</sub> + c = ${e.m.toFixed(4)}</p>
+      </details>`);
+  }
+  function cluster(mode){
+    ctx.clearRect(0,0,1200,730);
+    const probe=stage===5,ids=region.ids,rest=probe||mode===3;
+    const n=probe?36:[7,10,36,36][mode];
+    const xy=i=>[600+(i%M.W-4.5)*230,365+(Math.floor(i/M.W)-5)*230];
+    const net=n===36?mature:snapshot(n);
+    for(const e of net.edges){
+      if(!ids.includes(e.a)||!ids.includes(e.b))continue;
+
+      if(e.m>0)line(xy(e.a),xy(e.b),probe?'#38616c':mint,4+Math.min(18,e.m*2));
+    }
+    const lm=Math.max(...left),rm=Math.max(...right);
+    if(!rest)for(const e of net.edges){
+      if(!ids.includes(e.a)||!ids.includes(e.b)||e.u<=.05)continue;
+      const [x,y]=xy(e.a),[u,v]=xy(e.b),d=Math.hypot(x-u,y-v);
+      const dx=18*(y-v)/d,dy=18*(u-x)/d;
+      line([x+dx,y+dy],[u+dx,v+dy],blue,7,[12,16]);
+    }
+    if(!probe)for(const i of ids){
+      const [x,y]=xy(i);
+      dot(x,y,40,'#102839');dot(x,y,40,mint,true);
+      label(i===A?'A':i===B?'B':i,x,y);
+    }
+    if(!probe){
+      legend([[mint,'━ 长期沟壑'],[blue,'┄ 短时痕迹'],[white,'A、B 是刚才的两个位置']]);
+      diagram('拉远看 · A、B 所在区域',n+' 次输入后','固定观察最终连成一片的七个位置。虚线与实线错开画，交叉处没有新增位置。');
+      const edges=net.edges.filter(e=>ids.includes(e.a)&&ids.includes(e.b));
+      const group=M.observe(net).find(g=>g.ids.includes(A));
+      const status=group?'沿强度至少 0.5 的长期沟壑连起 '+group.ids.length+' 个位置，达到检验所需的 4 个。'+(group.pass?'这片区域已通过下一步的检验。':''):'绿线已经出现，但只沿强度至少 0.5 的绿线走，从 A 还连不起 4 个位置。';
+      info('图中短时痕迹　<b>'+(rest?0:edges.filter(e=>e.u>.05).length)+'</b><br>长期沟壑　<b>'+edges.filter(e=>e.m>0).length+'</b><p>'+status+'</p>');
+      return;
+    }
+    for(const i of M.range){
+      const l=mode===1?0:left[i]/lm,r=mode===0?0:right[i]/rm;
+      const [x,y]=xy(i);
+      if(Math.max(l,r)>.005){
+        const radius=9+51*Math.sqrt(Math.max(l,r));
+        ctx.globalAlpha=.82;dot(x,y,radius,l>r?blue:pink);
+        if(Math.min(l,r)>.005)dot(x,y,9+51*Math.sqrt(Math.min(l,r)),white);
+        ctx.globalAlpha=1;
+      }
+      if(ids.includes(i)){
+        dot(x,y,28,'#102839');label(i===A?'A':i===B?'B':i,x,y,white,28);
+      }
+    }
+    if(mode!==1)dot(...xy(region.a),69,blue,true);
+    if(mode!==0)dot(...xy(region.b),69,pink,true);
+    legend([[blue,'◎ 线索 '+region.a],[pink,'◎ 线索 '+region.b],[white,'● 白色为重叠部分']]);
+    diagram('同一片纹路 · 两次独立探测','冻结学习','外圈标出输入点。圆越大，累计响应越强。两张图各按自身峰值缩放，叠加时看白色。');
+    const score=g=>'线索 '+g.a+' 和 '+g.b+'　'+g.prior.toFixed(3)+' → <b>'+g.score.toFixed(3)+'</b>'+bar(g.score,mint);
+    info('<p>响应相似度 · 空白 → 学习后</p>'+score(region)+score(region.second)+'<p>两组都要达到 0.50，且比空白提高至少 0.12。'+(region.pass?'两组均通过。':'未通过。')+'</p>');
+  }
+  const pages=[
+    ['一个刺激落下，什么变了？','先把周围的声音想成一滴水，落在位置 A。这里给 A 记 −3，附近的位置合计分得 +3。离 A 很近的 B 分到其中一小份。','这时只改变了各处的势。下一步，看它能维持多久。',()=>pulseView(0)],
+    ['刺激散去，就学会了吗？','相邻位置有势差，势就沿通路从高处流向低处。A 的负势逐渐被填平，周围的正势也逐渐减小。','B 被波及，和 B 自己收到外部刺激，是两件事。只靠这一次扩散，A、B 之间不会留下沟壑。',playControls],
+    ['B 亮了，就算和 A 同步吗？','现在从空白重新开始，前两步的单点演示不计入。一个窗口就是一次输入，第一窗 A 和 B 都没来。把 A 想成嘴唇动，B 想成说话声。下面只改变第二窗这两处，其余七处不变。','看外部名单，不看谁亮。B 被 A 的扩散点亮不算同步；只有名单里两处都在，才给这条路写新证据。点按钮看 B 的总势、留下的痕迹和下次份额。',pairStep],
+    ['重复多少次，痕迹才会留下？','点选不同输入次数，盯住同一条线。短时痕迹每轮最多保留 92%。再次同步时叠加新证据，超过阈值 4 的部分转为长期痕迹。','第 7 次是这条路首次固化的时刻。它取决于输入的次序和强度，其他路未必同时固化。',()=>choice(Array.from({length:10},(_,i)=>'第 '+(i+1)+' 次'),6,i=>pair(i+1))],
+    ['一条沟壑怎样变成一片纹路？','从第 7 次看到第 36 次。A 和 B 也与其他位置同步，绿色的长期沟壑逐渐连成一片。最后点「充分静置」，看看蓝色虚线消退后还剩什么。','留下的绿线组成了纹路。接下来要检验，只给其中一点线索，能否唤起相似的整片响应。',()=>choice(['第 7 次','第 10 次','第 36 次','充分静置'],0,cluster)],
+    ['这片纹路能算一个端点吗？','先忽略所有短时痕迹。分别刺激两个相距较远的位置，比较各处响应的分布，再换另外两个位置复核。相似度越接近 1，两次分布越像。','通过检验后，观察器把整片纹路标为一个候选端点。它没有新增一个点，也没有证明模型认出了某个人。',()=>choice(['只看 '+region.a,'只看 '+region.b,'叠加对比'],2,cluster)]
+  ];
+  const nav=names.map((name,i)=>{
+    const b=document.createElement('button');b.innerHTML='<span>0'+(i+1)+'</span>'+name;
+    b.onclick=()=>open(i);$('stages').append(b);return b;
+  });
+  function open(i){
+    stop();stage=i;
+    nav.forEach((b,j)=>j===i?b.setAttribute('aria-current','step'):b.removeAttribute('aria-current'));
+    const [title,body,end,draw]=pages[i];
+    $('scene').textContent='0'+(i+1)+'　'+names[i];$('question').textContent=title;
+    $('explain').textContent=body;$('takeaway').textContent=end;
+    $('experiment').replaceChildren();draw();
+    $('prevLesson').disabled=!i;$('where').textContent=(i+1)+' / '+pages.length;
+    $('nextLesson').textContent=(names[i+1]?'下一步 · '+names[i+1]:'进入自由实验')+' →';
+    if($('stages').getBoundingClientRect().top<0)$('stages').scrollIntoView();
+  }
+  function mode(guide){
+    stop();$('guide').hidden=!guide;$('field').hidden=guide;
+    $('guideBtn').setAttribute('aria-pressed',guide);$('labBtn').setAttribute('aria-pressed',!guide);
+    window.scrollTo(0,0);
+  }
+  $('guideBtn').onclick=()=>mode(true);$('labBtn').onclick=()=>mode(false);
+  $('prevLesson').onclick=()=>open(stage-1);
+  $('nextLesson').onclick=()=>stage===pages.length-1?mode(false):open(stage+1);
+  open(0);
+})();
+</script>
+</body></html>

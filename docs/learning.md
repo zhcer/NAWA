@@ -21,7 +21,7 @@ pwsh -NoProfile -File scripts/start_learning.ps1 -Config configs/local.json
 在项目根目录执行。status 可随时查看。手动导入、删除、单步调度与回滚前需退出学习启动器。下列文件名和版本号为示例。
 
 ```powershell
-$py = "$env:LOCALAPPDATA\NAWA\dev-agent\wake-env\Scripts\python.exe"
+$py = "$env:LOCALAPPDATA\NAWA\wake-env\Scripts\python.exe"
 & $py scripts/learning.py status
 & $py scripts/learning.py add --file D:\audio\wake.wav --label positive --split test
 & $py scripts/learning.py add --file D:\audio\speech.wav --label negative --split test

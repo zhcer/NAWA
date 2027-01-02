@@ -1,7 +1,7 @@
 # 本地自主学习 PowerShell 7 启动入口（仅用户主动开启学习时运行）。
 [CmdletBinding()]
 param(
-    [string]$Python = "$env:LOCALAPPDATA\NAWA\dev-agent\wake-env\Scripts\python.exe",
+    [string]$Python = "$env:LOCALAPPDATA\NAWA\wake-env\Scripts\python.exe",
     [string]$NawaExe = "$env:LOCALAPPDATA\NAWA\build\nawa.exe",
     [string]$Config,
     [ValidateRange(0, 2147483647)][int]$Seconds = 0
